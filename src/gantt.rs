@@ -4,7 +4,7 @@
 //! shaded by how many worked at once. Pure: stores and log lines come in,
 //! styled lines go out.
 
-use crate::item::Item;
+use crate::item::{Item, Status};
 use crate::log::Line as LogLine;
 use crate::store::Store;
 use ratatui::style::{Color, Style};
@@ -214,89 +214,245 @@ pub fn render(lane: &Lane, from: i64, to: i64, width: usize, colors: &[Color], s
     Line::from(spans)
 }
 
-/// an open task of a goal, scheduled from now: after its blockers
+/// what a row of the critical path view is
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// a task's own work
+    Work,
+    /// the owner checks an agent's task (in the user's lane)
+    Review,
+    /// a question to the user: waiting for the answer, no lane
+    Question,
+    /// a task with work children: from its first child to its last
+    Plan,
+}
+
+/// a scheduled row: an open task (or its review step) from now on
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     pub id: String,
     pub start: i64,
     pub end: i64,
-    /// a question to the user (no duration of its own, shown as ◆)
-    pub question: bool,
+    pub step: Step,
+    /// "you", or the agent or person doing it
+    pub lane: String,
     pub on_path: bool,
-    /// the duration is a guess from history (no estimate)
+    /// the duration is a guess (no estimate)
     pub guess: bool,
 }
 
-/// open tasks below `goal`, each after its blockers (earliest start from
-/// `now`, its estimate long, else the history median, else 1 h; questions
-/// take no time); the critical path is the chain that ends last
-pub fn plan(store: &Store, goal: &str, user: &str, now: i64) -> Vec<Planned> {
+/// one job of the store-wide schedule; a review step has the key `<id>#review`
+#[derive(Clone, Debug)]
+struct Job {
+    id: String,
+    step: Step,
+    lane: String,
+    guess: bool,
+    start: i64,
+    end: i64,
+    /// the job whose end decided the start (blocker, lane, review slot)
+    before: Option<String>,
+}
+
+fn median(mut v: Vec<i64>) -> Option<i64> {
+    v.sort();
+    v.get(v.len() / 2).copied()
+}
+
+/// the store-wide plan from `now`: the user (and unassigned tasks) one
+/// task at a time, other assignees (agents) in parallel, at most
+/// `max_review` of them (-1: no limit) running or waiting for review; an
+/// agent task of the user's ends with a review step in the user's lane.
+/// Order in a lane: the nearest target date first, then score.
+fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collections::HashMap<String, Job> {
     use std::collections::{HashMap, HashSet};
-    let mut ids: Vec<String> = vec![];
-    let mut todo = vec![goal.to_string()];
-    let mut seen = HashSet::new();
-    while let Some(id) = todo.pop() {
+    let items = store.get();
+    let mine = |who: Option<&String>| who.is_none_or(|w| w == user);
+    // a question: the user's task that blocks someone else's (an agent's) task
+    let question = |i: &Item| i.assignee().is_some_and(|a| a == user) && items.values().any(|o| !mine(o.assignee()) && o.blocked_by().iter().any(|b| b == i.id()));
+    // history: how long the user takes to answer and to review
+    let answer = median(items.values().filter(|i| i.status() == Some(Status::Done) && question(i)).filter_map(|i| i.closed().map(|c| c - i.timestamp())).filter(|d| *d >= 60).collect()).unwrap_or(86400);
+    let review = median(
+        items
+            .values()
+            .filter(|i| i.status() == Some(Status::Done) && !mine(i.assignee()) && mine(i.owner()))
+            .filter_map(|i| Some(i.closed()? - i.intervals().last()?.1))
+            .filter(|d| *d >= 60)
+            .collect(),
+    )
+    .unwrap_or(900);
+    // open work: tasks with a status (not inbox), plans apart
+    let work = |i: &Item| matches!(i.status(), Some(Status::Task | Status::Doing | Status::Review));
+    let kids = |id: &str| -> Vec<String> { items.get(id).map_or(vec![], |i| i.children().iter().filter(|c| !i.blocked_by().contains(c)).filter(|c| items.get(*c).is_some_and(|c| work(c))).cloned().collect()) };
+    let plans: HashSet<String> = items.values().filter(|i| work(i) && !kids(i.id()).is_empty()).map(|i| i.id().clone()).collect();
+    // the jobs that wait for an id: its leaves (a plan), else its last step
+    fn leaves(id: &str, plans: &HashSet<String>, kids: &dyn Fn(&str) -> Vec<String>, out: &mut Vec<String>, depth: usize) {
+        if plans.contains(id) && depth < 64 {
+            for c in kids(id) {
+                leaves(&c, plans, kids, out, depth + 1);
+            }
+        } else {
+            out.push(id.to_string());
+        }
+    }
+    let target_date = |i: &Item| -> i64 {
+        let mut cur = Some(i);
+        let mut depth = 0;
+        while let Some(c) = cur.filter(|_| depth < 64) {
+            let d = [c.deadline(), c.due()].into_iter().flatten().filter_map(|d| crate::util::date_timestamp(d)).min();
+            if let Some(d) = d {
+                return d;
+            }
+            cur = c.parents().first().and_then(|p| items.get(p));
+            depth += 1;
+        }
+        i64::MAX
+    };
+    let mut jobs: HashMap<String, Job> = HashMap::new();
+    let mut todo: Vec<&Item> = items.values().filter(|i| work(i) && !plans.contains(i.id())).collect();
+    todo.sort_by_key(|i| (target_date(i), std::cmp::Reverse(store.score(i.id(), now)), i.id().clone()));
+    let last_key = |id: &str| -> String {
+        let i = &items[id];
+        if !mine(i.assignee()) && mine(i.owner()) { format!("{}#review", id) } else { id.to_string() }
+    };
+    // when everything an item waits for is done: (time, the job that ended last)
+    let ready = |i: &Item, jobs: &HashMap<String, Job>| -> Option<(i64, Option<String>)> {
+        let mut at = (now, None);
+        for b in i.blocked_by() {
+            let mut ls = vec![];
+            leaves(b, &plans, &kids, &mut ls, 0);
+            for l in ls.iter().filter(|l| items.get(*l).is_some_and(|l| work(l))) {
+                let j = jobs.get(&last_key(l))?;
+                if j.end > at.0 {
+                    at = (j.end, Some(last_key(l)));
+                }
+            }
+        }
+        Some(at)
+    };
+    let length = |i: &Item| store.expected(i.id()).unwrap_or((3600, true));
+    let mut you_free = (now, None::<String>);
+    // review jobs waiting for the user's lane: (ready at, agent task)
+    let mut reviews: Vec<(i64, String)> = items.values().filter(|i| i.status() == Some(Status::Review) && !mine(i.assignee()) && mine(i.owner())).map(|i| (now, i.id().clone())).collect();
+    reviews.sort();
+    // agent slots in use: ends of their review steps (None: not yet planned)
+    let mut slots: Vec<Option<i64>> = reviews.iter().map(|_| None).collect();
+    let mut t = now;
+    for _ in 0..100_000 {
+        let pending: Vec<&Item> = todo.iter().copied().filter(|i| !jobs.contains_key(i.id())).collect();
+        if pending.is_empty() && reviews.is_empty() {
+            break;
+        }
+        let mut progressed = false;
+        // agents and questions start as soon as they can
+        for i in pending.iter().filter(|i| !mine(i.assignee()) || question(i)) {
+            let Some((at, before)) = ready(i, &jobs) else { continue };
+            if at > t {
+                continue;
+            }
+            if question(i) {
+                jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Question, lane: "you".into(), guess: false, start: at, end: at + answer, before });
+                progressed = true;
+                continue;
+            }
+            let busy = slots.iter().filter(|s| s.is_none_or(|e| e > t)).count() as i64;
+            if max_review >= 0 && busy >= max_review {
+                continue;
+            }
+            let (len, guess) = length(i);
+            let lane = i.assignee().cloned().unwrap_or_default();
+            jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane, guess, start: t, end: t + len, before });
+            if mine(i.owner()) {
+                reviews.push((t + len, i.id().clone()));
+                slots.push(None);
+            } else {
+                slots.push(Some(t + len));
+            }
+            progressed = true;
+        }
+        // the user's lane: the first ready job in order, reviews first
+        if you_free.0 <= t {
+            let next_review = reviews.iter().position(|(at, _)| *at <= t);
+            if let Some(n) = next_review {
+                let (_, id) = reviews.remove(n);
+                let key = format!("{}#review", id);
+                let before = if jobs.contains_key(&id) && jobs[&id].end >= you_free.0 { Some(id.clone()) } else { you_free.1.clone() };
+                jobs.insert(key.clone(), Job { id: id.clone(), step: Step::Review, lane: "you".into(), guess: true, start: t, end: t + review, before });
+                // the slot this review held
+                if let Some(s) = slots.iter_mut().find(|s| s.is_none()) {
+                    *s = Some(t + review);
+                }
+                you_free = (t + review, Some(key));
+                progressed = true;
+            } else if let Some(i) = pending.iter().find(|i| mine(i.assignee()) && !question(i) && ready(i, &jobs).is_some_and(|(at, _)| at <= t)) {
+                let (_, b) = ready(i, &jobs).unwrap();
+                let before = if b.as_ref().is_some_and(|b| jobs[b].end >= you_free.0) { b } else { you_free.1.clone() };
+                let (len, guess) = length(i);
+                jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: "you".into(), guess, start: t, end: t + len, before });
+                you_free = (t + len, Some(i.id().clone()));
+                progressed = true;
+            }
+        }
+        if progressed {
+            continue;
+        }
+        // the next moment something ends
+        let next = jobs.values().map(|j| j.end).chain(reviews.iter().map(|r| r.0)).chain([you_free.0]).chain(slots.iter().flatten().copied()).filter(|e| *e > t).min();
+        match next {
+            Some(n) => t = n,
+            // waiting on something that never comes (a cycle): stop
+            None => break,
+        }
+    }
+    // the rest (cycles) from now, without order
+    let rest: Vec<&Item> = todo.iter().copied().filter(|i| !jobs.contains_key(i.id())).collect();
+    for i in rest {
+        let (len, guess) = length(i);
+        jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: i.assignee().filter(|a| *a != user).cloned().unwrap_or("you".into()), guess, start: now, end: now + len, before: None });
+    }
+    // plans span their leaves
+    for p in &plans {
+        let mut ls = vec![];
+        leaves(p, &plans, &kids, &mut ls, 0);
+        let spans: Vec<&Job> = ls.iter().flat_map(|l| [jobs.get(l), jobs.get(&format!("{}#review", l))]).flatten().collect();
+        let (s, e) = (spans.iter().map(|j| j.start).min().unwrap_or(now), spans.iter().map(|j| j.end).max().unwrap_or(now));
+        jobs.insert(p.clone(), Job { id: p.clone(), step: Step::Plan, lane: String::new(), guess: false, start: s, end: e, before: None });
+    }
+    jobs
+}
+
+/// the rows of `target`'s subtree (the target itself when it is a task
+/// without work children) from the store-wide schedule; the critical path
+/// is the chain of jobs that decided the start of the one ending last
+pub fn plan(store: &Store, target: &str, user: &str, now: i64, max_review: i64) -> Vec<Planned> {
+    let jobs = schedule(store, user, now, max_review);
+    let mut ids = vec![];
+    let mut stack = vec![target.to_string()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = stack.pop() {
         if !seen.insert(id.clone()) {
             continue;
         }
         if let Some(i) = store.get_item(&id) {
-            if id != goal && i.is_open() && i.status().is_some() {
-                ids.push(id.clone());
-            }
-            todo.extend(i.children().iter().cloned());
+            ids.push(id.clone());
+            stack.extend(i.children().iter().cloned());
         }
     }
-    ids.sort();
-    let set: HashSet<&String> = ids.iter().collect();
-    let question = |id: &str| store.get_item(id).is_some_and(|i| i.assignee().is_some_and(|a| a == user) && store.get().values().any(|o| o.blocked_by().iter().any(|b| b == id)));
-    let length = |id: &str| -> (i64, bool) {
-        if question(id) {
-            return (0, false);
-        }
-        store.expected(id).unwrap_or((3600, true))
-    };
-    // earliest end of each, through its blockers inside the goal
-    fn end(id: &str, store: &Store, set: &HashSet<&String>, length: &dyn Fn(&str) -> (i64, bool), now: i64, memo: &mut HashMap<String, (i64, Option<String>)>, depth: usize) -> i64 {
-        if let Some((e, _)) = memo.get(id) {
-            return *e;
-        }
-        let mut start = now;
-        let mut before = None;
-        if depth < 64 {
-            for b in store.get_item(id).map(|i| i.blocked_by().clone()).unwrap_or_default() {
-                if set.contains(&b) {
-                    let e = end(&b, store, set, length, now, memo, depth + 1);
-                    if e > start {
-                        start = e;
-                        before = Some(b.clone());
-                    }
-                }
-            }
-        }
-        let e = start + length(id).0;
-        memo.insert(id.to_string(), (e, before));
-        e
-    }
-    let mut memo = HashMap::new();
-    for id in &ids {
-        end(id, store, &set, &length, now, &mut memo, 0);
-    }
-    // the path: back from the latest end
-    let mut path = HashSet::new();
-    let mut cur = ids.iter().max_by_key(|id| (memo[*id].0, std::cmp::Reverse((*id).clone()))).cloned();
-    while let Some(c) = cur {
+    let keys: Vec<String> = ids.iter().flat_map(|id| [id.clone(), format!("{}#review", id)]).filter(|k| jobs.contains_key(k)).collect();
+    let mut path = std::collections::HashSet::new();
+    let mut cur = keys.iter().filter(|k| jobs[*k].step != Step::Plan).max_by_key(|k| (jobs[*k].end, std::cmp::Reverse((*k).clone()))).cloned();
+    while let Some(c) = cur.filter(|c| path.len() < 10_000 && !path.contains(c)) {
         path.insert(c.clone());
-        cur = memo[&c].1.clone();
+        cur = jobs.get(&c).and_then(|j| j.before.clone());
     }
-    let mut out: Vec<Planned> = ids
+    let mut out: Vec<Planned> = keys
         .iter()
-        .map(|id| {
-            let (len, guess) = length(id);
-            let e = memo[id].0;
-            Planned { id: id.clone(), start: e - len, end: e, question: question(id), on_path: path.contains(id), guess }
+        .map(|k| {
+            let j = &jobs[k];
+            Planned { id: j.id.clone(), start: j.start, end: j.end, step: j.step, lane: j.lane.clone(), on_path: path.contains(k), guess: j.guess }
         })
         .collect();
-    out.sort_by_key(|p| (p.start, p.end, p.id.clone()));
+    out.sort_by_key(|p| (p.start, p.end, p.step != Step::Plan, p.id.clone()));
     out
 }
 
@@ -366,7 +522,6 @@ pub fn targets(store: &Store) -> Vec<Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::Status;
 
     fn store() -> Store {
         Store::new(std::path::Path::new("/definitely/does/not/exist/cake-gantt-test")).unwrap()
@@ -435,31 +590,66 @@ mod tests {
         assert_eq!(render(&lanes[0], 0, 2 * h, 4, &[Color::Reset], true, false).to_string(), "░░▒▒");
     }
 
+    /// a task under `parent` for the schedule tests
+    fn sub(s: &mut Store, id: &str, parent: &str, who: &str, est: &str, blocked: Vec<&str>) {
+        let mut i = task(id, who, vec![]);
+        i.set_parent(Some(parent.into()));
+        if !est.is_empty() {
+            i.set_estimate(Some(est.into())).unwrap();
+        }
+        i.set_blocked_by(blocked.into_iter().map(String::from).collect());
+        s.add(i).unwrap();
+    }
+
+    fn goal(s: &mut Store, id: &str) {
+        let mut g = Item::new(id.into(), vec![], None, vec!["goal".into()]);
+        g.set_content(format!("# {}\n", id));
+        s.add(g).unwrap();
+    }
+
     #[test]
-    fn the_critical_path_is_the_chain_that_ends_last() {
+    fn the_user_works_in_a_row_agents_in_parallel_up_to_max_review() {
+        let (h, m) = (3600, 60);
+        let mut s = store();
+        goal(&mut s, "g");
+        sub(&mut s, "u1", "g", "jul", "1h", vec![]);
+        sub(&mut s, "u2", "g", "jul", "2h", vec![]);
+        for a in ["a1", "a2", "a3"] {
+            sub(&mut s, a, "g", "cc", "1h", vec![]);
+        }
+        sub(&mut s, "q", "g", "jul", "", vec![]);
+        sub(&mut s, "b", "g", "cc", "1h", vec!["q"]);
+        let p = plan(&s, "g", "jul", 0, 2);
+        let get = |id: &str, step: Step| p.iter().find(|x| x.id == id && x.step == step).unwrap().clone();
+        assert_eq!((get("u1", Step::Work).start, get("u1", Step::Work).end), (0, h), "the user's first task");
+        assert_eq!((get("a1", Step::Work).start, get("a2", Step::Work).start), (0, 0), "two agents at once");
+        assert_eq!(get("a1", Step::Review).lane, "you");
+        assert_eq!((get("a1", Step::Review).start, get("a2", Step::Review).start), (h, h + 15 * m), "reviews (15 min without history) in the user's lane after u1");
+        assert_eq!(get("a3", Step::Work).start, h + 15 * m, "the third agent task waits for a free review slot");
+        assert_eq!(get("u2", Step::Work).start, h + 30 * m, "u2 after the two reviews");
+        assert_eq!((get("q", Step::Question).start, get("q", Step::Question).end), (0, 86400), "a question waits a day without history");
+        assert_eq!(get("b", Step::Work).start, 86400, "after the answer");
+        assert!(get("b", Step::Review).on_path && get("q", Step::Question).on_path && !get("u1", Step::Work).on_path);
+        let unlimited = plan(&s, "g", "jul", 0, -1);
+        assert_eq!(unlimited.iter().find(|x| x.id == "a3").unwrap().start, 0, "-1: no brake");
+    }
+
+    #[test]
+    fn a_plan_spans_its_children_and_the_path_follows_the_lane() {
         let h = 3600;
         let mut s = store();
-        let mut goal = Item::new("g".into(), vec![], None, vec!["goal".into()]);
-        goal.set_content("# g\n".into());
-        s.add(goal).unwrap();
-        let mut add = |id: &str, est: &str, blocked: Vec<&str>, who: &str| {
-            let mut i = task(id, who, vec![]);
-            i.set_parent(Some("g".into()));
-            if !est.is_empty() {
-                i.set_estimate(Some(est.into())).unwrap();
-            }
-            i.set_blocked_by(blocked.into_iter().map(String::from).collect());
-            s.add(i).unwrap();
-        };
-        add("a", "2h", vec![], "cc");
-        add("b", "3h", vec!["a", "q"], "cc");
-        add("side", "1h", vec![], "cc");
-        add("q", "", vec![], "jul");
-        let p = plan(&s, "g", "jul", 0);
+        goal(&mut s, "g");
+        sub(&mut s, "p", "g", "jul", "", vec![]);
+        sub(&mut s, "c1", "p", "jul", "1h", vec![]);
+        sub(&mut s, "c2", "p", "jul", "2h", vec!["c1"]);
+        sub(&mut s, "after", "g", "jul", "30m", vec!["p"]);
+        let p = plan(&s, "g", "jul", 0, 8);
         let get = |id: &str| p.iter().find(|x| x.id == id).unwrap().clone();
-        assert_eq!((get("b").start, get("b").end), (2 * h, 5 * h));
-        assert!(get("a").on_path && get("b").on_path && !get("side").on_path);
-        assert!(get("q").question && get("q").end == 0);
+        assert_eq!((get("p").step, get("p").start, get("p").end), (Step::Plan, 0, 3 * h));
+        assert_eq!(get("after").start, 3 * h, "a blocker that is a plan waits for all its children");
+        assert!(get("c1").on_path && get("c2").on_path && get("after").on_path && !get("p").on_path);
+        let only = plan(&s, "c2", "jul", 0, 8);
+        assert_eq!(only.len(), 1, "a leaf target is its own row");
     }
 
     #[test]

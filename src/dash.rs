@@ -184,7 +184,7 @@ fn rows(srcs: &[Src], tab: Option<usize>, user: &str) -> Vec<Row> {
         }
         // targets whose critical path misses their date
         for t in crate::gantt::targets(s) {
-            let plan = crate::gantt::plan(s, &t.id, user, now);
+            let plan = crate::gantt::plan(s, &t.id, user, now, srcs[n].config.max_review);
             let finish = plan.iter().filter(|p| p.on_path).map(|p| p.end).max().unwrap_or(now);
             if finish > t.date() {
                 if let Some(i) = s.get_item(&t.id) {
@@ -392,7 +392,7 @@ impl Overlay {
             .iter()
             .flat_map(|n| crate::gantt::targets(&srcs[*n].store).into_iter().map(move |t| (*n, t.id.clone(), t.date())))
             .map(|(n, g, d)| {
-                let p = crate::gantt::plan(&srcs[n].store, &g, user, now);
+                let p = crate::gantt::plan(&srcs[n].store, &g, user, now, srcs[n].config.max_review);
                 (n, g, d, p)
             })
             .collect();
@@ -611,12 +611,13 @@ fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     axis[dl] = '│';
     lines.push(Line::from(Span::styled(format!("{:w$}  now{}", "", axis.iter().skip(3).collect::<String>(), w = name_w), dim())));
     for p in plan {
-        let len = if p.question { "◆".to_string() } else { format!("{}{}", if p.guess { "~" } else { "" }, hm(p.end - p.start)) };
+        let question = p.step == crate::gantt::Step::Question;
+        let len = if question { "◆".to_string() } else if p.step == crate::gantt::Step::Review { format!("review {}", hm(p.end - p.start)) } else { format!("{}{}", if p.guess { "~" } else { "" }, hm(p.end - p.start)) };
         let mut cells: Vec<Span> = vec![Span::styled(format!("{:w$}  ", format!("{} {}", cut(&p.id, name_w - 6), len), w = name_w), dim())];
         let (a, b) = (col(p.start), col(p.end).max(col(p.start) + 1).min(width));
-        let color = if p.question { t.question } else if p.on_path { t.mine } else { t.hint };
+        let color = if question { t.question } else if p.step == crate::gantt::Step::Plan { t.dim } else if p.on_path { t.mine } else { t.hint };
         for c in 0..width {
-            let ch = if p.question && c == a { "◆" } else if c >= a && c < b && !p.question { "█" } else if c == dl { "│" } else { " " };
+            let ch = if question && c == a { "◆" } else if c >= a && c < b && !question { if p.step == crate::gantt::Step::Plan { "▔" } else { "█" } } else if c == dl { "│" } else { " " };
             cells.push(if ch == "│" { Span::styled(ch, dim()) } else { Span::styled(ch, Style::default().fg(color)) });
         }
         lines.push(Line::from(cells));
