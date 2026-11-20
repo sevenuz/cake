@@ -182,13 +182,14 @@ fn rows(srcs: &[Src], tab: Option<usize>, user: &str) -> Vec<Row> {
             let late = if d < today { " (late)" } else { "" };
             focus.push(item_row(user, srcs, n, all, "!", i, format!("{} {}{}", what, d, late), Some("mine")));
         }
-        // goals whose critical path misses the deadline
-        for (g, deadline) in crate::gantt::goals_with_deadline(s) {
-            let plan = crate::gantt::plan(s, &g, user, now);
+        // targets whose critical path misses their date
+        for t in crate::gantt::targets(s) {
+            let plan = crate::gantt::plan(s, &t.id, user, now);
             let finish = plan.iter().filter(|p| p.on_path).map(|p| p.end).max().unwrap_or(now);
-            if finish > deadline {
-                if let Some(i) = s.get_item(&g) {
-                    focus.push(item_row(user, srcs, n, all, "!", i, format!("{} over the deadline", hm(finish - deadline)), None));
+            if finish > t.date() {
+                if let Some(i) = s.get_item(&t.id) {
+                    let what = if t.deadline == Some(t.date()) { "deadline" } else { "due" };
+                    focus.push(item_row(user, srcs, n, all, "!", i, format!("{} over the {}", hm(finish - t.date()), what), None));
                 }
             }
         }
@@ -352,7 +353,7 @@ struct Overlay {
     stats: Vec<stats::StoreStats>,
     /// gantt: 0 lanes per session, 1 per store, 2 per item, 3 critical paths
     view: u8,
-    /// gantt view 2: (store, goal, deadline, plan) of goals with deadlines
+    /// gantt view 3: (store, target, date, plan) of items with a deadline or due
     plans: Vec<(usize, String, i64, Vec<crate::gantt::Planned>)>,
     /// whose time is "you"
     user: String,
@@ -389,7 +390,7 @@ impl Overlay {
         let gsrcs: Vec<crate::gantt::Src> = picked.iter().map(|n| crate::gantt::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n] }).collect();
         self.plans = picked
             .iter()
-            .flat_map(|n| crate::gantt::goals_with_deadline(&srcs[*n].store).into_iter().map(move |(g, d)| (*n, g, d)))
+            .flat_map(|n| crate::gantt::targets(&srcs[*n].store).into_iter().map(move |t| (*n, t.id.clone(), t.date())))
             .map(|(n, g, d)| {
                 let p = crate::gantt::plan(&srcs[n].store, &g, user, now);
                 (n, g, d, p)
@@ -590,7 +591,7 @@ fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     let inner = block.inner(area);
     f.render_widget(block, area);
     let Some((n, goal, deadline, plan)) = o.plans.get(o.sel.min(o.plans.len().saturating_sub(1))) else {
-        f.render_widget(Paragraph::new(Span::styled("no goal with a deadline", dim())), inner);
+        f.render_widget(Paragraph::new(Span::styled("no item with a deadline or due", dim())), inner);
         return;
     };
     let now = util::timestamp();
