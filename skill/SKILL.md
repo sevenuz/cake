@@ -175,7 +175,10 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
      (old ideas, vague dumps): ask "Plan or park <id>?" (park = `cake
      note`, `cake do` brings it back);
    - a parent that only collects leftovers (many done children, few open):
-     propose a small `<topic>-polish` task for the rest so it can close.
+     propose a small `<topic>-polish` task for the rest so it can close;
+   - open tasks of a plan that build on each other without `blocked_by`
+     (the gantt path needs the order): ask "Does <a> wait for <b>?" in
+     the summary; never set it on the user's items yourself.
 5. Loop until `cake ready --json` is empty:
    - take the highest `score`, `cake show <id> --json`;
    - a task without children that is too big → split: subtasks with
