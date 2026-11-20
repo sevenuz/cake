@@ -3,6 +3,17 @@
 A minimal todo list organization tool, written in rust to learn it.
 It tries to stay out of your way. Files are saved in json or markdown format.
 
+## Install
+
+```sh
+cargo build --release
+ln -s "$PWD/target/release/cake" ~/.local/bin/cake
+```
+
+The link points at the build output, so later `cargo build --release`
+runs update the installed binary. To copy instead: `cargo install --path .`
+(installs to `~/.cargo/bin`).
+
 ## Features I want
 
 - hierachical todos
