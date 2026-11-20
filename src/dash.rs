@@ -620,11 +620,12 @@ fn span_text(s: i64) -> String {
 /// gantt view 3: every target of the scope in one view, a block each on
 /// one time axis, the critical path in the `mine` color; pure, so the
 /// view can be dumped in tests
-fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64) -> Vec<Line<'static>> {
+/// Each line with the item it selects (store, id); `sel` counts those rows.
+fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64, sel: Option<usize>) -> Vec<(Line<'static>, Option<(usize, String)>)> {
     use crate::gantt::Step;
     let t = theme::t();
     if blocks.is_empty() {
-        return vec![Line::from(Span::styled("no item with a deadline or due", dim()))];
+        return vec![(Line::from(Span::styled("no item with a deadline or due", dim())), None)];
     }
     let far = now + 28 * 86400;
     let dates = |tg: &crate::gantt::Target| [tg.deadline, tg.due].into_iter().flatten().filter(|d| *d <= far).collect::<Vec<_>>();
@@ -638,7 +639,8 @@ fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64) -> Vec
     let w = width.saturating_sub(name_w + 2).max(10);
     let col = |x: i64| (((x - now) as f64 / (end - now) as f64) * w as f64) as usize;
     let short = |d: i64| util::format_timestamp(d)[5..10].to_string();
-    let mut lines = vec![Line::from(Span::styled(format!("{:nw$}  {}", "", crate::gantt::axis(now, end, w), nw = name_w), dim()))];
+    let mut lines = vec![(Line::from(Span::styled(format!("{:nw$}  {}", "", crate::gantt::axis(now, end, w), nw = name_w), dim())), None)];
+    let mut row = 0;
     for b in blocks {
         let tg = &b.target;
         let title = srcs[b.store].store.get_item(&tg.id).map_or(tg.id.clone(), |i| i.title());
@@ -658,7 +660,7 @@ fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64) -> Vec
         if !later.is_empty() {
             head.push(Span::styled(format!(" · later: {}", later.join(", ")), dim()));
         }
-        lines.push(Line::from(head));
+        lines.push((Line::from(head), None));
         // vertical lines: (column, solid, color); the target's and its inner targets'
         let mut marks: Vec<(usize, bool, ratatui::style::Color)> = vec![];
         let mut mark = |tg: &crate::gantt::Target, plan: &[crate::gantt::Planned]| {
@@ -681,7 +683,15 @@ fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64) -> Vec
                 _ => format!("{}{}", if p.guess { "~" } else { "" }, hm(p.end - p.start)),
             };
             let len_w = len.chars().count();
-            let name_style = if inner_ids.contains(&p.id.as_str()) { Style::default().add_modifier(Modifier::BOLD) } else { dim() };
+            let here = sel == Some(row);
+            row += 1;
+            let name_style = if here {
+                Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else if inner_ids.contains(&p.id.as_str()) {
+                Style::default().add_modifier(Modifier::BOLD)
+            } else {
+                dim()
+            };
             // the id left, its length right-aligned, together name_w wide
             let id = cut(&p.id, name_w.saturating_sub(len_w + 1));
             let pad = name_w - id.chars().count();
@@ -710,25 +720,45 @@ fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64) -> Vec
                     (None, None) => Span::raw(" "),
                 });
             }
-            lines.push(Line::from(cells));
+            lines.push((Line::from(cells), Some((b.store, p.id.clone()))));
         }
-        lines.push(Line::default());
+        lines.push((Line::default(), None));
     }
-    lines.push(Line::from(Span::styled("~ guessed · ◆ question to you · ▒ your review · │ deadline · ╎ due · path in color", dim())));
+    lines.push((Line::from(Span::styled("~ guessed · ◆ question to you · ▒ your review · │ deadline · ╎ due · path in color", dim())), None));
     lines
+}
+
+/// the item of the selected row of gantt view 3
+fn path_selected(o: &Overlay) -> Option<(usize, String)> {
+    o.plans.iter().flat_map(|b| b.plan.iter().map(move |p| (b.store, p.id.clone()))).nth(o.sel)
 }
 
 fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     let scope = o.only.map_or("all stores".to_string(), |n| srcs[n].name.clone());
     let block = boxed(format!(" gantt · deadlines and dues · {} ", scope));
+    // the selected row's card below, as in the items view
+    let selected = path_selected(o);
+    let (area, card_area) = if selected.is_some() {
+        let [a, c] = Layout::vertical([Constraint::Fill(1), Constraint::Percentage(35)]).areas(area);
+        (a, Some(c))
+    } else {
+        (area, None)
+    };
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let lines = path_lines(srcs, &o.plans, inner.width as usize, util::timestamp());
-    // j/k scroll; the axis stays on top
-    let top = o.sel.min(lines.len().saturating_sub(inner.height as usize));
-    let mut shown = vec![lines[0].clone()];
-    shown.extend(lines.into_iter().skip(1 + top));
+    let lines = path_lines(srcs, &o.plans, inner.width as usize, util::timestamp(), Some(o.sel));
+    // the axis stays on top; scroll so the selected row is in view
+    let room = (inner.height as usize).saturating_sub(1).max(1);
+    let at = lines.iter().position(|(l, _)| l.spans.first().is_some_and(|s| s.style.add_modifier.contains(Modifier::REVERSED))).unwrap_or(1);
+    let top = (at + 2).saturating_sub(room).max(1);
+    let mut shown = vec![lines[0].0.clone()];
+    shown.extend(lines.into_iter().skip(top).map(|(l, _)| l));
     f.render_widget(Paragraph::new(shown), inner);
+    if let (Some(c), Some((n, id))) = (card_area, selected) {
+        let row = Row { store: Some(n), id: Some(id), module: None, line: Line::default() };
+        let (title, body) = card(srcs, &row, c.width);
+        f.render_widget(Paragraph::new(body).wrap(Wrap { trim: false }).block(boxed(format!(" {} ", title))), c);
+    }
 }
 
 fn paint_gantt(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
@@ -1148,12 +1178,13 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                     KeyCode::Char('v') if o.kind == Kind::Pie => o.measure = o.measure.next(),
                     KeyCode::Char('j') | KeyCode::Down if o.kind == Kind::Stats => o.sel = (o.sel + 1).min(80),
                     KeyCode::Char('j') | KeyCode::Down if o.kind == Kind::Gantt => {
-                        let n = if o.view == 2 { o.lanes.len() } else { o.plans.iter().map(|b| b.plan.len() + 2).sum() };
+                        let n = if o.view == 2 { o.lanes.len() } else { o.plans.iter().map(|b| b.plan.len()).sum() };
                         o.sel = (o.sel + 1).min(n.saturating_sub(1));
                     }
                     // items: open the tree on it, or edit it
-                    KeyCode::Enter | KeyCode::Char('e') if o.kind == Kind::Gantt && o.view == 2 => {
-                        if let Some((n, id)) = o.lanes.get(o.sel).and_then(|l| l.bars.first().map(|b| (b.store, l.name.clone()))) {
+                    KeyCode::Enter | KeyCode::Char('e') if o.kind == Kind::Gantt && (o.view == 2 || o.view == 3) => {
+                        let picked = if o.view == 3 { path_selected(o) } else { o.lanes.get(o.sel).and_then(|l| l.bars.first().map(|b| (b.store, l.name.clone()))) };
+                        if let Some((n, id)) = picked {
                             let args: Vec<&str> = if k.code == KeyCode::Enter { vec!["form", "all", "--at", &id] } else { vec!["edit", &id] };
                             suspend(&mut term, &srcs[n].root.clone(), &args)?;
                             srcs = load(root)?;
@@ -1320,7 +1351,8 @@ mod tests {
         let mut o = Overlay::new(Kind::Gantt, &srcs, "jul", Some(0));
         o.view = 3;
         o.refresh(&srcs, "jul");
-        let t: Vec<String> = path_lines(&srcs, &o.plans, 100, now).iter().map(|l| l.to_string()).collect();
+        let lines = path_lines(&srcs, &o.plans, 100, now, None);
+        let t: Vec<String> = lines.iter().map(|(l, _)| l.to_string()).collect();
         let at = |needle: &str| t.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{} not in {:#?}", needle, t));
         assert!(at("lone ·") < at("Paper ·"), "by date: the lone due first");
         assert!(t[at("Paper ·")].contains("deadline") && t[at("Paper ·")].contains("due") && t[at("Paper ·")].contains("spare"), "{:#?}", t);
@@ -1329,6 +1361,15 @@ mod tests {
         assert!(rows.iter().all(|r| r.contains('│') && r.contains('╎')), "the goal's deadline and due cross its rows: {:#?}", t);
         assert!(t.iter().any(|l| l.starts_with("lone") && l.contains('✓')), "the agent task's review step: {:#?}", t);
         assert_eq!(t.iter().filter(|l| l.contains("Paper ·")).count(), 1, "register is a marker inside, no block");
+        // j past the lone block's two rows (work, review) lands in the goal's block
+        o.sel = 2;
+        let (n, id) = path_selected(&o).unwrap();
+        assert!(id == "register" || id == "write", "{}", id);
+        let lines = path_lines(&srcs, &o.plans, 100, now, Some(o.sel));
+        let marked: Vec<&Option<(usize, String)>> = lines.iter().filter(|(l, _)| l.spans.first().is_some_and(|s| s.style.add_modifier.contains(Modifier::REVERSED))).map(|(_, i)| i).collect();
+        assert_eq!(marked, [&Some((n, id.clone()))], "one marked row, the selected item");
+        let (title, _) = card(&srcs, &Row { store: Some(n), id: Some(id.clone()), module: None, line: Line::default() }, 60);
+        assert!(title.contains(&id), "the card is the selected item: {}", title);
     }
 
     #[test]
