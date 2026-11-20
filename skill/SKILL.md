@@ -284,7 +284,10 @@ a Stop hook). An adapter only calls cake: tokens per item as free fields
 activity via `cake log add --start --end [--who] [--kind chat|agent]
 [--session] [--item]`. A new harness gets its own script with the same keys.
 What stats make of them is config: `hooks/stats.example.hjson` (tokens,
-energy, CO2e, water) goes into the user's config.
+energy, CO2e, water) goes into the user's config. Guards per harness
+(`claude-code-guard.py`: at session start "load the cake skill" where a
+`.cake` exists, file edits inside `.cake/` refused); settings in the
+script's docstring.
 
 ## Output
 
