@@ -425,7 +425,16 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
 /// without work children) from the store-wide schedule; the critical path
 /// is the chain of jobs that decided the start of the one ending last
 pub fn plan(store: &Store, target: &str, user: &str, now: i64, max_review: i64) -> Vec<Planned> {
+    plans(store, &[target], user, now, max_review).remove(0)
+}
+
+/// [`plan`] for several targets from one schedule
+pub fn plans(store: &Store, targets: &[&str], user: &str, now: i64, max_review: i64) -> Vec<Vec<Planned>> {
     let jobs = schedule(store, user, now, max_review);
+    targets.iter().map(|t| plan_of(store, &jobs, t)).collect()
+}
+
+fn plan_of(store: &Store, jobs: &std::collections::HashMap<String, Job>, target: &str) -> Vec<Planned> {
     let mut ids = vec![];
     let mut stack = vec![target.to_string()];
     let mut seen = std::collections::HashSet::new();

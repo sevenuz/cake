@@ -338,6 +338,15 @@ impl Measure {
     }
 }
 
+/// gantt view 3: a target, its rows and the rows of its inner targets
+struct PathBlock {
+    store: usize,
+    target: crate::gantt::Target,
+    plan: Vec<crate::gantt::Planned>,
+    /// per `target.inner`, for their slack
+    inner: Vec<Vec<crate::gantt::Planned>>,
+}
+
 /// a full-screen overlay over the list and the card (the tabs stay)
 struct Overlay {
     kind: Kind,
@@ -353,8 +362,8 @@ struct Overlay {
     stats: Vec<stats::StoreStats>,
     /// gantt: 0 lanes per session, 1 per store, 2 per item, 3 critical paths
     view: u8,
-    /// gantt view 3: (store, target, date, plan) of items with a deadline or due
-    plans: Vec<(usize, String, i64, Vec<crate::gantt::Planned>)>,
+    /// gantt view 3: one block per target with a deadline or due
+    plans: Vec<PathBlock>,
     /// whose time is "you"
     user: String,
     /// session log lines per store, for the stats sections
@@ -390,12 +399,22 @@ impl Overlay {
         let gsrcs: Vec<crate::gantt::Src> = picked.iter().map(|n| crate::gantt::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n] }).collect();
         self.plans = picked
             .iter()
-            .flat_map(|n| crate::gantt::targets(&srcs[*n].store).into_iter().map(move |t| (*n, t.id.clone(), t.date())))
-            .map(|(n, g, d)| {
-                let p = crate::gantt::plan(&srcs[n].store, &g, user, now, srcs[n].config.max_review);
-                (n, g, d, p)
+            .flat_map(|n| {
+                let st = &srcs[*n].store;
+                let targets = crate::gantt::targets(st);
+                let ids: Vec<&str> = targets.iter().flat_map(|t| std::iter::once(t.id.as_str()).chain(t.inner.iter().map(|i| i.id.as_str()))).collect();
+                let mut all = crate::gantt::plans(st, &ids, user, now, srcs[*n].config.max_review).into_iter();
+                targets
+                    .into_iter()
+                    .map(|t| {
+                        let plan = all.next().unwrap_or_default();
+                        let inner = t.inner.iter().map(|_| all.next().unwrap_or_default()).collect();
+                        PathBlock { store: *n, target: t, plan, inner }
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
+        self.plans.sort_by_key(|b| (b.target.date().div_euclid(86400), !b.target.goal, b.target.date(), b.target.id.clone()));
         let mut lanes = match self.view {
             0 => crate::gantt::sessions(&gsrcs, user, gfrom, now),
             1 => crate::gantt::stores(&gsrcs, user, gfrom, now),
@@ -582,55 +601,134 @@ fn paint_pie(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     f.render_widget(Paragraph::new(lines), legend);
 }
 
-/// gantt view 2: a goal's open tasks from now to its deadline, the
-/// critical path in the `mine` color
-fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
+/// time a target has left after its planned work: its date minus the
+/// end of the last row (now without rows)
+fn slack(date: i64, plan: &[crate::gantt::Planned], now: i64) -> i64 {
+    date - plan.iter().filter(|p| p.step != crate::gantt::Step::Plan).map(|p| p.end).max().unwrap_or(now).max(now)
+}
+
+/// green with more than 3 days to spare, yellow up to the date, red late
+fn slack_color(s: i64) -> ratatui::style::Color {
     let t = theme::t();
+    if s > 3 * 86400 { t.ok } else if s >= 0 { t.doing } else { t.error }
+}
+
+fn span_text(s: i64) -> String {
+    if s.abs() >= 86400 { format!("{} d", s.abs() / 86400) } else { hm(s.abs()) }
+}
+
+/// gantt view 3: every target of the scope in one view, a block each on
+/// one time axis, the critical path in the `mine` color; pure, so the
+/// view can be dumped in tests
+fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64) -> Vec<Line<'static>> {
+    use crate::gantt::Step;
+    let t = theme::t();
+    if blocks.is_empty() {
+        return vec![Line::from(Span::styled("no item with a deadline or due", dim()))];
+    }
+    let far = now + 28 * 86400;
+    let dates = |tg: &crate::gantt::Target| [tg.deadline, tg.due].into_iter().flatten().filter(|d| *d <= far).collect::<Vec<_>>();
+    let end = blocks
+        .iter()
+        .flat_map(|b| b.plan.iter().map(|p| p.end).chain(dates(&b.target)).chain(b.target.inner.iter().flat_map(dates)))
+        .max()
+        .unwrap_or(now)
+        .max(now + 3600);
+    let name_w = blocks.iter().flat_map(|b| b.plan.iter().map(|p| p.id.chars().count())).max().unwrap_or(4).clamp(4, 22) + 7;
+    let w = width.saturating_sub(name_w + 2).max(10);
+    let col = |x: i64| (((x - now) as f64 / (end - now) as f64) * w as f64) as usize;
+    let short = |d: i64| util::format_timestamp(d)[5..10].to_string();
+    let mut lines = vec![Line::from(Span::styled(format!("{:nw$}  {}", "", crate::gantt::axis(now, end, w), nw = name_w), dim()))];
+    for b in blocks {
+        let tg = &b.target;
+        let title = srcs[b.store].store.get_item(&tg.id).map_or(tg.id.clone(), |i| i.title());
+        let sl = slack(tg.date(), &b.plan, now);
+        let mut head = vec![Span::styled(format!("{} ", title), Style::default().add_modifier(Modifier::BOLD))];
+        let mut meta = vec![];
+        if let Some(d) = tg.deadline {
+            meta.push(format!("deadline {}", short(d)));
+        }
+        if let Some(d) = tg.due {
+            meta.push(format!("due {}", short(d)));
+        }
+        meta.push(format!("{} left", span_text((tg.date() - now).max(0))));
+        head.push(Span::styled(format!("· {} · ", meta.join(" · ")), dim()));
+        head.push(Span::styled(if sl >= 0 { format!("{} spare", span_text(sl)) } else { format!("{} late", span_text(sl)) }, Style::default().fg(slack_color(sl))));
+        let later: Vec<String> = tg.inner.iter().filter(|i| dates(i).is_empty()).map(|i| format!("{} → {}", i.id, util::format_timestamp(i.date())[..10].to_string())).collect();
+        if !later.is_empty() {
+            head.push(Span::styled(format!(" · later: {}", later.join(", ")), dim()));
+        }
+        lines.push(Line::from(head));
+        // vertical lines: (column, solid, color); the target's and its inner targets'
+        let mut marks: Vec<(usize, bool, ratatui::style::Color)> = vec![];
+        let mut mark = |tg: &crate::gantt::Target, plan: &[crate::gantt::Planned]| {
+            let c = slack_color(slack(tg.date(), plan, now));
+            for (d, solid) in [(tg.deadline, true), (tg.due, false)] {
+                if let Some(d) = d.filter(|d| *d <= far) {
+                    marks.push((col(d).min(w - 1), solid, c));
+                }
+            }
+        };
+        mark(tg, &b.plan);
+        for (i, p) in tg.inner.iter().zip(&b.inner) {
+            mark(i, p);
+        }
+        let inner_ids: Vec<&str> = tg.inner.iter().map(|i| i.id.as_str()).collect();
+        for p in &b.plan {
+            let len = match p.step {
+                Step::Question => "◆".to_string(),
+                Step::Review => format!("✓{}", hm(p.end - p.start)),
+                _ => format!("{}{}", if p.guess { "~" } else { "" }, hm(p.end - p.start)),
+            };
+            let len_w = len.chars().count();
+            let name_style = if inner_ids.contains(&p.id.as_str()) { Style::default().add_modifier(Modifier::BOLD) } else { dim() };
+            // the id left, its length right-aligned, together name_w wide
+            let id = cut(&p.id, name_w.saturating_sub(len_w + 1));
+            let pad = name_w - id.chars().count();
+            let mut cells: Vec<Span> = vec![Span::styled(id, name_style), Span::styled(format!("{:>pad$}  ", len, pad = pad), dim())];
+            let (a, z) = (col(p.start).min(w - 1), col(p.end).max(col(p.start) + 1).min(w));
+            let color = match p.step {
+                Step::Question => t.question,
+                Step::Plan => t.dim,
+                _ if p.on_path => t.mine,
+                _ => t.hint,
+            };
+            for c in 0..w {
+                let bar = match p.step {
+                    Step::Question if c == a => Some("◆"),
+                    Step::Question => None,
+                    _ if c >= a && c < z => Some(match p.step {
+                        Step::Plan => "▔",
+                        Step::Review => "▒",
+                        _ => "█",
+                    }),
+                    _ => None,
+                };
+                cells.push(match (bar, marks.iter().find(|m| m.0 == c)) {
+                    (Some(ch), _) => Span::styled(ch, Style::default().fg(color)),
+                    (None, Some((_, solid, mc))) => Span::styled(if *solid { "│" } else { "╎" }, Style::default().fg(*mc)),
+                    (None, None) => Span::raw(" "),
+                });
+            }
+            lines.push(Line::from(cells));
+        }
+        lines.push(Line::default());
+    }
+    lines.push(Line::from(Span::styled("~ guessed · ◆ question to you · ▒ your review · │ deadline · ╎ due · path in color", dim())));
+    lines
+}
+
+fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     let scope = o.only.map_or("all stores".to_string(), |n| srcs[n].name.clone());
-    let block = boxed(format!(" gantt · critical path · {} ", scope));
+    let block = boxed(format!(" gantt · deadlines and dues · {} ", scope));
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let Some((n, goal, deadline, plan)) = o.plans.get(o.sel.min(o.plans.len().saturating_sub(1))) else {
-        f.render_widget(Paragraph::new(Span::styled("no item with a deadline or due", dim())), inner);
-        return;
-    };
-    let now = util::timestamp();
-    let title = srcs[*n].store.get_item(goal).map_or(goal.clone(), |i| i.title());
-    let left = deadline - now;
-    let end = plan.iter().map(|p| p.end).max().unwrap_or(now).max(*deadline).max(now + 3600);
-    let name_w = plan.iter().map(|p| p.id.chars().count()).max().unwrap_or(4).clamp(4, 22) + 6;
-    let width = (inner.width as usize).saturating_sub(name_w + 2).max(10);
-    let col = |x: i64| (((x - now) as f64 / (end - now) as f64) * width as f64) as usize;
-    let dl = col(*deadline).min(width - 1);
-    let mut lines = vec![Line::from(vec![
-        Span::styled(format!("{} ", title), Style::default().add_modifier(Modifier::BOLD)),
-        Span::styled(format!("· deadline {} · {} left · goal {}/{} (j/k)", util::format_timestamp(*deadline)[..10].to_string(), if left > 86400 { format!("{} d", left / 86400) } else { hm(left.max(0)) }, o.sel.min(o.plans.len() - 1) + 1, o.plans.len()), dim()),
-    ])];
-    let mut axis = vec![' '; width];
-    axis[0] = '┊';
-    axis[dl] = '│';
-    lines.push(Line::from(Span::styled(format!("{:w$}  now{}", "", axis.iter().skip(3).collect::<String>(), w = name_w), dim())));
-    for p in plan {
-        let question = p.step == crate::gantt::Step::Question;
-        let len = if question { "◆".to_string() } else if p.step == crate::gantt::Step::Review { format!("review {}", hm(p.end - p.start)) } else { format!("{}{}", if p.guess { "~" } else { "" }, hm(p.end - p.start)) };
-        let mut cells: Vec<Span> = vec![Span::styled(format!("{:w$}  ", format!("{} {}", cut(&p.id, name_w - 6), len), w = name_w), dim())];
-        let (a, b) = (col(p.start), col(p.end).max(col(p.start) + 1).min(width));
-        let color = if question { t.question } else if p.step == crate::gantt::Step::Plan { t.dim } else if p.on_path { t.mine } else { t.hint };
-        for c in 0..width {
-            let ch = if question && c == a { "◆" } else if c >= a && c < b && !question { if p.step == crate::gantt::Step::Plan { "▔" } else { "█" } } else if c == dl { "│" } else { " " };
-            cells.push(if ch == "│" { Span::styled(ch, dim()) } else { Span::styled(ch, Style::default().fg(color)) });
-        }
-        lines.push(Line::from(cells));
-    }
-    lines.push(Line::default());
-    let path: Vec<&crate::gantt::Planned> = plan.iter().filter(|p| p.on_path).collect();
-    let total: i64 = path.iter().map(|p| p.end - p.start).sum();
-    let finish = path.iter().map(|p| p.end).max().unwrap_or(now);
-    let names: Vec<&str> = path.iter().map(|p| p.id.as_str()).collect();
-    let (verdict, style) = if finish <= *deadline { ("fits ✓".to_string(), Style::default().fg(t.ok)) } else { (format!("{} over", hm(finish - deadline)), Style::default().fg(t.error)) };
-    lines.push(Line::from(vec![Span::styled(format!("critical path: {} = {} · ", names.join(" → "), hm(total)), dim()), Span::styled(verdict, style)]));
-    lines.push(Line::from(Span::styled("~ guessed estimate · ◆ question to you", dim())));
-    f.render_widget(Paragraph::new(lines), inner);
+    let lines = path_lines(srcs, &o.plans, inner.width as usize, util::timestamp());
+    // j/k scroll; the axis stays on top
+    let top = o.sel.min(lines.len().saturating_sub(inner.height as usize));
+    let mut shown = vec![lines[0].clone()];
+    shown.extend(lines.into_iter().skip(1 + top));
+    f.render_widget(Paragraph::new(shown), inner);
 }
 
 fn paint_gantt(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
@@ -1050,7 +1148,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                     KeyCode::Char('v') if o.kind == Kind::Pie => o.measure = o.measure.next(),
                     KeyCode::Char('j') | KeyCode::Down if o.kind == Kind::Stats => o.sel = (o.sel + 1).min(80),
                     KeyCode::Char('j') | KeyCode::Down if o.kind == Kind::Gantt => {
-                        let n = if o.view == 2 { o.lanes.len() } else { o.plans.len() };
+                        let n = if o.view == 2 { o.lanes.len() } else { o.plans.iter().map(|b| b.plan.len() + 2).sum() };
                         o.sel = (o.sel + 1).min(n.saturating_sub(1));
                     }
                     // items: open the tree on it, or edit it
@@ -1197,6 +1295,40 @@ mod tests {
         let b = selectable(&rows, a, true);
         assert!(rows[a].store.is_some() && rows[b].store.is_some() && b > a);
         assert_eq!(selectable(&rows, b, true), b, "stays on the last");
+    }
+
+    #[test]
+    fn the_path_view_shows_every_target_as_a_block_with_its_markers() {
+        style::init("unicode");
+        let now = util::timestamp();
+        let day = |d: i64| util::format_timestamp(now + d * 86400)[..10].to_string();
+        let mut goal = Item::new("g".into(), vec![], None, vec!["goal".into()]);
+        goal.set_content("# Paper\n".into());
+        goal.set_deadline(Some(day(10))).unwrap();
+        goal.set_due(Some(day(5))).unwrap();
+        let mut work = task("write", "jul");
+        work.set_parent(Some("g".into()));
+        work.set_estimate(Some("2h".into())).unwrap();
+        let mut reg = task("register", "jul");
+        reg.set_parent(Some("g".into()));
+        reg.set_estimate(Some("1h".into())).unwrap();
+        reg.set_deadline(Some(day(3))).unwrap();
+        let mut lone = task("lone", "ai");
+        lone.set_estimate(Some("1h".into())).unwrap();
+        lone.set_due(Some(day(2))).unwrap();
+        let srcs = vec![src("phd", vec![goal, work, reg, lone])];
+        let mut o = Overlay::new(Kind::Gantt, &srcs, "jul", Some(0));
+        o.view = 3;
+        o.refresh(&srcs, "jul");
+        let t: Vec<String> = path_lines(&srcs, &o.plans, 100, now).iter().map(|l| l.to_string()).collect();
+        let at = |needle: &str| t.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{} not in {:#?}", needle, t));
+        assert!(at("lone ·") < at("Paper ·"), "by date: the lone due first");
+        assert!(t[at("Paper ·")].contains("deadline") && t[at("Paper ·")].contains("due") && t[at("Paper ·")].contains("spare"), "{:#?}", t);
+        let rows: Vec<&String> = t.iter().skip(at("Paper ·") + 1).take(2).collect();
+        assert!(rows.iter().any(|r| r.starts_with("register")) && rows.iter().any(|r| r.starts_with("write")), "{:#?}", t);
+        assert!(rows.iter().all(|r| r.contains('│') && r.contains('╎')), "the goal's deadline and due cross its rows: {:#?}", t);
+        assert!(t.iter().any(|l| l.starts_with("lone") && l.contains('✓')), "the agent task's review step: {:#?}", t);
+        assert_eq!(t.iter().filter(|l| l.contains("Paper ·")).count(), 1, "register is a marker inside, no block");
     }
 
     #[test]
