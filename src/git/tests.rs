@@ -282,3 +282,11 @@ fn conflict_markers_detected_only_at_line_start() {
     assert!(has_conflict_markers("a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> x\n"));
     assert!(!has_conflict_markers("a\n`<<<<<<< `\n==\n"));
 }
+
+#[test]
+fn sync_hints_by_git_message() {
+    assert!(sync_hint("fetch", "git@github.com: Permission denied (publickey).").contains("ssh-add"));
+    assert!(sync_hint("fetch", "ssh: Could not resolve hostname github.com: Temporary failure in name resolution").contains("online"));
+    assert!(sync_hint("push", "! [rejected] HEAD -> main (fetch first)").contains("again"));
+    assert_eq!(sync_hint("merge", "something else"), "");
+}

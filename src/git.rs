@@ -176,6 +176,36 @@ fn conflict_error(dir: &Path) -> Box<dyn Error> {
     ))
 }
 
+/// what to do after a failed sync step, from git's message
+fn sync_hint(step: &str, msg: &str) -> &'static str {
+    let m = msg.to_lowercase();
+    let has = |keys: &[&str]| keys.iter().any(|k| m.contains(k));
+    if has(&["permission denied", "publickey", "authentication failed", "could not read username", "host key verification failed", "passphrase"]) {
+        "Check your SSH key or credentials: `ssh-add` loads the key into ssh-agent (once per login), `ssh -T git@<host>` tests it."
+    } else if has(&["could not resolve host", "connection timed out", "network is unreachable", "connection refused", "operation timed out", "temporary failure"]) {
+        "No connection to the remote. Your changes stay committed locally; run `cake sync` again when online."
+    } else if has(&["does not appear to be a git repository", "repository not found", "no such file or directory"]) {
+        "The remote is not reachable at its URL; check it with `git -C .cake remote -v`."
+    } else if step == "push" && has(&["non-fast-forward", "fetch first", "stale info"]) {
+        "The remote moved while syncing; run `cake sync` again."
+    } else if step == "push" && has(&["remote rejected", "declined", "protected branch"]) {
+        "The remote refused the push (a hook or a protected branch); see its message above."
+    } else {
+        ""
+    }
+}
+
+/// one sync step: on failure the error names the step, git's message and a hint
+fn sync_step(dir: &Path, step: &str, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = run(dir, args)?;
+    if out.status.success() {
+        return Ok(String::from_utf8(out.stdout)?.trim().to_string());
+    }
+    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let hint = sync_hint(step, &msg);
+    Err(error::git(format!("sync: {} failed: {}{}{}", step, msg, if hint.is_empty() { "" } else { "\n" }, hint)))
+}
+
 /// fetch, merge the upstream (no rebase) and push; leaves a conflicted merge
 /// in progress and returns an error listing the conflicted files
 pub fn sync(dir: &Path) -> Result<(), Box<dyn Error>> {
@@ -189,11 +219,11 @@ pub fn sync(dir: &Path) -> Result<(), Box<dyn Error>> {
     if log.is_dir() {
         commit(dir, &[log], "cake session log")?;
     }
-    git(dir, &["fetch", "-q", &remote])?;
-    if let Err(e) = git(dir, &["merge", "-q", "--no-edit", "@{u}"]) {
+    sync_step(dir, "fetch", &["fetch", "-q", &remote])?;
+    if let Err(e) = sync_step(dir, "merge", &["merge", "-q", "--no-edit", "@{u}"]) {
         return Err(if merge_in_progress(dir)? { conflict_error(dir) } else { e });
     }
-    git(dir, &["push", "-q", &remote, "HEAD"])?;
+    sync_step(dir, "push", &["push", "-q", &remote, "HEAD"])?;
     Ok(())
 }
 

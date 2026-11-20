@@ -61,7 +61,8 @@ fn conflict_blocks_writes_until_resolved() {
     env.cake_ok(&a, &["sync"]);
     env.cake_ok(&b, &["edit", "one", "--tag", "from-b"]);
 
-    assert!(env.cake_err(&b, &["sync"]).contains("items/one.md"));
+    let e = env.cake_err(&b, &["sync"]);
+    assert!(e.contains("items/one.md") && e.contains("cake sync --continue"), "{}", e);
     assert!(env.cake_err(&b, &["add", "-m", "# new"]).contains("items/one.md"));
     env.cake_ok(&b, &["ls"]); // reads still work
     assert!(env.cake_err(&b, &["sync", "--continue"]).contains("markers"));
@@ -132,4 +133,31 @@ fn plain_store_outside_git_does_not_commit() {
     assert!(dir.join(".cake/items/x.md").exists());
     assert!(!dir.join(".cake/.git").exists());
     assert!(env.cake_err(&dir, &["sync"]).contains("not a git store"));
+}
+
+#[test]
+fn sync_errors_name_the_step_and_what_to_do() {
+    let env = Env::new();
+    let a = env.repo("a");
+    env.cake_ok(&a, &["init"]);
+    env.cake_ok(&a, &["add", "one", "-m", "# one"]);
+    env.cake_ok(&a, &["sync", "--publish"]);
+
+    // a push the remote refuses (a hook)
+    let hook = env.path("remote.git").join("hooks/pre-receive");
+    fs::write(&hook, "#!/bin/sh\necho no pushes today >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    env.cake_ok(&a, &["add", "two", "-m", "# two"]);
+    let e = env.cake_err(&a, &["sync"]);
+    assert!(e.contains("sync: push failed") && e.contains("no pushes today") && e.contains("refused the push"), "{}", e);
+    fs::remove_file(&hook).unwrap();
+
+    // a remote that is gone
+    git(&a.join(".cake"), &["remote", "set-url", "origin", env.path("gone.git").to_str().unwrap()]);
+    let e = env.cake_err(&a, &["sync"]);
+    assert!(e.contains("sync: fetch failed") && e.contains("remote -v"), "{}", e);
 }
