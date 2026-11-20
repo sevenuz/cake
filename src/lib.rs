@@ -368,6 +368,12 @@ pub enum Commands {
         #[arg(short, long, value_name = "TEXT")]
         comment: Option<String>,
     },
+    /// the rule and goal notes that apply to an item (none: the whole
+    /// store's top level); agents read them before working on it
+    Rules {
+        /// item id
+        id: Option<String>,
+    },
     /// show an item, or any markdown file
     Show {
         /// item id or file path
@@ -561,6 +567,7 @@ impl Commands {
                 one(target)?
             }
             Commands::Rename { id, .. } => one(id)?,
+            Commands::Rules { id: Some(id) } => one(id)?,
             Commands::Mv { id, parent, .. } => {
                 one(id)?;
                 if let Some(p) = parent.as_mut().filter(|p| *p != "-") {
@@ -1123,6 +1130,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         Some(Commands::Status {}) => commands::status(&config, &store)?,
         Some(Commands::Stats { period, all }) => commands::stats(&config, &store, period, *all)?,
         Some(Commands::Show { target }) => commands::show(debug, &config, &store, target)?,
+        Some(Commands::Rules { id }) => commands::rules(&config, &store, id.as_deref())?,
         Some(Commands::Init { parent }) => commands::init(debug, &config, cli.global, cli.store.is_some().then_some(root.as_path()), parent.as_deref(), &store)?,
         Some(Commands::Config {}) => commands::config(debug, &config)?,
         Some(Commands::Sync { .. }) => unreachable!("handled before loading the store"),

@@ -144,8 +144,9 @@ No depth limit; nest by meaning.
 Per store (`cake --store <path> … --json`), when asked to triage or work:
 
 1. `cake sync --json` (only in a routine or when asked).
-2. Read rules: notes tagged `rule`/`goal` up the tree of what you touch
-   (top level: the whole store). They override defaults here.
+2. Read rules: `cake rules <id> --json` before working on an item (the
+   rule and goal notes on its way up), `cake rules --json` for the whole
+   store. They override defaults here. (`-t rule,goal` means both tags.)
 3. Answers and comments: `cake ls -l --assignee <you>,ai --status task
    --json`. A new `comment (…)` line in `## Log` (older items: at the end
    of the body) is a change request; a `blocked_by` item that is now
@@ -203,7 +204,8 @@ While the user is in the chat, the chat is the work loop and cake the
 record. Nothing is asked or answered twice.
 
 - **Session start:** read the handoff of the goal you work in
-  (`<goal>-handoff` and its children); bring up `discuss` items first.
+  (`<goal>-handoff` and its children) and `cake rules <goal> --json`;
+  bring up `discuss` items first.
 - **Session end** (the user leaves, or a big topic is done): rewrite that
   handoff: state and next step, open threads as children, graduated
   threads moved out. Never a new handoff note.
@@ -246,6 +248,7 @@ cake edit <task> --blocked-by <question> --json
 cake ls --json [selectors]              # tree: matches with children; -l adds bodies
 cake ready --json                       # = ls --ready: ready tasks (agents: yours and ai)
 cake show <id> --json                   # one item with body
+cake rules [<id>] --json                # rule and goal notes that apply to it
 cake add [ID] --json [--task|--note] [-p ID] [--assignee WHO] [-t TAGS] [--blocked-by IDS] [--prio N] [--due D] [--deadline D] [--est 2h] -m TEXT
 cake set <status> <ids> [-m TEXT] [--commit H1,H2] --json   # inbox note task doing review done dropped; -m appends
 # aliases: done, drop, do (task), note, review: `cake review <id> -m "changed …"`

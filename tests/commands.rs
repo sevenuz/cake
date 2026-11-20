@@ -1031,3 +1031,19 @@ fn commits_attach_on_review_and_edit() {
     assert!(read_item(&d, "work").contains("commits: [abc123, def456, 0aa]"));
     assert!(env.cake_ok(&d, &["show", "work"]).contains("commits abc123 def456 0aa"));
 }
+
+#[test]
+fn rules_lists_the_rule_and_goal_notes_on_the_way_up() {
+    let env = Env::new();
+    let d = env.plain_store();
+    env.cake_ok(&d, &["add", "all", "--note", "-t", "rule", "-m", "# no new dependencies"]);
+    env.cake_ok(&d, &["add", "paper", "--note", "-t", "goal", "-m", "# paper"]);
+    env.cake_ok(&d, &["add", "other", "--note", "-t", "goal", "-m", "# other goal"]);
+    env.cake_ok(&d, &["add", "cite", "--note", "-t", "rule", "-p", "paper", "-m", "# cite every system"]);
+    env.cake_ok(&d, &["add", "elsewhere", "--note", "-t", "rule", "-p", "other", "-m", "# not for the paper"]);
+    env.cake_ok(&d, &["add", "fix", "--task", "-p", "paper", "-m", "# fix a claim"]);
+    assert_eq!(json_ids(&env, &d, &["rules", "fix"]), ["all", "paper", "cite"]);
+    assert_eq!(json_ids(&env, &d, &["rules"]), ["all", "other", "paper"], "without an id: the top level");
+    assert!(env.cake_ok(&d, &["rules", "fi"]).contains("cite every system"), "a prefix, plain text");
+    assert!(env.cake_err(&d, &["rules", "nope"]).contains("nope"));
+}
