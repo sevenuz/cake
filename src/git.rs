@@ -9,7 +9,17 @@ use crate::error;
 #[cfg(test)]
 mod tests;
 
+static DEBUG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// with `-d`: every git command is printed to stderr before it runs
+pub fn set_debug(on: bool) {
+    DEBUG.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+    if DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("git -C {} {}", dir.display(), args.join(" "));
+    }
     Ok(Command::new("git").arg("-C").arg(dir).args(args).output()?)
 }
 

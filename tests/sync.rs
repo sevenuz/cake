@@ -161,3 +161,16 @@ fn sync_errors_name_the_step_and_what_to_do() {
     let e = env.cake_err(&a, &["sync"]);
     assert!(e.contains("sync: fetch failed") && e.contains("remote -v"), "{}", e);
 }
+
+#[test]
+fn debug_prints_git_commands_before_they_run() {
+    let env = Env::new();
+    let a = env.repo("a");
+    env.cake_ok(&a, &["init"]);
+    let with = env.cake(&a, &["-d", "add", "one", "-m", "# one"]);
+    assert!(with.status.success());
+    let err = String::from_utf8_lossy(&with.stderr);
+    assert!(err.lines().any(|l| l.starts_with("git -C ") && l.contains(" commit")), "{}", err);
+    let without = env.cake(&a, &["add", "two", "-m", "# two"]);
+    assert!(!String::from_utf8_lossy(&without.stderr).contains("git -C "));
+}

@@ -794,6 +794,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         _ => eprintln!("{}", s.yellow()),
     };
     debug(&format!("debug mode is on."));
+    git::set_debug(cli.debug > 0);
 
     debug(&format!("{:?}", args));
 
