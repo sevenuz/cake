@@ -1,8 +1,6 @@
-//! who worked when: lanes of time bars for the dashboard's `g` overlay.
-//! G1 lanes per session (you, each agent per store, packed so parallel
-//! work gets its own lane, and what waited on you), G2 lanes per store
-//! shaded by how many worked at once. Pure: stores and log lines come in,
-//! styled lines go out.
+//! who worked when: time-bar lanes for the dashboard's gantt overlay (per
+//! session, per store, per item, critical paths). Pure: stores and log
+//! lines in, styled lines out.
 
 use crate::item::{Item, Status};
 use crate::store::Store;
@@ -54,8 +52,8 @@ fn waits(store: &Store, user: &str, now: i64) -> Vec<(i64, i64)> {
         .collect()
 }
 
-/// G1: you, the agents of each store (one lane, shaded by how many
-/// sessions worked at once), and what waited on you
+/// session lanes: you, the agents of each store (one lane, shaded by how
+/// many sessions worked at once), and what waited on you
 pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
     let mut you = vec![];
     let mut out = vec![];
@@ -89,7 +87,7 @@ pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
     lanes
 }
 
-/// G3: one lane per item worked in [from, to]: its timers, and the
+/// item lanes: one per item worked in [from, to]: its timers, and the
 /// user's chat time on it (light), first started first
 pub fn items(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
     let mut out: Vec<Lane> = vec![];
@@ -111,12 +109,12 @@ pub fn items(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
     out
 }
 
-/// G2: one lane per store with everything that ran there; render shades
-/// it by how many bars overlap
+/// store lanes: one per store with everything that ran there; render
+/// shades it by how many bars overlap
 pub fn stores(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
-    let g1 = sessions(srcs, user, from, to);
+    let by_session = sessions(srcs, user, from, to);
     (0..srcs.len())
-        .map(|n| Lane { name: srcs[n].name.to_string(), bars: g1.iter().flat_map(|l| l.bars.iter().filter(|b| b.store == n).cloned()).collect(), stacked: true })
+        .map(|n| Lane { name: srcs[n].name.to_string(), bars: by_session.iter().flat_map(|l| l.bars.iter().filter(|b| b.store == n).cloned()).collect(), stacked: true })
         .collect()
 }
 
@@ -181,8 +179,8 @@ pub fn axis(from: i64, to: i64, width: usize) -> String {
     out.into_iter().collect()
 }
 
-/// a lane as `width` cells: G1 bars in their store's color, G2 (`shade`)
-/// by how many at once
+/// a lane as `width` cells: session lane bars in their store's color,
+/// store lanes (`shade`) by how many at once
 pub fn render(lane: &Lane, from: i64, to: i64, width: usize, colors: &[Color], shade: bool, ascii: bool) -> Line<'static> {
     let shade = shade || lane.stacked;
     let bars: Vec<&Bar> = lane.bars.iter().collect();
