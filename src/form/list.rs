@@ -669,7 +669,7 @@ fn commit(ui: &mut Ui, ctx: &Ctx, screen: &mut Screen, st: &mut State, item: &Va
     let (root, note, decided) = (ctx.root, &mut st.note, &mut st.decided);
     let id = str_of(item, "id").to_string();
     let key = ItemKey::new(root, &id);
-    let result = match ui.save(screen, || apply(ctx.cake, item, change, ctx.user, ctx.sort_who.as_deref()))? {
+    let result = match ui.save(screen, || ctx.cake.apply(&id, change, ctx.sort_who.as_deref()))? {
         Ok(r) => r,
         Err(e) => {
             *note = Some((format!("{}: {}", id, e), true));

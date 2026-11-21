@@ -1,3 +1,4 @@
+mod actions;
 mod agent;
 mod alias;
 mod cli;
@@ -56,7 +57,7 @@ fn read_message(message: &Option<String>) -> Result<Option<String>, Box<dyn Erro
 }
 
 /// one-line commit subject from the command line, at most 72 chars plus the agent tag
-fn commit_message(args: &[String], agent: Option<String>) -> String {
+pub(crate) fn commit_message(args: &[String], agent: Option<String>) -> String {
     let line = format!("cake {}", args.join(" ").split_whitespace().collect::<Vec<_>>().join(" "));
     let mut message: String = line.chars().take(72).collect();
     if message.len() < line.len() {
@@ -177,7 +178,7 @@ fn open_root(root: PathBuf, how: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 /// bare cake in a terminal: the dashboard; `cake form`: the form. Both run
-/// without the lock, the form runs every change as its own cake call.
+/// without the lock, the form takes it per change.
 /// true when one of them ran
 fn route_interactive(cli: &Cli, ctx: &Ctx) -> Result<bool, Box<dyn Error>> {
     let (root, config) = (&ctx.root, ctx.config);
@@ -192,7 +193,7 @@ fn route_interactive(cli: &Cli, ctx: &Ctx) -> Result<bool, Box<dyn Error>> {
             // in the ALL tree
             let (modules, last_tab) = if modules.is_empty() { (config.form.clone(), true) } else { (modules.clone(), false) };
             let options = form::Options { modules, all: cli.global, width: config.form_width, keys: config.keys.clone(), tree_depth: config.tree_depth, sort_who: config.sort_who.clone(), agent_commands: config.agent_commands.clone(), last_tab, at: at.clone() };
-            form::run(root, &config.user(root), options)?
+            form::run(root, config, &config.user(root), options)?
         }
         _ => return Ok(false),
     }
