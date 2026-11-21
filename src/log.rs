@@ -93,7 +93,7 @@ pub fn read(root: &Path, from: i64, to: i64) -> Vec<Line> {
     let mut out = vec![];
     for e in entries.flatten() {
         let path = e.path();
-        if path.extension().map_or(true, |x| x != "jsonl") {
+        if path.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };

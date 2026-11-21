@@ -482,7 +482,7 @@ impl Item {
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.timetrack.len() % 2 == 0
+        self.timetrack.len().is_multiple_of(2)
     }
 
     pub fn start(&mut self) -> Result<(), String> {

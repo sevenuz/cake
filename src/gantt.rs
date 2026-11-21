@@ -283,7 +283,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
     .unwrap_or(900);
     // open work: tasks with a status (not inbox), plans apart
     let work = |i: &Item| matches!(i.status(), Some(Status::Task | Status::Doing | Status::Review));
-    let kids = |id: &str| -> Vec<String> { items.get(id).map_or(vec![], |i| i.children().iter().filter(|c| !i.blocked_by().contains(c)).filter(|c| items.get(*c).is_some_and(|c| work(c))).cloned().collect()) };
+    let kids = |id: &str| -> Vec<String> { items.get(id).map_or(vec![], |i| i.children().iter().filter(|c| !i.blocked_by().contains(c)).filter(|c| items.get(*c).is_some_and(&work)).cloned().collect()) };
     let plans: HashSet<String> = items.values().filter(|i| work(i) && !kids(i.id()).is_empty()).map(|i| i.id().clone()).collect();
     // the jobs that wait for an id: its leaves (a plan), else its last step
     fn leaves(id: &str, plans: &HashSet<String>, kids: &dyn Fn(&str) -> Vec<String>, out: &mut Vec<String>, depth: usize) {
@@ -321,7 +321,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         for b in i.blocked_by() {
             let mut ls = vec![];
             leaves(b, &plans, &kids, &mut ls, 0);
-            for l in ls.iter().filter(|l| items.get(*l).is_some_and(|l| work(l))) {
+            for l in ls.iter().filter(|l| items.get(*l).is_some_and(&work)) {
                 let j = jobs.get(&last_key(l))?;
                 if j.end > at.0 {
                     at = (j.end, Some(last_key(l)));

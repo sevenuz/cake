@@ -656,7 +656,7 @@ fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64, sel: O
         meta.push(format!("{} left", span_text((tg.date() - now).max(0))));
         head.push(Span::styled(format!("· {} · ", meta.join(" · ")), dim()));
         head.push(Span::styled(if sl >= 0 { format!("{} spare", span_text(sl)) } else { format!("{} late", span_text(sl)) }, Style::default().fg(slack_color(sl))));
-        let later: Vec<String> = tg.inner.iter().filter(|i| dates(i).is_empty()).map(|i| format!("{} → {}", i.id, util::format_timestamp(i.date())[..10].to_string())).collect();
+        let later: Vec<String> = tg.inner.iter().filter(|i| dates(i).is_empty()).map(|i| format!("{} → {}", i.id, &util::format_timestamp(i.date())[..10])).collect();
         if !later.is_empty() {
             head.push(Span::styled(format!(" · later: {}", later.join(", ")), dim()));
         }
@@ -1104,7 +1104,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
         loop {
             let tab = (v.tab > 0).then(|| v.tab - 1);
             let rows = rows(&srcs, tab, user);
-            if rows.get(v.sel).map_or(true, |r| r.store.is_none()) {
+            if rows.get(v.sel).is_none_or(|r| r.store.is_none()) {
                 v.sel = selectable(&rows, v.sel, true);
             }
             term.draw(|f| paint(f, &srcs, &v, &rows, &total, &side, user))?;

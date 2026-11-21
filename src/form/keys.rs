@@ -365,7 +365,7 @@ impl Keymap {
         }
         let mut seq = vec![first];
         loop {
-            if self.escapes.iter().any(|e| *e == seq) {
+            if self.escapes.contains(&seq) {
                 return Ok(Text::Escape);
             }
             if !self.escapes.iter().any(|e| e.len() > seq.len() && e.starts_with(&seq)) {

@@ -28,7 +28,7 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
         let Some(item) = store.get_item(id).cloned() else { continue };
         let has = |t: &str| item.tags().iter().any(|x| x == t);
         // without `by` it was written by hand (or in Obsidian): the user's
-        let mine = item.by().map_or(true, |b| b == user);
+        let mine = item.by().is_none_or(|b| b == user);
         let open = matches!(item.status(), Some(Status::Task) | Some(Status::Doing));
         let mut what = vec![];
         let mut next = item.clone();

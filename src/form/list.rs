@@ -598,7 +598,7 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
         let level = if kind == Kind::All { ui.all_filter } else { 0 };
         let mut all = load(ui, cake, root, &changed, level >= 2)?;
         keep_order(ui.order.entry(root.to_path_buf()).or_default(), &mut all);
-        let tagged = |i: &Value| ui.tag_filter.as_ref().map_or(true, |t| i["tags"].as_array().is_some_and(|ts| ts.iter().any(|x| x.as_str() == Some(t))));
+        let tagged = |i: &Value| ui.tag_filter.as_ref().is_none_or(|t| i["tags"].as_array().is_some_and(|ts| ts.iter().any(|x| x.as_str() == Some(t))));
         let mut matched: Vec<String> = all
             .iter()
             .filter(|i| tagged(i) && if kind == Kind::All { in_all(i, if ui.tag_filter.is_some() { level.max(1) } else { level }) } else { matches(kind, i, &all, user, since) })

@@ -111,7 +111,7 @@ impl Selector {
 
     /// check if selector is empty, except exclude_tags
     pub fn is_empty(&self) -> bool {
-        return self.ids.is_empty()
+        self.ids.is_empty()
             && self.children.is_empty()
             && self.parents.is_empty()
             && self.tags.is_empty()
@@ -130,7 +130,7 @@ impl Selector {
             && self.assignee.is_empty()
             && !self.childless
             && self.has.is_empty()
-            && self.where_.is_empty();
+            && self.where_.is_empty()
     }
 
     fn matches_search(&self, content: &str) -> bool {
@@ -144,7 +144,7 @@ impl Selector {
     }
 
     /// checks if item should be excluded
-    pub fn exclude(&self, key: &String, store: &Store) -> bool {
+    pub fn exclude(&self, key: &str, store: &Store) -> bool {
         let item = store.get_item(key).unwrap();
         !util::contains_element(item.tags(), &self.exclude_tags)
     }
@@ -216,7 +216,7 @@ impl Selector {
                 }
             }
             for i in path1.iter().chain(path2.iter()) {
-                if !r.contains(&i) {
+                if !r.contains(i) {
                     r.push(i.to_string());
                 }
             }
@@ -232,7 +232,7 @@ impl Selector {
         let keys = keys
             .iter()
             .filter(|key| {
-                let item = store.get_item(&key).unwrap();
+                let item = store.get_item(key).unwrap();
                 self.is_empty()
                     || self.ids.contains(key)
                     || util::contains_element(item.children(), &self.children)
@@ -265,8 +265,8 @@ impl Selector {
         let keys = keys
             .iter()
             .filter(|key| {
-                let item = store.get_item(&key).unwrap();
-                (self.ids.is_empty() || self.ids.contains(&key))
+                let item = store.get_item(key).unwrap();
+                (self.ids.is_empty() || self.ids.contains(key))
                     && (self.children.is_empty()
                         || util::is_subset(&self.children, item.children()))
                     && (self.parents.is_empty() || util::is_subset(&self.parents, item.parents()))

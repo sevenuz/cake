@@ -588,7 +588,7 @@ impl Commands {
                 }
             }
             Commands::Show { target, .. }
-                if store.resolve(target).map_or(false, |t| store.get_item(&t).is_some() || store.is_archived(&t)) =>
+                if store.resolve(target).is_ok_and(|t| store.get_item(&t).is_some() || store.is_archived(&t)) =>
             {
                 one(target)?
             }
@@ -647,11 +647,11 @@ impl Commands {
 }
 
 /// prints an error from `run`: json on stdout with `--json`, else text on stderr
-pub fn print_error(e: &Box<dyn Error>) {
+pub fn print_error(e: &(dyn Error + 'static)) {
     if out::json() {
         let json = serde_json::json!({
             "v": 1,
-            "error": { "code": error::code(e.as_ref()), "message": e.to_string() },
+            "error": { "code": error::code(e), "message": e.to_string() },
         });
         println!("{}", json);
     } else {
@@ -913,7 +913,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         _ => (),
     }
 
-    let exclusive = cli.command.as_ref().map_or(false, |c| {
+    let exclusive = cli.command.as_ref().is_some_and(|c| {
         c.writes() || matches!(c, Commands::Sync { .. })
     });
     let mut lock = util::lock_file(&root)?;
@@ -943,7 +943,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             "store has an unresolved merge, conflicted: {}. Resolve, then `cake sync --continue` (or `--abort`).",
             conflicted.join(", ")
         );
-        if cli.command.as_ref().map_or(false, Commands::writes) {
+        if cli.command.as_ref().is_some_and(Commands::writes) {
             return Err(error::conflict(msg));
         }
         eprintln!("{}", msg.yellow());
@@ -983,7 +983,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 None => default_parent(&root, &store),
             };
             let report = commands::add(
-            &debug,
+            debug,
             &config,
             &mut store,
             Selector::new(
@@ -1039,7 +1039,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 store.get_item(id).ok_or_else(|| error::not_found(id))?;
                 if fields {
                     commands::edit(
-                        &debug,
+                        debug,
                         &config,
                         &mut store,
                         id,
@@ -1096,7 +1096,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             commands::Report::Items(ids.clone())
         }
         Some(Commands::Remove { selector }) => {
-            commands::remove(debug, &mut &mut store, selector.selector(&selector.ids, &root, &config)?)?
+            commands::remove(debug, &mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Start { selector }) => {
             if config.agent().is_some() {
@@ -1104,7 +1104,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     return Err(error::coded("waiting_for_review", msg));
                 }
             }
-            commands::start(debug, &mut &mut store, selector.selector(&selector.ids, &root, &config)?)?
+            commands::start(debug, &mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Stop { selector }) => {
             commands::stop(debug, &config, &mut store, selector.selector(&selector.ids, &root, &config)?)?

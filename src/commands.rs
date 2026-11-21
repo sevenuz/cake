@@ -89,9 +89,9 @@ where
     item.set_blocked_by(options.blocked_by);
     item.set_by(config.author(store.root()));
     item.set_content(content);
-    debug(&item.content());
+    debug(item.content());
     store.add(item)?;
-    view::print(&config, store.get_item(&id).unwrap().print_long())?;
+    view::print(config, store.get_item(&id).unwrap().print_long())?;
     Ok(Report::Items(vec![id]))
 }
 
@@ -167,7 +167,7 @@ where
             item.set_owner(o);
         }
         store.get_item_mut(id).unwrap().set(item);
-        view::print(&config, store.get_item(id).unwrap().print_long())?;
+        view::print(config, store.get_item(id).unwrap().print_long())?;
         return Ok(Report::Items(vec![id.to_owned()]));
     }
     let (text, edited) = options.edited.ok_or_else(|| error::invalid("Nothing to edit."))?;
@@ -188,7 +188,7 @@ where
     }
     store.check_existence(&item, true)?;
     store.edit(item)?;
-    view::print(&config, store.get_item(id).unwrap().print_long())?;
+    view::print(config, store.get_item(id).unwrap().print_long())?;
     Ok(Report::Items(vec![id.to_owned()]))
 }
 
@@ -607,16 +607,6 @@ fn union_seconds(mut spans: Vec<(i64, i64)>) -> i64 {
     total + current.map_or(0, |(s, e)| e - s)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn union_counts_overlaps_once() {
-        assert_eq!(super::union_seconds(vec![(0, 10), (5, 15), (20, 30)]), 25);
-        assert_eq!(super::union_seconds(vec![(20, 30), (0, 40)]), 40);
-        assert_eq!(super::union_seconds(vec![]), 0);
-    }
-}
-
 pub fn list<F>(
     debug: F,
     config: &Config,
@@ -635,7 +625,7 @@ where
     let ids: HashSet<String> = selector
         .get(store, true)
         .into_iter()
-        .filter(|id| show_closed || store.get_item(id).map_or(false, |i| i.status().map_or(true, |s| s.is_open())))
+        .filter(|id| show_closed || store.get_item(id).is_some_and(|i| i.status().is_none_or(|s| s.is_open())))
         .filter(|id| in_scope(id))
         .collect();
     let order = tree(store, &ids);
@@ -646,7 +636,7 @@ where
             .map(|(_, id)| store.get_item(id).unwrap().to_string())
             .collect::<Vec<_>>()
             .join("\n---\n");
-        view::print(&config, text)?;
+        view::print(config, text)?;
     } else if !out::json() {
         let color = style::color();
         let short = store.short_ids();
@@ -695,7 +685,7 @@ fn tree(store: &Store, ids: &HashSet<String>) -> Vec<(String, String)> {
     }
     let roots = sorted(
         ids.iter()
-            .filter(|id| store.get_item(id).unwrap().parents().first().map_or(true, |p| !ids.contains(p)))
+            .filter(|id| store.get_item(id).unwrap().parents().first().is_none_or(|p| !ids.contains(p)))
             .cloned()
             .collect(),
     );
@@ -720,7 +710,7 @@ fn line(item: &Item, short: &str, color: bool) -> String {
         Some(Status::Dropped) => g.dropped,
     };
     let tags: String = item.tags().iter().map(|t| format!(" #{}", t)).collect();
-    let open = item.status().map_or(true, |s| s.is_open());
+    let open = item.status().is_none_or(|s| s.is_open());
     if !color {
         return format!("{} {} {}{}", marker, short, item.title(), tags);
     }
@@ -745,7 +735,7 @@ where
     debug(&format!("show: {:?}", target));
     let data = match store.get_item(target) {
         Some(item) => {
-            view::print(&config, item.print_long())?;
+            view::print(config, item.print_long())?;
             let ids: HashSet<String> = item.children().iter().cloned().collect();
             let children = tree(store, &ids);
             if !children.is_empty() && !out::json() {
@@ -761,7 +751,7 @@ where
         None if Path::new(target).is_file() => fs::read_to_string(target)?,
         None => return Err(error::coded("not_found", format!("{} is no item id or file.", target))),
     };
-    view::print(&config, data.clone())?;
+    view::print(config, data.clone())?;
     Ok(Report::Value(serde_json::json!({ "path": target, "content": data })))
 }
 
@@ -969,4 +959,14 @@ pub fn edit_file(config: &Config, file: &Path) -> Result<(), Box<dyn Error>> {
 /// at most `n` characters of `s`
 fn cut_to(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn union_counts_overlaps_once() {
+        assert_eq!(super::union_seconds(vec![(0, 10), (5, 15), (20, 30)]), 25);
+        assert_eq!(super::union_seconds(vec![(20, 30), (0, 40)]), 40);
+        assert_eq!(super::union_seconds(vec![]), 0);
+    }
 }

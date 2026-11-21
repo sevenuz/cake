@@ -57,7 +57,7 @@ pub fn toplevel(dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
 /// repo is not, so cake never commits to the code branch.
 pub fn is_store_repo(dir: &Path) -> bool {
     match (toplevel(dir), dir.canonicalize()) {
-        (Ok(top), Ok(dir)) => top.canonicalize().map_or(false, |t| t == dir),
+        (Ok(top), Ok(dir)) => top.canonicalize().is_ok_and(|t| t == dir),
         _ => false,
     }
 }
@@ -255,7 +255,7 @@ pub fn sync_continue(dir: &Path) -> Result<(), Box<dyn Error>> {
     let unresolved: Vec<&String> = files
         .iter()
         .filter(|f| {
-            std::fs::read_to_string(dir.join(f)).map_or(false, |c| has_conflict_markers(&c))
+            std::fs::read_to_string(dir.join(f)).is_ok_and(|c| has_conflict_markers(&c))
         })
         .collect();
     if !unresolved.is_empty() {

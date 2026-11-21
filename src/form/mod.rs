@@ -382,7 +382,7 @@ fn header(names: &[String], counts: &[usize], done: &[bool], step: usize, handle
         }
         let count = format!(" {} / {}", handled, total);
         let bar_w = (width as usize).saturating_sub(count.len()).max(4);
-        let full = if total == 0 { 0 } else { bar_w * handled.min(total) / total };
+        let full = (bar_w * handled.min(total)).checked_div(total).unwrap_or(0);
         let bar = vec![
             Span::styled(g.bar_full.repeat(full), Style::default().fg(step_color(step))),
             Span::styled(g.bar_empty.repeat(bar_w - full), dim()),
@@ -608,7 +608,7 @@ fn paint_max(f: &mut ratatui::Frame, header_lines: &[Line<'static>], screen: &Sc
         f.render_widget(Paragraph::new(Span::styled(text.clone(), s)), note_a);
     }
     if let Some((title, text, at)) = &screen.overlay {
-        let w = width.min(64).max(20);
+        let w = width.clamp(20, 64);
         let inner_w = w.saturating_sub(4).max(1) as usize;
         let (lines, (crow, ccol)) = wrap_line(&Line::from(text.clone()), inner_w, *at);
         let h = (lines.len() as u16 + 2).min(area.height);

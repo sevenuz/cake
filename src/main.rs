@@ -48,7 +48,7 @@ fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
     if let Err(e) = run() {
-        print_error(&e);
+        print_error(e.as_ref());
         std::process::exit(1);
     }
 }

@@ -11,160 +11,6 @@ use std::{
     process::Command,
 };
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::Sandbox;
-    use serial_test::serial;
-
-    //#[should_panic]
-    #[test]
-    fn test_parse_time() {
-        assert_eq!(parse_time("3s").unwrap().unwrap(), timestamp() - 3);
-        assert_eq!(parse_time("1h").unwrap().unwrap(), timestamp() - 60 * 60);
-        assert_eq!(parse_time("30m").unwrap().unwrap(), timestamp() - 30 * 60);
-        assert_eq!(
-            parse_time("30m1s4w").unwrap().unwrap(),
-            timestamp() - (30 * 60 + 1 + 4 * 7 * 24 * 60 * 60)
-        );
-        assert_eq!(
-            parse_time("1y1d").unwrap().unwrap(),
-            timestamp() - (365 * 24 * 60 * 60 + 24 * 60 * 60)
-        );
-        assert!(parse_time("100sc1hwac3h1sinn").is_err());
-        assert!(parse_time("1T").is_err());
-        assert!(parse_time("0.5Y").is_err());
-    }
-
-
-    #[test]
-    fn test_timestamp_round_trip() {
-        assert_eq!(parse_timestamp(&format_timestamp(1678197184)).unwrap(), 1678197184);
-        assert_eq!(parse_timestamp("2023-03-07T14:53:04+01:00").unwrap(), 1678197184);
-    }
-
-    #[test]
-    fn test_timestamp_to_hms() {
-        assert_eq!(timestamp_to_hms(1000), "16m40s");
-    }
-
-
-    #[test]
-    fn test_split_comma_cleanup() {
-        assert_eq!(
-            split_comma_cleanup(" a , b ,,c ".to_string()),
-            vec!["a", "b", "c"]
-        );
-        assert_eq!(split_comma_cleanup("".to_string()), Vec::<String>::new());
-    }
-
-    #[test]
-    fn test_split_comma_tags_excludes_tilde_prefixed_entries() {
-        assert_eq!(
-            split_comma_tags("work, ~blocked, urgent".to_string()),
-            vec!["work", "urgent"]
-        );
-    }
-
-    #[test]
-    fn test_split_comma_exclude_tags_keeps_only_tilde_prefixed_entries() {
-        assert_eq!(
-            split_comma_exclude_tags("work, ~blocked, urgent".to_string()),
-            vec!["blocked"]
-        );
-    }
-
-    #[test]
-    fn test_remove_illegal_characters_strips_leading_tilde_and_pipes() {
-        assert_eq!(remove_illegal_characters("~a|b|c".to_string()), "abc");
-    }
-
-    #[test]
-    fn test_contains_element() {
-        assert!(contains_element(&vec!["a", "b"], &vec!["b", "c"]));
-        assert!(!contains_element(&vec!["a"], &vec!["b", "c"]));
-    }
-
-    #[test]
-    fn test_is_subset() {
-        assert!(is_subset(&vec!["a", "b"], &vec!["a", "b", "c"]));
-        assert!(!is_subset(&vec!["a", "d"], &vec!["a", "b", "c"]));
-    }
-
-
-
-
-    #[test]
-    fn test_generate_id_uses_only_alphabet_characters_and_length_six() {
-        let id = generate_id();
-        assert_eq!(id.len(), 6);
-        assert!(id.chars().all(|c| "abcdefghjkmnpqrstuvwxyz".contains(c)));
-    }
-
-    #[test]
-    fn parse_date_understands_short_forms() {
-        use chrono::{Datelike, Duration};
-        let today = Local::now().date_naive();
-        let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
-        assert_eq!(parse_date("2026-11-30").unwrap(), "2026-11-30");
-        assert_eq!(parse_date("today").unwrap(), fmt(today));
-        assert_eq!(parse_date("Tomorrow").unwrap(), fmt(today + Duration::days(1)));
-        assert_eq!(parse_date("+3d").unwrap(), fmt(today + Duration::days(3)));
-        assert_eq!(parse_date("2w").unwrap(), fmt(today + Duration::days(14)));
-        assert_eq!(parse_age("3m").unwrap(), 90 * 86400);
-        assert_eq!(timestamp_to_hms(3700), "1h1m40s");
-        assert_eq!(timestamp_to_hms(9000), "2h30m");
-        assert_eq!(parse_age("2w").unwrap(), 14 * 86400);
-        assert!(parse_age("3").is_err() && parse_age("xm").is_err() && parse_age("3h").is_err());
-        assert_eq!(parse_date("1w2d").unwrap(), fmt(today + Duration::days(9)));
-        let fri = parse_date("fri").unwrap();
-        let fri = chrono::NaiveDate::parse_from_str(&fri, "%Y-%m-%d").unwrap();
-        assert_eq!(fri.weekday(), chrono::Weekday::Fri);
-        assert!(fri >= today && fri < today + Duration::days(7));
-        assert_eq!(parse_date("friday").unwrap(), fmt(fri));
-        assert_eq!(parse_date("30.11.2027").unwrap(), "2027-11-30");
-        let next = parse_date("1.1.").unwrap();
-        assert!(next > fmt(today) && next.ends_with("-01-01"), "{}", next);
-        for bad in ["soon", "fr", "31.2.", "+3x", "frix"] {
-            assert!(parse_date(bad).is_err(), "{}", bad);
-        }
-    }
-
-    #[test]
-    fn free_id_skips_taken_ids() {
-        let first = free_id(|_| false);
-        let other = free_id(|id| id == first);
-        assert_eq!(other.len(), 6);
-        assert_ne!(first, other);
-    }
-
-    #[test]
-    fn check_id_refuses_path_characters() {
-        assert!(check_id("merge-driver").is_ok());
-        assert!(check_id("a/b").is_err());
-        assert!(check_id(".hidden").is_err());
-    }
-
-    #[test]
-    #[serial]
-    fn find_store_locates_store_in_an_ancestor_directory() {
-        let sandbox = Sandbox::new();
-        std::fs::create_dir_all("a/b/c").unwrap();
-        std::fs::create_dir_all("a/.cake/items").unwrap();
-
-        let found = find_store(&sandbox.path().join("a/b/c")).unwrap();
-
-        assert_eq!(found, sandbox.path().join("a/.cake"));
-    }
-
-    #[test]
-    #[serial]
-    fn find_store_falls_back_to_global_store() {
-        let sandbox = Sandbox::new();
-        assert_eq!(find_store(sandbox.path()).unwrap(), global_store().unwrap());
-    }
-}
-
 /// a random id that `taken` does not hold yet
 pub fn free_id(taken: impl Fn(&str) -> bool) -> String {
     std::iter::repeat_with(generate_id).find(|id| !taken(id)).unwrap()
@@ -226,7 +72,7 @@ pub fn parse_duration(t: &str) -> Result<i64, Box<dyn Error>> {
     let mut values: [i64; 6] = [0, 0, 0, 0, 0, 0];
 
     let mut last_pos = 0;
-    for (i, c) in t.chars().enumerate() {
+    for (i, c) in t.char_indices() {
         if UNIT.contains(&c) {
             match t[last_pos..i].parse::<i64>() {
                 Err(err) => return Err(Box::new(err)),
@@ -234,7 +80,7 @@ pub fn parse_duration(t: &str) -> Result<i64, Box<dyn Error>> {
                     values[UNIT.iter().position(|e| *e == c).unwrap()] = n;
                 }
             }
-            last_pos = i + 1;
+            last_pos = i + c.len_utf8();
         } else if !NUMBERS.contains(&c) {
             return Err("Wrong time format".into());
         }
@@ -335,10 +181,9 @@ pub fn split_comma_tags(s: String) -> Vec<String> {
         return vec![];
     }
     s.split(",")
-        .into_iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .filter(|s| s.chars().next().unwrap() != '~')
+        .filter(|s| !s.starts_with('~'))
         .map(|s| remove_illegal_characters(s.to_string()))
         .collect()
 }
@@ -348,10 +193,9 @@ pub fn split_comma_exclude_tags(s: String) -> Vec<String> {
         return vec![];
     }
     s.split(",")
-        .into_iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .filter(|s| s.chars().next().unwrap() == '~')
+        .filter(|s| s.starts_with('~'))
         .map(|s| remove_illegal_characters(s.to_string()))
         .collect()
 }
@@ -363,7 +207,6 @@ pub fn split_comma_cleanup(s: String) -> Vec<String> {
         return vec![];
     }
     s.split(",")
-        .into_iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| remove_illegal_characters(s.to_string()))
@@ -373,7 +216,7 @@ pub fn split_comma_cleanup(s: String) -> Vec<String> {
 fn remove_illegal_characters(mut s: String) -> String {
     // remove ~ when on start of str
     // because it is used as exclude sign
-    if s.chars().next().unwrap() == '~' {
+    if s.starts_with('~') {
         s = s.replacen("~", "", 1);
     }
     // not allowed because pipe is used in metadata header of markdown representation
@@ -412,9 +255,9 @@ pub fn config_path() -> Result<PathBuf, Box<dyn Error>> {
     if let Some(proj_dirs) = ProjectDirs::from("net", "sevenuz", PKG_NAME) {
         let path = proj_dirs.config_dir();
         fs::create_dir_all(path)?;
-        return Ok(path.to_path_buf());
+        Ok(path.to_path_buf())
     } else {
-        return Err("Could not find config directory".into());
+        Err("Could not find config directory".into())
     }
 }
 
@@ -553,3 +396,156 @@ where
     true
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Sandbox;
+    use serial_test::serial;
+
+    //#[should_panic]
+    #[test]
+    fn test_parse_time() {
+        assert_eq!(parse_time("3s").unwrap().unwrap(), timestamp() - 3);
+        assert_eq!(parse_time("1h").unwrap().unwrap(), timestamp() - 60 * 60);
+        assert_eq!(parse_time("30m").unwrap().unwrap(), timestamp() - 30 * 60);
+        assert_eq!(
+            parse_time("30m1s4w").unwrap().unwrap(),
+            timestamp() - (30 * 60 + 1 + 4 * 7 * 24 * 60 * 60)
+        );
+        assert_eq!(
+            parse_time("1y1d").unwrap().unwrap(),
+            timestamp() - (365 * 24 * 60 * 60 + 24 * 60 * 60)
+        );
+        assert!(parse_time("100sc1hwac3h1sinn").is_err());
+        assert!(parse_time("1T").is_err());
+        assert!(parse_time("0.5Y").is_err());
+    }
+
+
+    #[test]
+    fn test_timestamp_round_trip() {
+        assert_eq!(parse_timestamp(&format_timestamp(1678197184)).unwrap(), 1678197184);
+        assert_eq!(parse_timestamp("2023-03-07T14:53:04+01:00").unwrap(), 1678197184);
+    }
+
+    #[test]
+    fn test_timestamp_to_hms() {
+        assert_eq!(timestamp_to_hms(1000), "16m40s");
+    }
+
+
+    #[test]
+    fn test_split_comma_cleanup() {
+        assert_eq!(
+            split_comma_cleanup(" a , b ,,c ".to_string()),
+            vec!["a", "b", "c"]
+        );
+        assert_eq!(split_comma_cleanup("".to_string()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_split_comma_tags_excludes_tilde_prefixed_entries() {
+        assert_eq!(
+            split_comma_tags("work, ~blocked, urgent".to_string()),
+            vec!["work", "urgent"]
+        );
+    }
+
+    #[test]
+    fn test_split_comma_exclude_tags_keeps_only_tilde_prefixed_entries() {
+        assert_eq!(
+            split_comma_exclude_tags("work, ~blocked, urgent".to_string()),
+            vec!["blocked"]
+        );
+    }
+
+    #[test]
+    fn test_remove_illegal_characters_strips_leading_tilde_and_pipes() {
+        assert_eq!(remove_illegal_characters("~a|b|c".to_string()), "abc");
+    }
+
+    #[test]
+    fn test_contains_element() {
+        assert!(contains_element(&["a", "b"], &["b", "c"]));
+        assert!(!contains_element(&["a"], &["b", "c"]));
+    }
+
+    #[test]
+    fn test_is_subset() {
+        assert!(is_subset(&["a", "b"], &["a", "b", "c"]));
+        assert!(!is_subset(&["a", "d"], &["a", "b", "c"]));
+    }
+
+
+
+
+    #[test]
+    fn test_generate_id_uses_only_alphabet_characters_and_length_six() {
+        let id = generate_id();
+        assert_eq!(id.len(), 6);
+        assert!(id.chars().all(|c| "abcdefghjkmnpqrstuvwxyz".contains(c)));
+    }
+
+    #[test]
+    fn parse_date_understands_short_forms() {
+        use chrono::{Datelike, Duration};
+        let today = Local::now().date_naive();
+        let fmt = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+        assert_eq!(parse_date("2026-11-30").unwrap(), "2026-11-30");
+        assert_eq!(parse_date("today").unwrap(), fmt(today));
+        assert_eq!(parse_date("Tomorrow").unwrap(), fmt(today + Duration::days(1)));
+        assert_eq!(parse_date("+3d").unwrap(), fmt(today + Duration::days(3)));
+        assert_eq!(parse_date("2w").unwrap(), fmt(today + Duration::days(14)));
+        assert_eq!(parse_age("3m").unwrap(), 90 * 86400);
+        assert_eq!(timestamp_to_hms(3700), "1h1m40s");
+        assert_eq!(timestamp_to_hms(9000), "2h30m");
+        assert_eq!(parse_age("2w").unwrap(), 14 * 86400);
+        assert!(parse_age("3").is_err() && parse_age("xm").is_err() && parse_age("3h").is_err());
+        assert_eq!(parse_date("1w2d").unwrap(), fmt(today + Duration::days(9)));
+        let fri = parse_date("fri").unwrap();
+        let fri = chrono::NaiveDate::parse_from_str(&fri, "%Y-%m-%d").unwrap();
+        assert_eq!(fri.weekday(), chrono::Weekday::Fri);
+        assert!(fri >= today && fri < today + Duration::days(7));
+        assert_eq!(parse_date("friday").unwrap(), fmt(fri));
+        assert_eq!(parse_date("30.11.2027").unwrap(), "2027-11-30");
+        let next = parse_date("1.1.").unwrap();
+        assert!(next > fmt(today) && next.ends_with("-01-01"), "{}", next);
+        for bad in ["soon", "fr", "31.2.", "+3x", "frix"] {
+            assert!(parse_date(bad).is_err(), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn free_id_skips_taken_ids() {
+        let first = free_id(|_| false);
+        let other = free_id(|id| id == first);
+        assert_eq!(other.len(), 6);
+        assert_ne!(first, other);
+    }
+
+    #[test]
+    fn check_id_refuses_path_characters() {
+        assert!(check_id("merge-driver").is_ok());
+        assert!(check_id("a/b").is_err());
+        assert!(check_id(".hidden").is_err());
+    }
+
+    #[test]
+    #[serial]
+    fn find_store_locates_store_in_an_ancestor_directory() {
+        let sandbox = Sandbox::new();
+        std::fs::create_dir_all("a/b/c").unwrap();
+        std::fs::create_dir_all("a/.cake/items").unwrap();
+
+        let found = find_store(&sandbox.path().join("a/b/c")).unwrap();
+
+        assert_eq!(found, sandbox.path().join("a/.cake"));
+    }
+
+    #[test]
+    #[serial]
+    fn find_store_falls_back_to_global_store() {
+        let sandbox = Sandbox::new();
+        assert_eq!(find_store(sandbox.path()).unwrap(), global_store().unwrap());
+    }
+}

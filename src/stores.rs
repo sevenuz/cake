@@ -230,7 +230,7 @@ mod tests {
         }
         register(&a, "paper", &[]).unwrap();
         register(&b, "paper", &[]).unwrap();
-        register(&a, "other", &[d.clone()]).unwrap();
+        register(&a, "other", std::slice::from_ref(&d)).unwrap();
         let stores = load().unwrap();
         assert_eq!(stores.keys().collect::<Vec<_>>(), vec!["paper", "paper-2"]);
         assert_eq!(stores["paper"].dirs, vec![Dir::Path(absolute(&d))]);

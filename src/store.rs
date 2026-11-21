@@ -106,7 +106,7 @@ pub mod inner {
         }
 
         pub fn check_existence(&self, item: &Item, itself: bool) -> Result<(), Box<dyn Error>> {
-            self.check_id(&item.id(), itself)?;
+            self.check_id(item.id(), itself)?;
             for id in item.children() {
                 if !self.items.contains_key(id) {
                     return Err(error::not_found(id));
@@ -231,7 +231,7 @@ pub mod inner {
                     Self::load_dir(&path, Some(&name), skip, items, paths)?;
                     continue;
                 }
-                if path.extension().map_or(true, |e| e != "md") {
+                if path.extension().is_none_or(|e| e != "md") {
                     continue;
                 }
                 let stem = path.file_stem().unwrap().to_string_lossy().to_string();
@@ -584,7 +584,7 @@ pub mod inner {
         }
 
         pub fn score(&self, id: &str, now: i64) -> i64 {
-            let Some(i) = self.items.get(id).filter(|i| i.status().map_or(true, |s| s.is_open())) else {
+            let Some(i) = self.items.get(id).filter(|i| i.status().is_none_or(|s| s.is_open())) else {
                 return 0;
             };
             let w = WEIGHTS.get_or_init(ScoreWeights::default);
@@ -872,16 +872,16 @@ pub mod inner {
         }
 
         pub fn get_item(&self, id: &str) -> Option<&Item> {
-            return self.items.get(id);
+            self.items.get(id)
         }
 
         pub fn get_item_mut(&mut self, id: &str) -> Option<&mut Item> {
             self.dirty.insert(id.to_owned());
-            return self.items.get_mut(id);
+            self.items.get_mut(id)
         }
 
         pub fn get(&self) -> &HashMap<String, Item> {
-            return &self.items;
+            &self.items
         }
 
         /// generates an ItemView for every element in items, executing children recursively
@@ -901,13 +901,13 @@ pub mod inner {
             }
             for s in items.iter() {
                 if let Some(_item) = self.items.get(s) {
-                    if !path.contains(&s) {
+                    if !path.contains(s) {
                         path.push(s.to_string());
                         let mut res1 = vec![];
                         let mut res2 = vec![];
                         if up {
                             res1 = self.recursive_execute(
-                                &_item.parents(),
+                                _item.parents(),
                                 path,
                                 depth + 1,
                                 max_depth,
@@ -919,11 +919,11 @@ pub mod inner {
                             item: _item,
                             depth,
                             state: RecState::Normal,
-                            has_children: _item.children().len() > 0,
+                            has_children: !_item.children().is_empty(),
                         });
                         if !up {
                             res2 = self.recursive_execute(
-                                &_item.children(),
+                                _item.children(),
                                 path,
                                 depth + 1,
                                 max_depth,
@@ -936,12 +936,12 @@ pub mod inner {
                             item: _item,
                             depth,
                             state: RecState::Reappearence,
-                            has_children: _item.children().len() > 0,
+                            has_children: !_item.children().is_empty(),
                         });
                     }
                 }
             }
-            return res;
+            res
         }
     }
 

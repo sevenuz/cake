@@ -139,5 +139,5 @@ pub fn g() -> &'static Glyphs {
 
 /// color only on a terminal and without NO_COLOR (no-color.org)
 pub fn color() -> bool {
-    std::env::var_os("NO_COLOR").map_or(true, |v| v.is_empty()) && std::io::stdout().is_terminal()
+    std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && std::io::stdout().is_terminal()
 }
