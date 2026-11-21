@@ -21,7 +21,7 @@ pub fn check_id(id: &str) -> Result<(), Box<dyn Error>> {
     if id.trim().is_empty() || id.starts_with('.') || id.contains(['/', '\\']) {
         return Err(error::invalid(format!("'{}' is not a valid id (no '/', '\\', leading '.').", id)));
     }
-    if id == crate::store::inner::ARCHIVE {
+    if id == crate::store::ARCHIVE {
         return Err(error::invalid(format!("'{}' is reserved for the archive directory.", id)));
     }
     Ok(())

@@ -1,5 +1,5 @@
 use crate::util;
-use crate::Error;
+use std::error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;

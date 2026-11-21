@@ -22,11 +22,6 @@ pub const MAX_DEPTH: usize = 10;
 /// directory below items/ for old closed items, a reserved id
 pub const ARCHIVE: &str = "archive";
 
-/// old path of ARCHIVE, still used by util
-pub mod inner {
-    pub use super::ARCHIVE;
-}
-
 pub struct Store {
     root: PathBuf,
     items: HashMap<String, Item>,
@@ -223,7 +218,7 @@ impl Store {
     }
 
     /// items/<ancestors>/<id>.md, unknown ancestors and cycles end the chain
-    fn item_path(&self, id: &str) -> PathBuf {
+    pub fn item_path(&self, id: &str) -> PathBuf {
         let chain: Vec<&String> = self.ancestors(id).map(|a| a.id()).collect();
         let mut path = if self.archived.contains(id) { Self::archive_dir(&self.root) } else { Self::items_dir(&self.root) };
         for p in chain.iter().rev() {

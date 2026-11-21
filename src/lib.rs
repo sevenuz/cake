@@ -31,7 +31,6 @@ use clap::CommandFactory;
 use cli::{Cli, Commands, LogAction};
 use config::Config;
 use item::Status;
-use selector::Selector;
 use std::env::current_dir;
 use std::error::Error;
 use std::io::IsTerminal;
@@ -39,24 +38,6 @@ use std::path::{Path, PathBuf};
 use ratatui::crossterm::style::Stylize;
 
 pub use out::print_error;
-
-/// the default goal of the dir we run in, when it links to `root`; a goal
-/// that is gone: the top level, with a warning
-fn default_parent(root: &std::path::Path, store: &Store) -> Option<String> {
-    let cwd = current_dir().ok()?;
-    let (linked, parent) = stores::link_of(&stores::load().ok()?, &cwd)?;
-    let same = |a: &std::path::Path| std::fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
-    if same(&linked) != same(root) {
-        return None;
-    }
-    let parent = parent?;
-    out::debug(&format!("scope: goal {} (this dir is linked to it in stores.json)", parent));
-    if store.get_item(&parent).is_none() {
-        eprintln!("the goal {} of this dir is gone: added at the top level (cake --store … init --parent <id> to fix)", parent);
-        return None;
-    }
-    Some(parent)
-}
 
 /// -m value, "-" reads stdin; empty content is refused, e.g. from a pipe
 /// whose writer died
@@ -107,11 +88,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             return Ok(());
         }
         let mut store = load_store(&ctx, command.as_mut())?;
-        if let Some(report) = dispatch(&ctx, &mut store, command.as_ref(), inputs)? {
-            commit(&ctx, &mut store, command.as_ref())?;
-            if out::json() {
-                out::print_report(&store, report);
-            }
+        let report = dispatch(&ctx, &mut store, command.as_ref(), inputs)?;
+        commit(&ctx, &mut store, command.as_ref())?;
+        if out::json() {
+            out::print_report(&store, report);
         }
         Ok(())
     })
@@ -281,103 +261,56 @@ fn load_store(ctx: &Ctx, command: Option<&mut Commands>) -> Result<Store, Box<dy
     Ok(store)
 }
 
-/// runs the command; None: it printed its own output, nothing to save
-fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: Inputs) -> Result<Option<commands::Report>, Box<dyn Error>> {
-    let (root, config, args) = (&ctx.root, ctx.config, ctx.args);
+/// runs the command
+fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: Inputs) -> Result<commands::Report, Box<dyn Error>> {
+    let (root, config) = (&ctx.root, ctx.config);
     let Inputs { message, comment, edited } = inputs;
-    let report = match command {
-        Some(Commands::Add {
-            ids,
-            children,
-            parents,
-            tags,
-            task,
-            note,
-            assignee,
-            owner,
-            due,
-            deadline,
-            prio,
-            est,
-            blocked_by,
-            ..
-        }) => {
-            // -p - : the top level; no -p: the goal of the linked dir
-            let parents = match parents.as_deref() {
-                Some("-") => None,
-                Some(_) => parents.clone(),
-                None if ctx.global => None,
-                None => default_parent(root, store),
-            };
-            let report = commands::add(
-            config,
-            store,
-            Selector::new(
-                ids, children, &parents, tags, &None, &None, &false, &false, &0, &false,
-            )?,
-            message,
-            commands::AddOptions {
-                status: if *task {
-                    Some(Status::Task)
-                } else if *note {
-                    None
-                } else {
-                    Some(Status::Inbox)
-                },
-                assignee: assignee.as_deref().map(|w| config.who(root, w)).transpose()?.flatten(),
-                owner: owner.as_deref().map(|w| config.who(root, w)).transpose()?.flatten(),
-                user: config.user(root),
-                due: due.to_owned(),
-                deadline: deadline.to_owned(),
+    let selector = |s: &cli::SelectorArgs| s.selector(&s.ids, root, config);
+    Ok(match command {
+        Some(Commands::Add { ids, children, parents, tags, task, note, assignee, owner, due, deadline, prio, est, blocked_by, .. }) => {
+            let options = commands::AddOptions {
+                id: ids.clone(),
+                parent: parents.clone(),
+                global: ctx.global,
+                children: util::split_list(children.as_deref().unwrap_or_default()),
+                // a/b selects either tag, it is no tag
+                tags: util::split_marked(tags.as_deref().unwrap_or_default()).0.into_iter().filter(|t| !t.contains('/')).collect(),
+                task: *task,
+                note: *note,
+                assignee: assignee.clone(),
+                owner: owner.clone(),
+                due: due.clone(),
+                deadline: deadline.clone(),
                 priority: *prio,
-                estimate: est.to_owned(),
+                estimate: est.clone(),
                 blocked_by: util::split_list(blocked_by.as_deref().unwrap_or_default()),
-            },
-        )?;
-            if let (Some(p), commands::Report::Items(ids)) = (&parents, &report) {
-                if !out::json() {
-                    eprintln!("{} → {}", ids.join(", "), p);
-                }
-            }
-            report
+            };
+            commands::add(config, store, message, options)?
         }
         Some(c @ Commands::Edit { ids, .. }) => {
             let options = commands::EditOptions { edited, body: message, comment, ..c.edit_options().unwrap() };
             commands::edit(config, store, ids, options)?
         }
-        Some(Commands::Remove { selector }) => {
-            commands::remove(store, selector.selector(&selector.ids, root, config)?)?
-        }
-        Some(Commands::Start { selector }) => {
+        Some(Commands::Remove { selector: s }) => commands::remove(store, selector(s)?)?,
+        Some(Commands::Start { selector: s }) => {
             if config.agent().is_some() {
                 if let Some(msg) = commands::reviews_full(store, &Config::store(root)?) {
                     return Err(error::coded("waiting_for_review", msg));
                 }
             }
-            commands::start(store, selector.selector(&selector.ids, root, config)?)?
+            commands::start(store, selector(s)?)?
         }
-        Some(Commands::Stop { selector }) => {
-            commands::stop(config, store, selector.selector(&selector.ids, root, config)?)?
-        }
+        Some(Commands::Stop { selector: s }) => commands::stop(config, store, selector(s)?)?,
         Some(Commands::Mv { id, parent: Some(parent), .. }) => commands::mv(store, id, parent)?,
-        Some(Commands::Mv { id, to_store: Some(target), .. }) => commands::mv_to_store(
-            config,
-            store,
-            id,
-            &stores::resolve(&stores::load()?, target)?,
-            &commit_message(&args[1..], config.agent()),
-        )?,
-        Some(Commands::Mv { .. }) => unreachable!("clap requires a parent or --to-store"),
-        Some(Commands::Rename { id, new }) => {
-            let report = commands::rename(store, id, new)?;
-            if let Err(e) = stores::rename_parent(root, id, new) {
-                eprintln!("stores.json: links to {} keep the old id: {}", id, e);
-            }
-            report
+        Some(Commands::Mv { id, to_store: Some(target), .. }) => {
+            let target = stores::resolve(&stores::load()?, target)?;
+            commands::mv_to_store(config, store, id, &target, &commit_message(&ctx.args[1..], config.agent()))?
         }
+        Some(Commands::Mv { .. }) => unreachable!("clap requires a parent or --to-store"),
+        Some(Commands::Rename { id, new }) => commands::rename(store, id, new)?,
         Some(Commands::Archive { older, dry_run }) => commands::archive(store, older, *dry_run)?,
-        Some(Commands::Set { to, selector, commit, .. }) => {
-            let selector = selector.selector(&selector.ids, root, config)?;
+        Some(Commands::Set { to, selector: s, commit, .. }) => {
+            let selector = selector(s)?;
             let commits = util::split_list(commit.as_deref().unwrap_or_default());
             let name = if to == "drop" { "dropped" } else { to.as_str() };
             match Status::parse(name).map_err(error::invalid)? {
@@ -390,97 +323,24 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
                 Some(st) => commands::set_status(store, selector, st, message, &commits)?,
             }
         }
-        Some(Commands::List { selector, long, all, archive, wide }) => {
-            let all = &(*all || *archive);
-            let mut selector = selector.selector(&selector.ids, root, config)?;
-            if let Some(a) = selector.along.as_ref().filter(|a| !a.is_empty() && store.get_item(a).is_none()) {
-                return Err(error::coded("not_found", format!("{} is no item id.", a)));
-            }
-            // a dir linked to a goal sees that goal's subtree
-            let scope = if *wide || ctx.global || !selector.ids.is_empty() || !selector.parents.is_empty() || selector.along.is_some() {
-                None
-            } else {
-                default_parent(root, store)
-            };
-            if selector.ready {
-                // an agent sees its own tasks and those for any agent, and
-                // none while the reviews are full
-                if let Some(agent) = config.agent() {
-                    if selector.assignee.is_empty() {
-                        selector.assignee = vec![agent, "ai".into()];
-                    }
-                }
-                if let Some(msg) = config.agent().and(commands::reviews_full(store, &Config::store(root)?)) {
-                    say!("{}", msg);
-                    out::print_report(store, commands::Report::Brief(vec![]));
-                    return Ok(None);
-                }
-            } else if selector.along.is_none() && selector.only.is_none() {
-                selector.rchildren = true;
-            }
-            commands::list(config, store, selector, *long, *all, scope.as_deref())?
+        Some(Commands::List { selector: s, long, all, archive, wide }) => {
+            let options = commands::ListOptions { long: *long, all: *all || *archive, wide: *wide, global: ctx.global };
+            commands::list(config, store, selector(s)?, options)?
         }
         Some(Commands::Status {}) => commands::status(config, store)?,
         Some(Commands::Stats { period, all }) => commands::stats(config, store, period, *all)?,
         Some(Commands::Show { target, diff: None }) => commands::show(config, store, target)?,
-        Some(Commands::Show { target, diff: Some(since) }) => {
-            if store.get_item(target).is_none() {
-                return Err(error::coded("not_found", format!("{} is no item id.", target)));
-            }
-            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-            let since = if since.is_empty() {
-                history::Since::Who(history::Who::caller(config, root))
-            } else if let Ok(day) = util::parse_date(since) {
-                if day > today {
-                    return Err(error::invalid(format!("--diff {}: {} lies in the future", since, day)));
-                }
-                history::Since::Date(day)
-            } else {
-                history::Since::Who(history::Who::parse(config, root, since))
-            };
-            let path = store.item_json(target).and_then(|j| j["path"].as_str().map(String::from)).unwrap_or_default();
-            let rel = Path::new(&path).strip_prefix(root).map(|p| p.to_string_lossy().to_string()).unwrap_or(path);
-            if !git::is_store_repo(root) {
-                return Err(error::invalid("--diff needs the store's git history; this store has none."));
-            }
-            let diff = history::diff(root, &rel, &since)?;
-            say!("{}", if diff.is_empty() { "no change since then" } else { diff.as_str() });
-            let mut item = store.item_json(target).unwrap_or_default();
-            if let Some(m) = item.as_object_mut() {
-                m.insert("diff".into(), diff.into());
-            }
-            commands::Report::Value(serde_json::json!({ "items": [item] }))
-        }
+        Some(Commands::Show { target, diff: Some(since) }) => commands::show_diff(config, store, target, since)?,
         Some(Commands::Init { parent }) => commands::init(config, ctx.global, ctx.store_flag.then_some(root.as_path()), parent.as_deref(), store)?,
-        Some(Commands::Config { which: None }) => commands::config(config)?,
-        Some(Commands::Config { which: Some(_) }) => {
-            if out::json() {
-                return Err(error::invalid("cake config opens an editor, it has no --json output."));
-            }
-            let file = root.join("config.hjson");
-            if !file.is_file() {
-                std::fs::write(&file, config::STORE_TEMPLATE)?;
-            }
-            commands::edit_file(config, &file)?;
-            if !config.disable_git && git::is_store_repo(root) {
-                git::commit(root, &[file], &commit_message(&args[1..], config.agent()))?;
-            }
-            commands::Report::None
+        Some(Commands::Config { which }) => {
+            commands::config(config, which.is_some().then_some(root.as_path()), &commit_message(&ctx.args[1..], config.agent()))?
         }
         Some(Commands::Sync { .. }) => unreachable!("handled before loading the store"),
         Some(Commands::Form { .. }) => unreachable!("handled before the lock"),
         Some(Commands::Migrate { apply, only }) => crate::migrate::run(store, &config.user(root), *apply, only.as_deref())?,
         Some(Commands::Log { action: LogAction::Add { start, end, who, kind, session, item } }) => {
-            let at = |t: &str| t.parse::<i64>().or_else(|_| util::parse_timestamp(t)).map_err(|_| error::invalid(format!("'{}' is no time (unix seconds or RFC 3339)", t)));
-            let (s, e) = (at(start)?, at(end)?);
-            if e < s {
-                return Err(error::invalid("--end is before --start"));
-            }
-            let mut l = log::Line::new(s, e, who.as_deref().unwrap_or(&config.user(root)), kind);
-            l.session = session.clone();
-            l.item = item.clone();
-            log::append(root, &[l])?;
-            commands::Report::None
+            let span = commands::LogSpan { start, end, who: who.as_deref(), kind, session: session.clone(), item: item.clone() };
+            commands::log_add(config, root, span)?
         }
         None => {
             if !out::json() {
@@ -488,9 +348,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
             }
             commands::Report::None
         }
-    };
-
-    Ok(Some(report))
+    })
 }
 
 /// settle, the agent session, save and the git commit

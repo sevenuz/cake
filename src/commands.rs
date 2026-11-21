@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::item::{Item, Status};
 use crate::store::Store;
 use crate::view;
-use crate::Selector;
+use crate::selector::Selector;
 use crate::{error, git, out, say, style, util};
 use std::error::Error;
 use std::collections::HashSet;
@@ -13,14 +13,25 @@ use std::process::Command;
 use crate::theme;
 use ratatui::style::{Modifier, Style};
 
-/// fields of a new item besides selector and content
+/// a new item, besides its content
+#[derive(Default)]
 pub struct AddOptions {
-    /// None: a note
-    pub status: Option<Status>,
+    /// a custom id, default: a random one
+    pub id: Option<String>,
+    /// the parent, "-" the top level; None: the goal of a linked dir
+    pub parent: Option<String>,
+    /// -g: never the goal of a linked dir
+    pub global: bool,
+    /// items moved under the new one
+    pub children: Vec<String>,
+    pub tags: Vec<String>,
+    /// a task right away, or a note; else the inbox
+    pub task: bool,
+    pub note: bool,
+    /// me, ai, a name, - (nobody)
     pub assignee: Option<String>,
+    /// default: the parent's owner, for a task you
     pub owner: Option<String>,
-    /// the human, default owner of tasks
-    pub user: String,
     pub due: Option<String>,
     pub deadline: Option<String>,
     pub priority: Option<u64>,
@@ -28,7 +39,6 @@ pub struct AddOptions {
     pub blocked_by: Vec<String>,
 }
 
-/// adds an item; without content the editor opens, which needs a terminal
 /// what a command reports, printed as json with `--json`
 pub enum Report {
     None,
@@ -45,50 +55,78 @@ fn store_report(root: &Path) -> Report {
     Report::Value(serde_json::json!({ "store": root }))
 }
 
-pub fn add(
-    config: &Config,
-    store: &mut Store,
-    selector: Selector,
-    content: Option<String>,
-    options: AddOptions,
-) -> Result<Report, Box<dyn Error>> {
-    out::debug(&format!("add {:?}, content: {:?}", selector, content));
+/// adds an item with `content` (from -m or the editor)
+pub fn add(config: &Config, store: &mut Store, content: Option<String>, options: AddOptions) -> Result<Report, Box<dyn Error>> {
+    out::debug(&format!("add {:?} under {:?}, content: {:?}", options.id, options.parent, content));
     let content = content.ok_or_else(|| error::invalid("No content, use -m TEXT (- for stdin)."))?;
-    let id = match selector.ids.first() {
-        Some(id) => id.to_string(),
+    let root = store.root().to_path_buf();
+    // -p - : the top level; no -p: the goal of the linked dir
+    let parent = match options.parent.as_deref() {
+        Some("-") => None,
+        Some(p) => Some(p.to_string()),
+        None if options.global => None,
+        None => default_parent(store),
+    };
+    let id = match options.id {
+        Some(id) => id,
         None => util::free_id(|id| store.get_item(id).is_some() || store.is_archived(id) || id == crate::store::ARCHIVE),
     };
     util::check_id(&id)?;
-    let mut item = Item::new(
-        id.clone(),
-        selector.children,
-        selector.parents.first().cloned(),
-        selector.tags,
-    );
+    let mut item = Item::new(id.clone(), options.children, parent.as_deref().and_then(|p| util::split_list(p).into_iter().next()), options.tags);
     store.check_existence(&item, false)?;
-    if let Some(missing) = options.blocked_by.iter().find(|i| store.get_item(i).is_none())
-    {
+    if let Some(missing) = options.blocked_by.iter().find(|i| store.get_item(i).is_none()) {
         return Err(error::not_found(missing));
     }
-    if let Some(st) = options.status {
+    let status = if options.task {
+        Some(Status::Task)
+    } else if options.note {
+        None
+    } else {
+        Some(Status::Inbox)
+    };
+    if let Some(st) = status {
         item.set_status(st);
     }
-    item.set_assignee(options.assignee);
+    item.set_assignee(options.assignee.as_deref().map(|w| config.who(&root, w)).transpose()?.flatten());
     // subtasks are reviewed by whoever owns the parent
     let parent_owner = item.parent().and_then(|p| store.get_item(p)).and_then(|p| p.owner().cloned());
-    let owner = options.owner.or(parent_owner).or_else(|| (options.status == Some(Status::Task)).then(|| options.user.clone()));
+    let owner = options.owner.as_deref().map(|w| config.who(&root, w)).transpose()?.flatten();
+    let owner = owner.or(parent_owner).or_else(|| (status == Some(Status::Task)).then(|| config.user(&root)));
     item.set_owner(owner);
     item.set_due(options.due).map_err(error::invalid)?;
     item.set_deadline(options.deadline).map_err(error::invalid)?;
     item.set_priority(options.priority).map_err(error::invalid)?;
     item.set_estimate(options.estimate).map_err(error::invalid)?;
     item.set_blocked_by(options.blocked_by);
-    item.set_by(config.author(store.root()));
+    item.set_by(config.author(&root));
     item.set_content(content);
     out::debug(item.content());
     store.add(item);
     view::print(config, store.get_item(&id).unwrap().print_long())?;
+    if let Some(p) = &parent {
+        if !out::json() {
+            eprintln!("{} → {}", id, p);
+        }
+    }
     Ok(Report::Items(vec![id]))
+}
+
+/// the default goal of the dir we run in, when it links to this store; a
+/// goal that is gone: the top level, with a warning
+fn default_parent(store: &Store) -> Option<String> {
+    let cwd = std::env::current_dir().ok()?;
+    let (linked, parent) = crate::stores::link_of(&crate::stores::load().ok()?, &cwd)?;
+    let same = |a: &Path| fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
+    if same(&linked) != same(store.root()) {
+        return None;
+    }
+    let parent = parent?;
+    out::debug(&format!("scope: goal {} (this dir is linked to it in stores.json)", parent));
+    if store.get_item(&parent).is_none() {
+        eprintln!("the goal {} of this dir is gone: added at the top level (cake --store … init --parent <id> to fix)", parent);
+        return None;
+    }
+    Some(parent)
 }
 
 /// what `cake edit` changes; `priority` 0 and "-" for dates, estimate,
@@ -353,6 +391,9 @@ pub fn mv(store: &mut Store, id: &str, parent: &str) -> Result<Report, Box<dyn E
 pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("rename {:?} {:?}", id, new));
     store.rename(id, new)?;
+    if let Err(e) = crate::stores::rename_parent(store.root(), id, new) {
+        eprintln!("stores.json: links to {} keep the old id: {}", id, e);
+    }
     say!("{} is now {}.", id, new);
     Ok(Report::Items(vec![new.to_owned()]))
 }
@@ -666,14 +707,44 @@ fn union_seconds(mut spans: Vec<(i64, i64)>) -> i64 {
     total + current.map_or(0, |(s, e)| e - s)
 }
 
-pub fn list(
-    config: &Config,
-    store: &mut Store,
-    selector: Selector,
-    long: bool,
-    all: bool,
-    scope: Option<&str>,
-) -> Result<Report, Box<dyn Error>> {
+/// how `cake ls` shows what it selects
+pub struct ListOptions {
+    /// all fields and the body
+    pub long: bool,
+    /// also done and dropped items
+    pub all: bool,
+    /// in a dir linked to a goal: the whole store
+    pub wide: bool,
+    /// -g: the whole store too
+    pub global: bool,
+}
+
+pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options: ListOptions) -> Result<Report, Box<dyn Error>> {
+    if let Some(a) = selector.along.as_ref().filter(|a| !a.is_empty() && store.get_item(a).is_none()) {
+        return Err(error::coded("not_found", format!("{} is no item id.", a)));
+    }
+    // a dir linked to a goal sees that goal's subtree
+    let scope = if options.wide || options.global || !selector.ids.is_empty() || !selector.parents.is_empty() || selector.along.is_some() {
+        None
+    } else {
+        default_parent(store)
+    };
+    if selector.ready {
+        // an agent sees its own tasks and those for any agent, and
+        // none while the reviews are full
+        if let Some(agent) = config.agent() {
+            if selector.assignee.is_empty() {
+                selector.assignee = vec![agent, "ai".into()];
+            }
+        }
+        if let Some(msg) = config.agent().and(reviews_full(store, &Config::store(store.root())?)) {
+            say!("{}", msg);
+            return Ok(Report::Brief(vec![]));
+        }
+    } else if selector.along.is_none() && selector.only.is_none() {
+        selector.rchildren = true;
+    }
+    let (long, all, scope) = (options.long, options.all, scope.as_deref());
     out::debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
     let show_closed = all || !selector.ids.is_empty() || !selector.status.is_empty();
     let in_scope = |id: &str| scope.is_none_or(|g| store.is_ancestor(g, id));
@@ -805,6 +876,39 @@ pub fn show(config: &Config, store: &Store, target: &str) -> Result<Report, Box<
     };
     view::print(config, data.clone())?;
     Ok(Report::Value(serde_json::json!({ "path": target, "content": data })))
+}
+
+/// the item's git diff since `since`: "" you last changed it, a date, or
+/// who (me, ai, a name) last changed it
+pub fn show_diff(config: &Config, store: &Store, target: &str, since: &str) -> Result<Report, Box<dyn Error>> {
+    use crate::history::{self, Since, Who};
+    let root = store.root();
+    if store.get_item(target).is_none() {
+        return Err(error::coded("not_found", format!("{} is no item id.", target)));
+    }
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let since = if since.is_empty() {
+        Since::Who(Who::caller(config, root))
+    } else if let Ok(day) = util::parse_date(since) {
+        if day > today {
+            return Err(error::invalid(format!("--diff {}: {} lies in the future", since, day)));
+        }
+        Since::Date(day)
+    } else {
+        Since::Who(Who::parse(config, root, since))
+    };
+    let path = store.item_path(target);
+    let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().to_string();
+    if !git::is_store_repo(root) {
+        return Err(error::invalid("--diff needs the store's git history; this store has none."));
+    }
+    let diff = history::diff(root, &rel, &since)?;
+    say!("{}", if diff.is_empty() { "no change since then" } else { diff.as_str() });
+    let mut item = store.item_json(target).unwrap_or_default();
+    if let Some(m) = item.as_object_mut() {
+        m.insert("diff".into(), diff.into());
+    }
+    Ok(Report::Value(serde_json::json!({ "items": [item] })))
 }
 
 /// Creates the store `.cake` of the current dir, or with `global` of the
@@ -976,26 +1080,59 @@ pub fn sync(
     Ok(Report::Value(serde_json::json!({ "synced": true })))
 }
 
-pub fn config(config: &Config) -> Result<Report, Box<dyn Error>> {
-    if out::json() {
-        return Err(error::invalid("cake config opens an editor, it has no --json output."));
+/// opens your config in the editor, or with `store` that store's config,
+/// written from its template when missing and committed with `message`
+pub fn config(config: &Config, store: Option<&Path>, message: &str) -> Result<Report, Box<dyn Error>> {
+    let Some(root) = store else {
+        out::debug(&format!("config: open editor {:?} with file {:?}", config.editor, util::config_file()?));
+        edit_file(config, &util::config_file()?, None)?;
+        return Ok(Report::None);
+    };
+    let file = root.join("config.hjson");
+    edit_file(config, &file, Some(crate::config::STORE_TEMPLATE))?;
+    if !config.disable_git && git::is_store_repo(root) {
+        git::commit(root, &[file], message)?;
     }
-    out::debug(&format!(
-        "config: open editor {:?} with file {:?}",
-        config.editor,
-        util::config_file()?
-    ));
-    edit_file(config, &util::config_file()?)?;
     Ok(Report::None)
 }
 
-/// opens `file` in the configured editor; no --json (it is interactive)
-pub fn edit_file(config: &Config, file: &Path) -> Result<(), Box<dyn Error>> {
+/// opens `file` in the configured editor, first written from `template`
+/// when missing; no --json (it is interactive)
+pub fn edit_file(config: &Config, file: &Path, template: Option<&str>) -> Result<(), Box<dyn Error>> {
     if out::json() {
         return Err(error::invalid("cake config opens an editor, it has no --json output."));
     }
+    if let Some(t) = template.filter(|_| !file.is_file()) {
+        fs::write(file, t)?;
+    }
     Command::new(&config.editor).arg(file).status()?;
     Ok(())
+}
+
+/// one span of the session log, as `cake log add` takes it
+pub struct LogSpan<'a> {
+    /// unix seconds or RFC 3339
+    pub start: &'a str,
+    pub end: &'a str,
+    /// default: you
+    pub who: Option<&'a str>,
+    pub kind: &'a str,
+    pub session: Option<String>,
+    pub item: Option<String>,
+}
+
+/// appends one span to the session log of `root`
+pub fn log_add(config: &Config, root: &Path, span: LogSpan) -> Result<Report, Box<dyn Error>> {
+    let at = |t: &str| t.parse::<i64>().or_else(|_| util::parse_timestamp(t)).map_err(|_| error::invalid(format!("'{}' is no time (unix seconds or RFC 3339)", t)));
+    let (s, e) = (at(span.start)?, at(span.end)?);
+    if e < s {
+        return Err(error::invalid("--end is before --start"));
+    }
+    let mut l = crate::log::Line::new(s, e, span.who.unwrap_or(&config.user(root)), span.kind);
+    l.session = span.session;
+    l.item = span.item;
+    crate::log::append(root, &[l])?;
+    Ok(Report::None)
 }
 
 /// at most `n` characters of `s`
