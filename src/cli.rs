@@ -3,7 +3,7 @@
 use crate::config::Config;
 use crate::selector::Selector;
 use crate::store::Store;
-use crate::{alias, error, history, out, util};
+use crate::{alias, commands, error, history, out, util};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -571,6 +571,31 @@ impl Commands {
             }
             _ => (),
         }
+    }
+
+    /// the changes `cake edit` asks for; -m and -c as given ("-": stdin)
+    pub fn edit_options(&self) -> Option<commands::EditOptions> {
+        let Commands::Edit { message, prio, due, deadline, commit, est, assignee, owner, tag, set_fields, add_fields, unset_fields, blocked_by, parent, comment, .. } = self else {
+            return None;
+        };
+        Some(commands::EditOptions {
+            edited: None,
+            body: message.clone(),
+            priority: *prio,
+            due: due.clone(),
+            deadline: deadline.clone(),
+            estimate: est.clone(),
+            assignee: assignee.clone(),
+            owner: owner.clone(),
+            tags: tag.clone(),
+            set: set_fields.clone(),
+            add: add_fields.clone(),
+            unset: unset_fields.clone(),
+            blocked_by: blocked_by.clone(),
+            parent: parent.clone(),
+            comment: comment.clone(),
+            commits: util::split_list(commit.as_deref().unwrap_or_default()),
+        })
     }
 
     /// writes and sync take the store lock exclusively

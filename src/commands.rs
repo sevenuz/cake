@@ -51,8 +51,7 @@ pub fn add(
     selector: Selector,
     content: Option<String>,
     options: AddOptions,
-) -> Result<Report, Box<dyn Error>>
-{
+) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("add {:?}, content: {:?}", selector, content));
     let content = content.ok_or_else(|| error::invalid("No content, use -m TEXT (- for stdin)."))?;
     let id = match selector.ids.first() {
@@ -92,7 +91,9 @@ pub fn add(
     Ok(Report::Items(vec![id]))
 }
 
-/// changes without an editor; `priority` 0 and `due` "-" clear the field
+/// what `cake edit` changes; `priority` 0 and "-" for dates, estimate,
+/// assignee and owner clear the field
+#[derive(Default)]
 pub struct EditOptions {
     /// (item as markdown before, after) from `edit_in_editor`
     pub edited: Option<(String, String)>,
@@ -100,11 +101,50 @@ pub struct EditOptions {
     pub priority: Option<u64>,
     pub due: Option<String>,
     pub deadline: Option<String>,
-    /// "-" clears
     pub estimate: Option<String>,
-    /// Some(None) clears
-    pub assignee: Option<Option<String>>,
-    pub owner: Option<Option<String>>,
+    /// me, ai, a name, - (nobody)
+    pub assignee: Option<String>,
+    pub owner: Option<String>,
+    /// a,~b adds a, removes b
+    pub tags: Option<String>,
+    /// free fields: KEY=VALUE set, KEY=VALUE added, KEY removed
+    pub set: Vec<String>,
+    pub add: Vec<String>,
+    pub unset: Vec<String>,
+    /// x,~y: x blocks, y no longer
+    pub blocked_by: Option<String>,
+    /// - detaches
+    pub parent: Option<String>,
+    pub comment: Option<String>,
+    /// git commits of the work, ~hash removes one
+    pub commits: Vec<String>,
+}
+
+impl EditOptions {
+    /// changes to the body or the plain header fields
+    fn changes_fields(&self) -> bool {
+        self.body.is_some()
+            || self.priority.is_some()
+            || self.due.is_some()
+            || self.deadline.is_some()
+            || self.estimate.is_some()
+            || self.assignee.is_some()
+            || self.owner.is_some()
+    }
+
+    /// nothing asked for: one item opens in the editor
+    pub fn is_empty(&self) -> bool {
+        !self.changes_fields()
+            && self.edited.is_none()
+            && self.tags.is_none()
+            && self.set.is_empty()
+            && self.add.is_empty()
+            && self.unset.is_empty()
+            && self.blocked_by.is_none()
+            && self.parent.is_none()
+            && self.comment.is_none()
+            && self.commits.is_empty()
+    }
 }
 
 /// opens the item file (frontmatter and body) in the editor, without the
@@ -120,52 +160,102 @@ pub fn edit_in_editor(config: &Config, root: &Path, id: &str) -> Result<(String,
     Ok((text, edited))
 }
 
-/// applies `options`; an editor result is refused if the item changed meanwhile
-pub fn edit(
+/// applies `options` to every item of `ids`; an editor result is refused
+/// if the item changed meanwhile
+pub fn edit(config: &Config, store: &mut Store, ids: &[String], options: EditOptions) -> Result<Report, Box<dyn Error>> {
+    out::debug(&format!("edit {:?}", ids));
+    let root = store.root().to_path_buf();
+    let defs = Config::store(&root)?.fields;
+    let pair = |kv: &String| -> Result<(String, serde_yaml_ng::Value), Box<dyn Error>> {
+        let (k, v) = kv.split_once('=').ok_or_else(|| error::invalid(format!("'{}': use KEY=VALUE", kv)))?;
+        let k = k.trim().to_string();
+        let v = crate::fields::typed(&defs, &k, v.trim()).map_err(error::invalid)?;
+        Ok((k, v))
+    };
+    let sets = options.set.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
+    let adds = options.add.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
+    let assignee = options.assignee.as_deref().map(|w| config.who(&root, w)).transpose()?;
+    let owner = options.owner.as_deref().map(|w| config.who(&root, w)).transpose()?;
+    let (tag, untag) = options.tags.as_deref().map(util::split_marked).unwrap_or_default();
+    let (block, unblock) = options.blocked_by.as_deref().map(util::split_marked).unwrap_or_default();
+    for id in ids {
+        store.get_item(id).ok_or_else(|| error::not_found(id))?;
+        if options.changes_fields() {
+            edit_fields(config, store, id, &options, &assignee, &owner)?;
+        } else if let Some(edited) = &options.edited {
+            apply_edited(config, store, id, edited)?;
+        }
+        let item = store.get_item_mut(id).unwrap();
+        for (k, v) in &sets {
+            item.set_field(k, v.clone()).map_err(error::invalid)?;
+        }
+        for (k, v) in &adds {
+            let list = crate::fields::is_list(&defs, k, item.field(k));
+            item.add_field(k, v.clone(), list).map_err(error::invalid)?;
+        }
+        for k in &options.unset {
+            item.unset_field(k).map_err(error::invalid)?;
+        }
+        if options.tags.is_some() {
+            item.append_tags(tag.clone()).remove_tags(untag.clone());
+        }
+        item.add_commits(&options.commits);
+        if !block.is_empty() {
+            store.block(id, &block)?;
+        }
+        if !unblock.is_empty() {
+            store.unblock(id, &unblock)?;
+        }
+        if let Some(p) = &options.parent {
+            store.move_item(id, (p != "-").then_some(p.as_str()))?;
+        }
+        if let Some(c) = &options.comment {
+            comment(store, id, &config.author(&root), c)?;
+        }
+    }
+    Ok(Report::Items(ids.to_vec()))
+}
+
+/// body and plain header fields of `id`
+fn edit_fields(
     config: &Config,
     store: &mut Store,
     id: &str,
-    options: EditOptions,
-) -> Result<Report, Box<dyn Error>>
-{
-    out::debug(&format!("edit {:?}", id));
-    let old = store.get_item(id).ok_or_else(|| error::not_found(id))?;
-    if options.body.is_some()
-        || options.priority.is_some()
-        || options.due.is_some()
-        || options.deadline.is_some()
-        || options.estimate.is_some()
-        || options.assignee.is_some()
-        || options.owner.is_some()
-    {
-        let mut item = old.clone();
-        if let Some(body) = options.body {
-            item.set_content(body);
-        }
-        if let Some(p) = options.priority {
-            item.set_priority(Some(p).filter(|p| *p != 0)).map_err(error::invalid)?;
-        }
-        if let Some(d) = options.due {
-            item.set_due(Some(d).filter(|d| d != "-")).map_err(error::invalid)?;
-        }
-        if let Some(d) = options.deadline {
-            item.set_deadline(Some(d).filter(|d| d != "-")).map_err(error::invalid)?;
-        }
-        if let Some(e) = options.estimate {
-            item.set_estimate(Some(e).filter(|e| e != "-")).map_err(error::invalid)?;
-        }
-        if let Some(a) = options.assignee {
-            item.set_assignee(a);
-        }
-        if let Some(o) = options.owner {
-            item.set_owner(o);
-        }
-        store.get_item_mut(id).unwrap().set(item);
-        view::print(config, store.get_item(id).unwrap().print_long())?;
-        return Ok(Report::Items(vec![id.to_owned()]));
+    options: &EditOptions,
+    assignee: &Option<Option<String>>,
+    owner: &Option<Option<String>>,
+) -> Result<(), Box<dyn Error>> {
+    let mut item = store.get_item(id).unwrap().clone();
+    if let Some(body) = &options.body {
+        item.set_content(body.clone());
     }
-    let (text, edited) = options.edited.ok_or_else(|| error::invalid("Nothing to edit."))?;
-    if old.to_markdown() != text {
+    if let Some(p) = options.priority {
+        item.set_priority(Some(p).filter(|p| *p != 0)).map_err(error::invalid)?;
+    }
+    let value = |v: &Option<String>| v.clone().filter(|v| v != "-");
+    if options.due.is_some() {
+        item.set_due(value(&options.due)).map_err(error::invalid)?;
+    }
+    if options.deadline.is_some() {
+        item.set_deadline(value(&options.deadline)).map_err(error::invalid)?;
+    }
+    if options.estimate.is_some() {
+        item.set_estimate(value(&options.estimate)).map_err(error::invalid)?;
+    }
+    if let Some(a) = assignee {
+        item.set_assignee(a.clone());
+    }
+    if let Some(o) = owner {
+        item.set_owner(o.clone());
+    }
+    store.get_item_mut(id).unwrap().set(item);
+    view::print(config, store.get_item(id).unwrap().print_long())
+}
+
+/// the item as written in the editor, refused if it changed meanwhile
+fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(String, String)) -> Result<(), Box<dyn Error>> {
+    let old = store.get_item(id).unwrap();
+    if old.to_markdown() != *text {
         return Err(error::conflict(format!(
             "{} changed while you were editing it, nothing written. Your version: {}",
             id,
@@ -174,16 +264,15 @@ pub fn edit(
     }
     if edited == text {
         say!("{} unchanged.", id);
-        return Ok(Report::Items(vec![id.to_owned()]));
+        return Ok(());
     }
-    let item = Item::from_markdown(&edited, id, old.timestamp())?;
+    let item = Item::from_markdown(edited, id, old.timestamp())?;
     if item.id() != id {
         return Err(error::invalid("Changing the id is not supported."));
     }
     store.check_existence(&item, true)?;
     store.edit(item);
-    view::print(&config, store.get_item(id).unwrap().print_long())?;
-    Ok(Report::Items(vec![id.to_owned()]))
+    view::print(config, store.get_item(id).unwrap().print_long())
 }
 
 /// ids for commands that change items: refuses an empty selector (it would
@@ -198,8 +287,7 @@ fn select(store: &Store, selector: &Selector) -> Result<Vec<String>, Box<dyn Err
     Ok(selector.get(store, true))
 }
 
-pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>>
-{
+pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("remove {:?}", selector));
     let ids = select(store, &selector)?;
     for id in &ids {
@@ -210,8 +298,7 @@ pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn E
 }
 
 
-pub fn start(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>>
-{
+pub fn start(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("start {:?}", selector));
     let ids = select(store, &selector)?;
     for id in &ids {
@@ -229,8 +316,7 @@ pub fn stop(
     config: &Config,
     store: &mut Store,
     selector: Selector,
-) -> Result<Report, Box<dyn Error>>
-{
+) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("stop {:?}", selector));
     let ids = if selector.is_empty() {
         let me = config.author(store.root());
@@ -253,8 +339,7 @@ pub fn stop(
 }
 
 /// re-parents an item, "-" detaches it
-pub fn mv(store: &mut Store, id: &str, parent: &str) -> Result<Report, Box<dyn Error>>
-{
+pub fn mv(store: &mut Store, id: &str, parent: &str) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("mv {:?} {:?}", id, parent));
     let parent = if parent == "-" { None } else { Some(parent) };
     store.move_item(id, parent)?;
@@ -265,8 +350,7 @@ pub fn mv(store: &mut Store, id: &str, parent: &str) -> Result<Report, Box<dyn E
     Ok(Report::Items(vec![id.to_owned()]))
 }
 
-pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn Error>>
-{
+pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("rename {:?} {:?}", id, new));
     store.rename(id, new)?;
     say!("{} is now {}.", id, new);
@@ -275,8 +359,7 @@ pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn 
 
 /// moves closed subtrees closed for at least `older` into items/archive/
 /// (with `dry_run` only lists them)
-pub fn archive(store: &mut Store, older: &str, dry_run: bool) -> Result<Report, Box<dyn Error>>
-{
+pub fn archive(store: &mut Store, older: &str, dry_run: bool) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("archive --older {:?} dry_run {}", older, dry_run));
     let (age, now) = (util::parse_age(older)?, util::timestamp());
     if dry_run {
@@ -303,8 +386,7 @@ pub fn mv_to_store(
     id: &str,
     target: &Path,
     message: &str,
-) -> Result<Report, Box<dyn Error>>
-{
+) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("mv {:?} --to-store {:?}", id, target));
     store.get_item(id).ok_or_else(|| error::not_found(id))?;
     if !target.join("items").is_dir() {
@@ -360,8 +442,8 @@ pub fn set_status(
     selector: Selector,
     status: Status,
     note: Option<String>,
-) -> Result<Report, Box<dyn Error>>
-{
+    commits: &[String],
+) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("set_status {:?} {:?}", selector, status));
     let ids = select(store, &selector)?;
     for id in &ids {
@@ -370,6 +452,7 @@ pub fn set_status(
         if let Some(n) = &note {
             item.append_log(n);
         }
+        item.add_commits(commits);
     }
     say!("{} {}.", ids.len(), status.as_str());
     Ok(Report::Items(ids))
@@ -395,10 +478,12 @@ pub fn default_owner(store: &mut Store, report: &Report, user: &str) {
 }
 
 /// selected items become plain notes
-pub fn to_note(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
+pub fn to_note(store: &mut Store, selector: Selector, commits: &[String]) -> Result<Report, Box<dyn Error>> {
     let ids = select(store, &selector)?;
     for id in &ids {
-        store.get_item_mut(id).unwrap().set_note();
+        let item = store.get_item_mut(id).unwrap();
+        item.set_note();
+        item.add_commits(commits);
     }
     say!("{} note.", ids.len());
     Ok(Report::Items(ids))
@@ -588,8 +673,7 @@ pub fn list(
     long: bool,
     all: bool,
     scope: Option<&str>,
-) -> Result<Report, Box<dyn Error>>
-{
+) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
     let show_closed = all || !selector.ids.is_empty() || !selector.status.is_empty();
     let in_scope = |id: &str| scope.is_none_or(|g| store.is_ancestor(g, id));
@@ -699,8 +783,7 @@ fn line(item: &Item, short: &str, color: bool) -> String {
 }
 
 /// shows an item by id, or any markdown file by path
-pub fn show(config: &Config, store: &Store, target: &str) -> Result<Report, Box<dyn Error>>
-{
+pub fn show(config: &Config, store: &Store, target: &str) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("show: {:?}", target));
     let data = match store.get_item(target) {
         Some(item) => {
@@ -730,8 +813,7 @@ pub fn show(config: &Config, store: &Store, target: &str) -> Result<Report, Box<
 /// locally or on the remote, else a plain `.cake`. A plain `.cake` with
 /// items, used before git, is adopted. With `store` (an existing store) the
 /// current dir is linked to it instead; captures there go under `parent`.
-pub fn init(config: &Config, global: bool, store: Option<&Path>, parent: Option<&str>, items: &Store) -> Result<Report, Box<dyn Error>>
-{
+pub fn init(config: &Config, global: bool, store: Option<&Path>, parent: Option<&str>, items: &Store) -> Result<Report, Box<dyn Error>> {
     if parent.is_some() && (store.is_none() || global) {
         return Err(error::invalid("--parent links a dir to a store: use it with --store DIR."));
     }
@@ -867,8 +949,7 @@ pub fn sync(
     publish: &Option<String>,
     cont: bool,
     abort: bool,
-) -> Result<Report, Box<dyn Error>>
-{
+) -> Result<Report, Box<dyn Error>> {
     if config.disable_git || !git::is_store_repo(root) {
         return Err(error::invalid(format!("{} is not a git store, see `cake help init`.", root.display())));
     }
@@ -895,8 +976,7 @@ pub fn sync(
     Ok(Report::Value(serde_json::json!({ "synced": true })))
 }
 
-pub fn config(config: &Config) -> Result<Report, Box<dyn Error>>
-{
+pub fn config(config: &Config) -> Result<Report, Box<dyn Error>> {
     if out::json() {
         return Err(error::invalid("cake config opens an editor, it has no --json output."));
     }

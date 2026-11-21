@@ -108,7 +108,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         let mut store = load_store(&ctx, command.as_mut())?;
         if let Some(report) = dispatch(&ctx, &mut store, command.as_ref(), inputs)? {
-            commit(&ctx, &mut store, command.as_ref(), &report)?;
+            commit(&ctx, &mut store, command.as_ref())?;
             if out::json() {
                 out::print_report(&store, report);
             }
@@ -228,30 +228,14 @@ fn read_inputs(cli: &Cli, ctx: &Ctx) -> Result<Inputs, Box<dyn Error>> {
                 inputs.message = Some(util::input_from_external_editor(&ctx.config.editor, None)?);
             }
         }
-        Some(Commands::Edit {
-            ids,
-            message: None,
-            prio: None,
-            due: None,
-            deadline: None,
-            commit: None,
-            est: None,
-            assignee: None,
-            owner: None,
-            tag: None,
-            blocked_by: None,
-            parent: None,
-            comment: None,
-            set_fields,
-            add_fields,
-            unset_fields,
-        }) if ids.len() == 1 && set_fields.is_empty() && add_fields.is_empty() && unset_fields.is_empty() => {
-            inputs.edited = Some(commands::edit_in_editor(ctx.config, &ctx.root, &ids[0])?)
-        }
-        // stdin may come from another cake command that needs the lock
-        Some(Commands::Edit { message: m, comment: c, .. }) => {
-            inputs.message = read_message(m)?;
-            inputs.comment = read_message(c)?;
+        Some(c @ Commands::Edit { ids, message: m, comment: k, .. }) => {
+            if ids.len() == 1 && c.edit_options().is_some_and(|o| o.is_empty()) {
+                inputs.edited = Some(commands::edit_in_editor(ctx.config, &ctx.root, &ids[0])?);
+            } else {
+                // stdin may come from another cake command that needs the lock
+                inputs.message = read_message(m)?;
+                inputs.comment = read_message(k)?;
+            }
         }
         Some(Commands::Set { message: m, .. }) => inputs.message = read_message(m)?,
         _ => (),
@@ -357,79 +341,9 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
             }
             report
         }
-        Some(Commands::Edit { ids, prio, due, deadline, est, assignee, owner, tag, blocked_by, parent, set_fields, add_fields, unset_fields, .. }) => {
-            let defs = Config::store(root)?.fields;
-            let pair = |kv: &String| -> Result<(String, serde_yaml_ng::Value), Box<dyn Error>> {
-                let (k, v) = kv.split_once('=').ok_or_else(|| error::invalid(format!("'{}': use KEY=VALUE", kv)))?;
-                let k = k.trim().to_string();
-                let v = fields::typed(&defs, &k, v.trim()).map_err(error::invalid)?;
-                Ok((k, v))
-            };
-            let sets = set_fields.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
-            let adds = add_fields.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
-            let fields = edited.is_some()
-                || message.is_some()
-                || est.is_some()
-                || prio.is_some()
-                || due.is_some()
-                || deadline.is_some()
-                || assignee.is_some()
-                || owner.is_some();
-            let assignee = assignee.as_deref().map(|w| config.who(root, w)).transpose()?;
-            let owner = owner.as_deref().map(|w| config.who(root, w)).transpose()?;
-            for id in ids {
-                store.get_item(id).ok_or_else(|| error::not_found(id))?;
-                if fields {
-                    commands::edit(
-                        config,
-                        store,
-                        id,
-                        commands::EditOptions {
-                            edited: edited.clone(),
-                            body: message.clone(),
-                            priority: *prio,
-                            due: due.to_owned(),
-                            deadline: deadline.to_owned(),
-                            estimate: est.to_owned(),
-                            assignee: assignee.clone(),
-                            owner: owner.clone(),
-                        },
-                    )?;
-                }
-                {
-                    let item = store.get_item_mut(id).unwrap();
-                    for (k, v) in &sets {
-                        item.set_field(k, v.clone()).map_err(error::invalid)?;
-                    }
-                    for (k, v) in &adds {
-                        let list = fields::is_list(&defs, k, item.field(k));
-                        item.add_field(k, v.clone(), list).map_err(error::invalid)?;
-                    }
-                    for k in unset_fields {
-                        item.unset_field(k).map_err(error::invalid)?;
-                    }
-                }
-                if let Some(t) = tag {
-                    let (add, remove) = util::split_marked(t);
-                    store.get_item_mut(id).unwrap().append_tags(add).remove_tags(remove);
-                }
-                if let Some(b) = blocked_by {
-                    let (add, rm) = util::split_marked(b);
-                    if !add.is_empty() {
-                        store.block(id, &add)?;
-                    }
-                    if !rm.is_empty() {
-                        store.unblock(id, &rm)?;
-                    }
-                }
-                if let Some(p) = parent {
-                    store.move_item(id, (p != "-").then_some(p.as_str()))?;
-                }
-                if let Some(c) = &comment {
-                    commands::comment(store, id, &config.author(root), c)?;
-                }
-            }
-            commands::Report::Items(ids.clone())
+        Some(c @ Commands::Edit { ids, .. }) => {
+            let options = commands::EditOptions { edited, body: message, comment, ..c.edit_options().unwrap() };
+            commands::edit(config, store, ids, options)?
         }
         Some(Commands::Remove { selector }) => {
             commands::remove(store, selector.selector(&selector.ids, root, config)?)?
@@ -462,17 +376,18 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
             report
         }
         Some(Commands::Archive { older, dry_run }) => commands::archive(store, older, *dry_run)?,
-        Some(Commands::Set { to, selector, .. }) => {
+        Some(Commands::Set { to, selector, commit, .. }) => {
             let selector = selector.selector(&selector.ids, root, config)?;
+            let commits = util::split_list(commit.as_deref().unwrap_or_default());
             let name = if to == "drop" { "dropped" } else { to.as_str() };
             match Status::parse(name).map_err(error::invalid)? {
-                None => commands::to_note(store, selector)?,
+                None => commands::to_note(store, selector, &commits)?,
                 Some(Status::Task) => {
-                    let report = commands::set_status(store, selector, Status::Task, message)?;
+                    let report = commands::set_status(store, selector, Status::Task, message, &commits)?;
                     commands::default_owner(store, &report, &config.user(root));
                     report
                 }
-                Some(st) => commands::set_status(store, selector, st, message)?,
+                Some(st) => commands::set_status(store, selector, st, message, &commits)?,
             }
         }
         Some(Commands::List { selector, long, all, archive, wide }) => {
@@ -578,22 +493,9 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
     Ok(Some(report))
 }
 
-/// --commit hashes, settle, the agent session, save and the git commit
-fn commit(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, report: &commands::Report) -> Result<(), Box<dyn Error>> {
+/// settle, the agent session, save and the git commit
+fn commit(ctx: &Ctx, store: &mut Store, command: Option<&Commands>) -> Result<(), Box<dyn Error>> {
     let (root, config, args) = (&ctx.root, ctx.config, ctx.args);
-    // --commit on set and edit: the hashes go to every changed item
-    let commit = match command {
-        Some(Commands::Set { commit, .. }) | Some(Commands::Edit { commit, .. }) => commit.clone(),
-        _ => None,
-    };
-    if let (Some(c), commands::Report::Items(ids) | commands::Report::Brief(ids)) = (commit, report) {
-        let hashes = util::split_list(&c);
-        for id in ids {
-            if let Some(i) = store.get_item_mut(id) {
-                i.add_commits(&hashes);
-            }
-        }
-    }
     if command.is_some_and(Commands::writes) {
         store.settle();
     }
