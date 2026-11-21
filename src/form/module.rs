@@ -66,11 +66,6 @@ impl Module {
         !matches!(self, Module::News | Module::Dump)
     }
 
-    /// modules where the edit line shows and fields can be set
-    pub fn edits(self) -> bool {
-        matches!(self, Module::Inbox | Module::Mine | Module::All)
-    }
-
     /// the `:` commands of the module besides w and q: the item's fields
     /// (and move in the inbox); answer has none
     pub fn commands(self) -> &'static [&'static str] {

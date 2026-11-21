@@ -19,7 +19,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use std::error::Error;
 use std::path::{Path, PathBuf};
-
 use std::time::Duration;
 
 /// ai queue lines per store
@@ -882,7 +881,6 @@ fn section_lines(srcs: &[Loaded], o: &Overlay) -> Vec<Vec<Line<'static>>> {
     let isrcs: Vec<tui::Src> = picked
         .iter()
         .map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: o.logs.get(*n).map_or(&[][..], |l| &l[..]) })
-
         .collect();
     let look = insights::Look { dim: dim(), you: t.mine, agents: t.hint };
     let (from, to) = (o.stats.first().map_or(0, |s| s.from), util::timestamp());
@@ -1272,7 +1270,6 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         o.kind = Kind::Stats;
                         o.refresh(&srcs, user);
                     }
-
                     _ => (),
                 }
                 continue;

@@ -561,7 +561,6 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
         let s = Store::new_except(&path, &[])?;
         rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &user, period, now)));
     }
-
     if !out::json() {
         let w = rows.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(5).max(5);
         println!("{} {}", period.name(), util::format_timestamp(from)[..10].to_string() + " – now");

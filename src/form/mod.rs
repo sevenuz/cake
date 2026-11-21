@@ -834,7 +834,6 @@ pub fn run(root: &Path, user: &str, o: Options) -> Result<(), Box<dyn Error>> {
         modules.push(Module::parse(m).ok_or_else(|| error::invalid(format!("unknown form module '{}', use {}", m, known())))?);
     }
     let stores = crate::stores::here_first(root, o.all);
-
     let since: Vec<i64> = stores.iter().map(|(_, r)| last_run(r)).collect();
     // count first: per module for the header, all for the progress bar
     let mut per_module = vec![0usize; modules.len()];

@@ -7,7 +7,6 @@
 use crate::item::{Item, Status};
 use crate::store::Store;
 use crate::tui::{median, Src};
-
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
