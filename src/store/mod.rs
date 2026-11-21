@@ -100,7 +100,7 @@ impl Store {
     }
 
     pub fn check_existence(&self, item: &Item, itself: bool) -> Result<(), Box<dyn Error>> {
-        self.check_id(&item.id(), itself)?;
+        self.check_id(item.id(), itself)?;
         for id in item.children() {
             if !self.items.contains_key(id) {
                 return Err(error::not_found(id));
@@ -198,7 +198,7 @@ impl Store {
                 Self::load_dir(&path, Some(&name), skip, items, paths)?;
                 continue;
             }
-            if path.extension().map_or(true, |e| e != "md") {
+            if path.extension().is_none_or(|e| e != "md") {
                 continue;
             }
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
@@ -451,7 +451,7 @@ impl Store {
     }
 
     pub fn get_item(&self, id: &str) -> Option<&Item> {
-        return self.items.get(id);
+        self.items.get(id)
     }
 
     /// the item to change; it is written on save
@@ -484,6 +484,6 @@ impl Store {
     }
 
     pub fn get(&self) -> &HashMap<String, Item> {
-        return &self.items;
+        &self.items
     }
 }

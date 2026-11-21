@@ -795,7 +795,7 @@ fn tree(store: &Store, ids: &HashSet<String>) -> Vec<(String, String)> {
     }
     let roots = sorted(
         ids.iter()
-            .filter(|id| store.get_item(id).unwrap().parent().map_or(true, |p| !ids.contains(p)))
+            .filter(|id| store.get_item(id).unwrap().parent().is_none_or(|p| !ids.contains(p)))
             .cloned()
             .collect(),
     );

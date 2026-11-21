@@ -81,7 +81,7 @@ impl Store {
     /// pressure (hard and soft), items waiting on it, priority and age,
     /// weighted by config `score`
     pub fn score(&self, id: &str, now: i64) -> i64 {
-        let Some(i) = self.items.get(id).filter(|i| i.status().map_or(true, |s| s.is_open())) else {
+        let Some(i) = self.items.get(id).filter(|i| i.status().is_none_or(|s| s.is_open())) else {
             return 0;
         };
         let w = WEIGHTS.get_or_init(ScoreWeights::default);
