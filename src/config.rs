@@ -46,7 +46,7 @@ impl Default for Config {
             aliases: BTreeMap::new(),
             style: default_style(),
             scrollview_threshold: 30,
-            form: crate::form::MODULES.iter().map(|m| m.to_string()).collect(),
+            form: crate::form::Module::DEFAULT.iter().map(|m| m.name().to_string()).collect(),
             form_width: 100,
             tree_depth: 2,
             sort_who: "me".to_string(),

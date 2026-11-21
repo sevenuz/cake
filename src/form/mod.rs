@@ -5,6 +5,8 @@
 
 mod keys;
 mod list;
+mod module;
+pub use module::Module;
 pub(crate) use list::fields;
 mod tree;
 
@@ -146,26 +148,59 @@ struct Screen {
     overlay: Option<(String, String, usize)>,
 }
 
+/// an item of a store
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct ItemKey {
+    root: PathBuf,
+    id: String,
+}
+
+impl ItemKey {
+    fn new(root: &Path, id: &str) -> ItemKey {
+        ItemKey { root: root.to_path_buf(), id: id.to_string() }
+    }
+}
+
+/// what the config sets for the whole run
+struct FormConfig {
+    /// widest column (config form_width)
+    max_width: u16,
+    /// parents shown above an item (config tree_depth)
+    tree_depth: usize,
+    /// who a task from the inbox module gets (config sort_who)
+    sort_who: String,
+}
+
 struct Ui {
     term: DefaultTerminal,
+    keys: Keymap,
+    cfg: FormConfig,
+    run: RunState,
+}
+
+impl Ui {
+    /// the keys first: a bad binding fails before the terminal changes
+    fn new(o: &Options) -> Result<Ui, Box<dyn Error>> {
+        let keys = Keymap::new(&o.keys)?;
+        let cfg = FormConfig { max_width: o.width, tree_depth: o.tree_depth, sort_who: o.sort_who.clone() };
+        Ok(Ui { term: ratatui::init(), keys, cfg, run: RunState::default() })
+    }
+}
+
+/// what this run has seen and decided so far
+#[derive(Default)]
+struct RunState {
     /// the modules of this run, `step` the current one
-    names: Vec<String>,
+    names: Vec<Module>,
     /// how many items each module had at the start
     counts: Vec<usize>,
     step: usize,
     handled: usize,
     total: usize,
-    /// widest column (config form_width)
-    max_width: u16,
-    keys: Keymap,
-    /// parents shown above an item (config tree_depth)
-    tree_depth: usize,
-    /// who a task from the inbox module gets (config sort_who)
-    sort_who: String,
     /// the ALL tab's view: 0 open work, 1 with notes, 2 with closed items
     all_filter: u8,
-    /// tags shown in the tree (#)
-    show_tags: bool,
+    /// tags hidden in the tree (#)
+    hide_tags: bool,
     /// the tree's first cursor row, once
     at: Option<String>,
     /// what dump added this run: (id, text), kept across modules
@@ -175,7 +210,7 @@ struct Ui {
     /// per step: nothing left to decide (a check in the header)
     done: Vec<bool>,
     /// items changed this run per store and module: they stay in that module
-    changed: std::collections::HashMap<(PathBuf, &'static str), std::collections::HashSet<String>>,
+    changed: std::collections::HashMap<(PathBuf, Module), std::collections::HashSet<String>>,
     /// `cake ls -l -A` per store with the disk stamp it was read at
     cache: std::collections::HashMap<PathBuf, (crate::tui::Stamp, Vec<Value>)>,
     /// how far the card text could scroll at the last draw
@@ -183,11 +218,11 @@ struct Ui {
     /// what this run decided, shown on the last tab
     summary: String,
     /// the module running now, the second key of `changed`
-    module: &'static str,
+    module: Module,
     /// how changed items were before, for undo
-    before: std::collections::HashMap<(PathBuf, String), list::Before>,
+    before: std::collections::HashMap<ItemKey, list::Before>,
     /// what a change gave per item (an answer, "sent back"), shown in the tree
-    results: std::collections::HashMap<(PathBuf, String), String>,
+    results: std::collections::HashMap<ItemKey, String>,
     /// per store: the place each item was first seen at this run; rows
     /// keep it, so a change never moves a row
     order: std::collections::HashMap<PathBuf, std::collections::HashMap<String, usize>>,
@@ -326,20 +361,21 @@ fn fit_keys(line: &Line<'static>, width: u16, rows: usize) -> Vec<Line<'static>>
 
 /// step names (done ones ✓, the current one big in its color) and the
 /// progress bar over all items
-fn header(names: &[String], counts: &[usize], done: &[bool], step: usize, handled: usize, total: usize, width: u16) -> Vec<Line<'static>> {
+fn header(names: &[Module], counts: &[usize], done: &[bool], step: usize, handled: usize, total: usize, width: u16) -> Vec<Line<'static>> {
         let g = style::g();
         let mut steps = vec![];
-        for (n, name) in names.iter().enumerate() {
+        for (n, m) in names.iter().enumerate() {
+            let name = m.name();
             if n > 0 {
                 steps.push(Span::styled(" · ", dim()));
             }
             // the count says where something waits; dump has none
-            let count = counts.get(n).filter(|_| name != "dump").map_or(String::new(), |c| format!(" {}", c));
+            let count = counts.get(n).filter(|_| m.tree()).map_or(String::new(), |c| format!(" {}", c));
             // nothing left to decide there this run
             let count = if done.get(n) == Some(&true) { format!("{} {}", count, g.check) } else { count };
             steps.push(if n == step {
                 Span::styled(format!("{}{}", name.to_uppercase(), count), bold().fg(step_color(n)))
-            } else if counts.get(n) == Some(&0) && name != "dump" {
+            } else if counts.get(n) == Some(&0) && m.tree() {
                 Span::styled(format!("{}{}", name, count), dim())
             } else {
                 Span::styled(format!("{}{}", name, count), Style::default().fg(step_color(n)))
@@ -363,12 +399,13 @@ fn header(names: &[String], counts: &[usize], done: &[bool], step: usize, handle
 impl Ui {
     fn draw(&mut self, screen: &Screen) -> Result<(), Box<dyn Error>> {
         let size = self.term.size()?;
-        let col_w = column_width(size.width, self.max_width);
-        let header_lines = header(&self.names, &self.counts, &self.done, self.step, self.handled, self.total, col_w.saturating_sub(4));
-        let (step, max) = (self.step, self.max_width);
+        let (r, max) = (&self.run, self.cfg.max_width);
+        let col_w = column_width(size.width, max);
+        let header_lines = header(&r.names, &r.counts, &r.done, r.step, r.handled, r.total, col_w.saturating_sub(4));
+        let step = r.step;
         let mut box_max = 0;
         self.term.draw(|f| box_max = paint_max(f, &header_lines, screen, step, max))?;
-        self.box_max = box_max;
+        self.run.box_max = box_max;
         Ok(())
     }
 
@@ -649,10 +686,6 @@ enum Leave {
 }
 
 
-/// the modules a form can run, in their default order
-pub const MODULES: &[&str] = &["news", "inbox", "answer", "review", "mine"];
-/// all known modules (dump is optional)
-const KNOWN: &[&str] = &["news", "inbox", "answer", "review", "mine", "dump", "all"];
 
 /// when the form last ran in a store (for news), in the local state dir
 fn last_run_file(root: &Path) -> Option<PathBuf> {
@@ -683,7 +716,7 @@ fn still(ui: &mut Ui, title: &str, lines: Vec<Line<'static>>, fb: (&Cake, &str))
     loop {
         // the same layout as the tree modules: title line on top, box below
         let mut screen = Screen {
-            tree: vec![Line::from(Span::styled(title.to_string(), bold().fg(step_color(ui.step))))],
+            tree: vec![Line::from(Span::styled(title.to_string(), bold().fg(step_color(ui.run.step))))],
             tree_focus: Some(0),
             card: lines.clone(),
             keys: keys(&parts),
@@ -715,14 +748,14 @@ fn still(ui: &mut Ui, title: &str, lines: Vec<Line<'static>>, fb: (&Cake, &str))
 /// the last tab: every open item of `root` as one tree, details below;
 /// h goes back, q quits
 fn last_tab(ui: &mut Ui, root: &Path, user: &str, store: &str) -> Result<Leave, Box<dyn Error>> {
-    ui.step = ui.names.len() - 1;
+    ui.run.step = ui.run.names.len() - 1;
     let cake = Cake { root };
     let leave = loop {
-        let (_, l) = list::run(ui, &cake, root, list::Kind::All, user, store, 0)?;
+        let (_, l) = list::run(ui, &cake, root, Module::All, user, store, 0)?;
         match l {
             Leave::Prev | Leave::Quit => break l,
             Leave::Empty => {
-                let text = format!("Nothing open in this store; {}.", ui.summary);
+                let text = format!("Nothing open in this store; {}.", ui.run.summary);
                 break still(ui, "end of the form", vec![Line::from(text)], (&cake, store))?;
             }
             _ => (),
@@ -734,14 +767,15 @@ fn last_tab(ui: &mut Ui, root: &Path, user: &str, store: &str) -> Result<Leave, 
 /// dump: one new item per line into the inbox of `root`; `hint` (dim)
 /// above the added ones, e.g. what waits for agents
 fn dump(ui: &mut Ui, here: &Cake, store: &str, hint: &[String]) -> Result<usize, Box<dyn Error>> {
-    let before = ui.dumped.len();
+    let before = ui.run.dumped.len();
     let mut note = None;
     loop {
         // the same layout as the tree modules: added items as the tree,
         // the box below takes the text
-        let mut tree = vec![Line::from(Span::styled(format!("dump: whatever is on your mind · {}", store), bold().fg(step_color(ui.step))))];
+        let mut tree = vec![Line::from(Span::styled(format!("{} · {}", Module::Dump.title(), store), bold()
+.fg(step_color(ui.run.step))))];
         tree.extend(hint.iter().map(|h| Line::from(Span::styled(h.clone(), dim()))));
-        for (_, a) in &ui.dumped {
+        for (_, a) in &ui.run.dumped {
             tree.push(Line::from(vec![
                 Span::raw("  "),
                 Span::styled(format!("{} ", style::g().check), Style::default().fg(theme::t().ok)),
@@ -760,10 +794,10 @@ fn dump(ui: &mut Ui, here: &Cake, store: &str, hint: &[String]) -> Result<usize,
         };
         match ui.input(&mut screen, "idea:", "")? {
             Some(text) if !text.is_empty() => match ui.save(&mut screen, || here.call(&["add", "-m", &text]))? {
-                Ok(items) => ui.dumped.push((items.first().map_or(String::new(), |i| str_of(i, "id").to_string()), text)),
+                Ok(items) => ui.run.dumped.push((items.first().map_or(String::new(), |i| str_of(i, "id").to_string()), text)),
                 Err(e) => note = Some((e.to_string(), true)),
             },
-            _ => return Ok(ui.dumped.len() - before),
+            _ => return Ok(ui.run.dumped.len() - before),
         }
     }
 }
@@ -793,32 +827,33 @@ pub struct Options {
 
 /// runs the modules on `root` (with `all`: every known store); dump goes
 /// to `root`
-pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>> {
-    if let Some(bad) = o.modules.iter().find(|m| !KNOWN.contains(&m.as_str())) {
-        return Err(error::invalid(format!("unknown form module '{}', use {}", bad, KNOWN.join(", "))));
+pub fn run(root: &Path, user: &str, o: Options) -> Result<(), Box<dyn Error>> {
+    let mut modules: Vec<Module> = vec![];
+    for m in &o.modules {
+        let known = || Module::KNOWN.iter().map(|m| m.name()).collect::<Vec<_>>().join(", ");
+        modules.push(Module::parse(m).ok_or_else(|| error::invalid(format!("unknown form module '{}', use {}", m, known())))?);
     }
     let stores = crate::stores::here_first(root, o.all);
 
     let since: Vec<i64> = stores.iter().map(|(_, r)| last_run(r)).collect();
     // count first: per module for the header, all for the progress bar
-    let mut per_module = vec![0usize; o.modules.len()];
+    let mut per_module = vec![0usize; modules.len()];
     for ((_, root), since) in stores.iter().zip(&since) {
         let cake = Cake { root };
-        for (n, m) in o.modules.iter().enumerate() {
-            per_module[n] += match list::Kind::of(m) {
-                Some(kind) => list::count(&cake, kind, user, *since)?,
-                None => 0,
-            };
+        for (n, m) in modules.iter().enumerate() {
+            if m.tree() {
+                per_module[n] += list::count(&cake, *m, user, *since)?;
+            }
         }
     }
     // the progress counts what needs a decision; news is only read
-    let total = o.modules.iter().zip(&per_module).filter(|(m, _)| *m != "news").map(|(_, c)| c).sum();
+    let total = modules.iter().zip(&per_module).filter(|(m, _)| **m != Module::News).map(|(_, c)| c).sum();
     let waiting: usize = per_module.iter().sum();
     // nothing to decide: the form opens anyway, at dump, with a hint on
     // what waits for agents; the modules and the last tab stay reachable
     let mut hint = vec![];
-    let only_tree = o.modules.iter().all(|m| m == "all");
-    if waiting == 0 && !only_tree && !o.modules.iter().any(|m| m == "dump") {
+    let only_tree = modules.iter().all(|m| *m == Module::All);
+    if waiting == 0 && !only_tree && !modules.contains(&Module::Dump) {
         let mut others = 0;
         for (_, r) in &stores {
             let store = crate::store::Store::new_except(r, &[])?;
@@ -833,31 +868,32 @@ pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>
             }
             hint.push(format!("{} task(s) ready for agents: {}.", others, how.join(", or ")));
         }
-        o.modules.insert(0, "dump".to_string());
+        modules.insert(0, Module::Dump);
         per_module.insert(0, 0);
     }
-    let keymap = Keymap::new(&o.keys)?;
-    let mut ui = Ui { term: ratatui::init(), names: o.modules.iter().filter(|m| *m != "all").cloned().chain((o.last_tab || only_tree).then(|| "all".to_string())).collect(), counts: per_module, step: 0, handled: 0, total, max_width: o.width, keys: keymap, tree_depth: o.tree_depth, sort_who: o.sort_who.clone(), all_filter: 0, show_tags: true, at: None, dumped: vec![], tag_filter: None, done: vec![false; o.modules.len() + 1], changed: Default::default(), module: "", box_max: 0, cache: Default::default(), summary: String::new(), before: Default::default(), results: Default::default(), order: Default::default() };
-    let mut counts = vec![0usize; o.modules.len()];
+    let mut ui = Ui::new(&o)?;
+    ui.run.names = modules.iter().copied().filter(|m| *m != Module::All).chain((o.last_tab || only_tree).then_some(Module::All)).collect();
+    (ui.run.counts, ui.run.total, ui.run.done) = (per_module, total, vec![false; modules.len() + 1]);
+    let mut counts = vec![0usize; modules.len()];
     let result = (|| -> Result<(), Box<dyn Error>> {
         // h/l move between modules; empty modules are passed in the
         // direction of travel
         // `cake form all`: straight to the tree
         if only_tree {
-            ui.summary = String::new();
-            ui.total = 0;
-            ui.at = o.at.clone();
+            ui.run.summary = String::new();
+            ui.run.total = 0;
+            ui.run.at = o.at.clone();
             last_tab(&mut ui, root, user, &stores[0].0)?;
             return Ok(());
         }
         let mut n = 0usize;
         let mut back = false;
         let mut walked = false;
-        while n < o.modules.len() {
-            let m = &o.modules[n];
-            ui.step = n;
-            let leave = match m.as_str() {
-                "dump" => {
+        while n < modules.len() {
+            let m = modules[n];
+            ui.run.step = n;
+            let leave = match m {
+                Module::Dump => {
                     counts[n] += dump(&mut ui, &Cake { root }, &stores[0].0, &hint)?;
                     Leave::Done
                 }
@@ -865,10 +901,7 @@ pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>
                     let mut leave = Leave::Empty;
                     for ((name, sroot), since) in stores.iter().zip(&since) {
                         let cake = Cake { root: sroot };
-                        let (c, l) = match list::Kind::of(m) {
-                            Some(kind) => list::run(&mut ui, &cake, sroot, kind, user, name, *since)?,
-                            None => (0, Leave::Done),
-                        };
+                        let (c, l) = list::run(&mut ui, &cake, sroot, m, user, name, *since)?;
                         counts[n] += c;
                         match l {
                             Leave::Done | Leave::Empty => {
@@ -890,18 +923,18 @@ pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>
             // an empty module is passed when the flow gets there by itself,
             // but shows when the user walks there with h/l
             let leave = if leave == Leave::Empty && walked {
-                still(&mut ui, &format!("{} · nothing here", m), vec![Line::from(Span::styled("Nothing waits here right now.", dim()))], (&Cake { root }, &stores[0].0))?
+                still(&mut ui, &format!("{} · nothing here", m.name()), vec![Line::from(Span::styled("Nothing waits here right now.", dim()))], (&Cake { root }, &stores[0].0))?
             } else {
                 leave
             };
             // after the last module: the whole tree as the last tab, instead
             // of closing by accident
-            if n + 1 == o.modules.len() && !o.last_tab && matches!(leave, Leave::Next | Leave::Done) {
+            if n + 1 == modules.len() && !o.last_tab && matches!(leave, Leave::Next | Leave::Done) {
                 return Ok(());
             }
-            let leave = if n + 1 == o.modules.len() && matches!(leave, Leave::Next | Leave::Done | Leave::Empty) {
-                let summary: Vec<String> = o.modules.iter().zip(&counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m, c)).collect();
-                ui.summary = if summary.is_empty() { "nothing decided".to_string() } else { format!("decided: {}", summary.join(", ")) };
+            let leave = if n + 1 == modules.len() && matches!(leave, Leave::Next | Leave::Done | Leave::Empty) {
+                let summary: Vec<String> = modules.iter().zip(&counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m.name(), c)).collect();
+                ui.run.summary = if summary.is_empty() { "nothing decided".to_string() } else { format!("decided: {}", summary.join(", ")) };
                 match last_tab(&mut ui, root, user, &stores[0].0)? {
                     Leave::Prev => Leave::Prev,
                     Leave::Quit => Leave::Quit,
@@ -931,7 +964,7 @@ pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>
         }
         Ok(())
     })();
-    let summary: Vec<String> = o.modules.iter().zip(&counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m, c)).collect();
+    let summary: Vec<String> = modules.iter().zip(&counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m.name(), c)).collect();
     let summary = if summary.is_empty() { "nothing waiting".to_string() } else { summary.join(", ") };
     ratatui::restore();
     // time with the form open goes to the session log of this store
@@ -954,7 +987,7 @@ mod tests {
 
     fn render(screen: &Screen, w: u16, h: u16) -> Vec<String> {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
-        term.draw(|f| paint(f, &header(&["news".into(), "sort".into(), "answer".into()], &[0, 2, 3], &[], 2, 2, 5, w - 8), screen, 2, 100)).unwrap();
+        term.draw(|f| paint(f, &header(&[Module::News, Module::Inbox, Module::Answer], &[0, 2, 3], &[], 2, 2, 5, w - 8), screen, 2, 100)).unwrap();
         let buf = term.backend().buffer().clone();
         (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string()).collect()
     }
@@ -1071,7 +1104,7 @@ mod tests {
             ..Default::default()
         };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
-        let names: Vec<String> = vec!["sort".into()];
+        let names = [Module::Inbox];
         term.draw(|f| paint(f, &header(&names, &[1], &[], 0, 0, 1, 52), &screen, 0, 100)).unwrap();
         let buf = term.backend().buffer().clone();
         let row = (0..buf.area.height)
@@ -1103,7 +1136,7 @@ mod screens {
 
     pub(in crate::form) fn dump(name: &str, width: u16, screen: &Screen, step: usize) {
         let Ok(dir) = std::env::var("CAKE_SCREENS") else { return };
-        let names: Vec<String> = MODULES.iter().map(|m| m.to_string()).collect();
+        let names = Module::DEFAULT;
         let col = column_width(width, 100);
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 26)).unwrap();
         term.draw(|f| paint(f, &header(&names, &[1, 4, 1, 1, 2, 0], &[], step, 3, 9, col.saturating_sub(4)), screen, step, 100)).unwrap();

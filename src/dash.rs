@@ -5,6 +5,7 @@
 
 use crate::commands::reviews_full;
 use crate::config::{Config, StoreConfig};
+use crate::form::Module;
 use crate::item::{Item, Status};
 use crate::stats::{self, Period};
 use crate::store::Store;
@@ -100,7 +101,7 @@ struct Row {
     store: Option<usize>,
     id: Option<String>,
     /// form module <cr> opens
-    module: Option<&'static str>,
+    module: Option<Module>,
     line: Line<'static>,
 }
 
@@ -128,7 +129,7 @@ fn prefix(srcs: &[Loaded], n: usize, all: bool) -> Vec<Span<'static>> {
     }
 }
 
-fn item_row(user: &str, srcs: &[Loaded], n: usize, all: bool, mark: &str, i: &Item, after: String, module: Option<&'static str>) -> Row {
+fn item_row(user: &str, srcs: &[Loaded], n: usize, all: bool, mark: &str, i: &Item, after: String, module: Option<Module>) -> Row {
     let mut spans = vec![Span::raw("  ")];
     spans.extend(prefix(srcs, n, all));
     spans.push(Span::raw(format!("{} {}", mark, i.title())));
@@ -146,7 +147,7 @@ fn item_row(user: &str, srcs: &[Loaded], n: usize, all: bool, mark: &str, i: &It
     Row { store: Some(n), id: Some(i.id().clone()), module, line: Line::from(spans) }
 }
 
-fn info_row(srcs: &[Loaded], n: usize, all: bool, text: String, module: Option<&'static str>) -> Row {
+fn info_row(srcs: &[Loaded], n: usize, all: bool, text: String, module: Option<Module>) -> Row {
     let mut spans = vec![Span::raw("  ")];
     spans.extend(prefix(srcs, n, all));
     spans.push(Span::raw(text));
@@ -175,27 +176,27 @@ fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> {
         let mut run: Vec<&Item> = items.iter().copied().filter(|i| i.is_started()).collect();
         run.sort_by_key(|i| (std::cmp::Reverse(i.running_seconds().unwrap_or(0)), i.id().clone()));
         for i in run {
-            running.push(item_row(user, srcs, n, all, g.doing, i, hm(i.running_seconds().unwrap_or(0)), Some("mine")));
+            running.push(item_row(user, srcs, n, all, g.doing, i, hm(i.running_seconds().unwrap_or(0)), Some(Module::Mine)));
         }
         // focus: what unblocks agents first
         let blocking: Vec<&Item> =
             items.iter().copied().filter(|i| i.is_open() && mine(i) && items.iter().any(|o| o.is_open() && o.blocked_by().contains(i.id()))).collect();
         if !blocking.is_empty() {
-            focus.push(info_row(srcs, n, all, format!("? {} answer(s) block agents", blocking.len()), Some("answer")));
+            focus.push(info_row(srcs, n, all, format!("? {} answer(s) block agents", blocking.len()), Some(Module::Answer)));
         }
         let review: Vec<&Item> = items.iter().copied().filter(|i| i.status() == Some(Status::Review)).collect();
         if !review.is_empty() {
             let full = reviews_full(s, &srcs[n].config).is_some();
             let text = format!("{} {} review(s){}", g.review, review.len(), if full { ", limit hit: agents stopped" } else { "" });
-            focus.push(info_row(srcs, n, all, text, Some("review")));
+            focus.push(info_row(srcs, n, all, text, Some(Module::Review)));
         }
         let talk = items.iter().filter(|i| i.is_open() && mine(i) && i.tags().iter().any(|t| t == "discuss")).count();
         if talk > 0 {
-            focus.push(info_row(srcs, n, all, format!("# {} to discuss", talk), Some("mine")));
+            focus.push(info_row(srcs, n, all, format!("# {} to discuss", talk), Some(Module::Mine)));
         }
         let inbox = items.iter().filter(|i| i.status() == Some(Status::Inbox)).count();
         if inbox > 0 {
-            focus.push(info_row(srcs, n, all, format!("{} {} in the inbox", g.inbox, inbox), Some("inbox")));
+            focus.push(info_row(srcs, n, all, format!("{} {} in the inbox", g.inbox, inbox), Some(Module::Inbox)));
         }
         let mut dated: Vec<(&Item, String)> = items
             .iter()
@@ -208,7 +209,7 @@ fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> {
         for (i, d) in dated {
             let what = if i.deadline().is_some() { "deadline" } else { "due" };
             let late = if d < today { " (late)" } else { "" };
-            focus.push(item_row(user, srcs, n, all, "!", i, format!("{} {}{}", what, d, late), Some("mine")));
+            focus.push(item_row(user, srcs, n, all, "!", i, format!("{} {}{}", what, d, late), Some(Module::Mine)));
         }
         // targets whose critical path misses their date
         for b in &srcs[n].blocks {
@@ -224,7 +225,7 @@ fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> {
         let mut own: Vec<&Item> = items.iter().copied().filter(|i| mine(i) && s.is_ready(i.id())).collect();
         own.sort_by_cached_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
         for i in own.into_iter().take(OWN) {
-            focus.push(item_row(user, srcs, n, all, g.todo, i, String::new(), Some("mine")));
+            focus.push(item_row(user, srcs, n, all, g.todo, i, String::new(), Some(Module::Mine)));
         }
         // ai queue: ready tasks of others by score
         let mut ai: Vec<&Item> = items.iter().copied().filter(|i| !mine(i) && i.assignee().is_some() && s.is_ready(i.id()) && !i.is_started()).collect();
@@ -284,7 +285,7 @@ fn card(srcs: &[Loaded], row: &Row, width: u16) -> (String, Vec<Line<'static>>) 
     let t = theme::t();
     let (Some(n), Some(id)) = (row.store, row.id.as_ref()) else {
         let hint = match row.module {
-            Some(m) => format!("<cr> opens the form at {} in {}", m, row.store.map_or("", |n| srcs[n].name.as_str())),
+            Some(m) => format!("<cr> opens the form at {} in {}", m.name(), row.store.map_or("", |n| srcs[n].name.as_str())),
             None => String::new(),
         };
         return (String::new(), vec![Line::from(Span::styled(hint, dim()))]);
@@ -1289,7 +1290,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 KeyCode::Char('k') | KeyCode::Up => v.sel = selectable(rows, v.sel, false),
                 KeyCode::Enter => match rows.get(v.sel).and_then(|r| r.store.zip(r.module)) {
                     Some((n, m)) => {
-                        suspend(&mut term, &srcs[n].root.clone(), &["form", m], &mut v.note);
+                        suspend(&mut term, &srcs[n].root.clone(), &["form", m.name()], &mut v.note);
                         srcs = load(root, user)?;
                             shown = None;
                         total = totals(&srcs, user);
@@ -1377,7 +1378,7 @@ mod tests {
         assert!(at("ai queue") < at("○ next"), "ready agent task in the queue");
         assert!(!t.iter().any(|l| l.contains("○ work")), "blocked work waits");
         assert!(at("○ mine") < at("ai queue"), "own ready task in the focus");
-        assert_eq!(rows[at("answer(s) block")].module, Some("answer"));
+        assert_eq!(rows[at("answer(s) block")].module, Some(Module::Answer));
     }
 
     #[test]

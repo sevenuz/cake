@@ -9,107 +9,6 @@ use super::tree::Tree;
 use super::*;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Kind {
-    News,
-    Sort,
-    Answer,
-    Review,
-    Mine,
-    /// the end tab: every open item of the store
-    All,
-}
-
-impl Kind {
-    pub fn of(name: &str) -> Option<Kind> {
-        Some(match name {
-            "news" => Kind::News,
-            "inbox" => Kind::Sort,
-            "answer" => Kind::Answer,
-            "review" => Kind::Review,
-            "mine" => Kind::Mine,
-            "all" => Kind::All,
-            _ => return None,
-        })
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Kind::News => "news",
-            Kind::Sort => "inbox",
-            Kind::Answer => "answer",
-            Kind::Review => "review",
-            Kind::Mine => "mine",
-            Kind::All => "all",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Kind::News => "what agents did since your last run",
-            Kind::Sort => "inbox: new items and tasks without assignee",
-            Kind::Answer => "questions for you",
-            Kind::Review => "finished work to check",
-            Kind::Mine => "your tasks",
-            Kind::All => "everything open",
-        }
-    }
-
-    /// modules where the edit line shows and fields can be set
-    fn edits(self) -> bool {
-        matches!(self, Kind::Sort | Kind::Mine | Kind::All)
-    }
-
-    /// the `:` commands of the module besides w and q: the item's fields
-    /// (and move in the inbox); answer has none
-    fn commands(self) -> &'static [&'static str] {
-        match self {
-            Kind::Sort => &["id", "parent", "due", "deadline", "who", "prio", "est", "tag", "move", "all"],
-            Kind::Mine | Kind::Review | Kind::All => &["id", "parent", "due", "deadline", "who", "prio", "est", "tag"],
-            // news is read only, answer has its options
-            Kind::Answer | Kind::News => &[],
-        }
-    }
-
-    /// the dim hint of the `:` line: an example per command
-    fn command_hint(self) -> String {
-        let example = |c: &str| match c {
-            "id" => "id merge-driver",
-            "parent" => "parent gekkofs",
-            "due" => "due fri",
-            "deadline" => "deadline 30.11.",
-            "who" => "who ai",
-            "prio" => "prio 1",
-            "est" => "est 2h",
-            "tag" => "tag doc,~old",
-            "move" => "move <store>",
-            "all" => "all",
-            _ => "",
-        };
-        let mut parts: Vec<&str> = self.commands().iter().map(|c| example(c)).collect();
-        parts.extend(["filter doc", "w", "q"]);
-        parts.join(" · ")
-    }
-
-    /// the mark (None: status mark) and color of the module's open items
-    fn accent(self) -> (Option<&'static str>, Color) {
-        let t = theme::t();
-        match self {
-            Kind::News => (None, t.hint),
-            Kind::Sort => (None, t.heading),
-            Kind::Answer => (Some("?"), t.question),
-            Kind::Review => (None, t.code),
-            Kind::Mine => (None, t.doing),
-            Kind::All => (None, Color::Reset),
-        }
-    }
-
-    /// modules with a card under the tree
-    fn cards(self) -> bool {
-        matches!(self, Kind::Answer | Kind::Review)
-    }
-}
-
 /// an item before this run's first change, for undo
 #[derive(Clone)]
 pub(super) struct Before {
@@ -173,19 +72,20 @@ fn news_what(i: &Value, user: &str, since: i64) -> Option<&'static str> {
 }
 
 /// is `i` one of the module's items
-fn matches(kind: Kind, i: &Value, all: &[Value], user: &str, since: i64) -> bool {
+fn matches(kind: Module, i: &Value, all: &[Value], user: &str, since: i64) -> bool {
     let status = str_of(i, "status");
     let open = |id: &str| find(all, id).is_some_and(|x| matches!(str_of(x, "status"), "inbox" | "task" | "doing" | "review"));
     let blocks_open = i["blocks"].as_array().is_some_and(|b| b.iter().any(|b| open(b.as_str().unwrap_or(""))));
     match kind {
         // read only: what agents did; finished work is in review instead
-        Kind::News => status != "review" && news_what(i, user, since).is_some(),
-        Kind::Sort => status == "inbox" || (status == "task" && i["assignee"].is_null()),
+        Module::News => status != "review" && news_what(i, user, since).is_some(),
+        Module::Inbox => status == "inbox" || (status == "task" && i["assignee"].is_null()),
         // a task for you that someone else's work waits on
-        Kind::Answer => status == "task" && str_of(i, "assignee") == user && blocks_open,
-        Kind::Review => status == "review" && (str_of(i, "owner") == user || i["owner"].is_null()),
-        Kind::Mine => str_of(i, "assignee") == user && matches!(status, "task" | "doing") && !blocks_open,
-        Kind::All => !closed(i),
+        Module::Answer => status == "task" && str_of(i, "assignee") == user && blocks_open,
+        Module::Review => status == "review" && (str_of(i, "owner") == user || i["owner"].is_null()),
+        Module::Mine => str_of(i, "assignee") == user && matches!(status, "task" | "doing") && !blocks_open,
+        Module::All => !closed(i),
+        Module::Dump => false,
     }
 }
 
@@ -195,18 +95,18 @@ fn matches(kind: Kind, i: &Value, all: &[Value], user: &str, since: i64) -> bool
 fn load(ui: &mut Ui, cake: &Cake, root: &Path, changed: &HashSet<String>, with_closed: bool) -> Result<Vec<Value>, Box<dyn Error>> {
     let stamp = crate::tui::disk_stamp(&root.join("items"));
 
-    let fresh = match ui.cache.get(root) {
+    let fresh = match ui.run.cache.get(root) {
         Some((s, items)) if *s == stamp => items.clone(),
         _ => {
             let items = cake.call(&["ls", "-l", "-A"])?;
-            ui.cache.insert(root.to_path_buf(), (stamp, items.clone()));
+            ui.run.cache.insert(root.to_path_buf(), (stamp, items.clone()));
             items
         }
     };
     Ok(fresh.into_iter().filter(|i| with_closed || !closed(i) || changed.contains(str_of(i, "id"))).collect())
 }
 
-pub(super) fn count(cake: &Cake, kind: Kind, user: &str, since: i64) -> Result<usize, Box<dyn Error>> {
+pub(super) fn count(cake: &Cake, kind: Module, user: &str, since: i64) -> Result<usize, Box<dyn Error>> {
     let all = cake.call(&["ls", "-l"])?;
     Ok(all.iter().filter(|i| matches(kind, i, &all, user, since)).count())
 }
@@ -233,11 +133,11 @@ fn who_cycle(root: &Path, user: &str) -> Vec<String> {
 
 /// the card of an answer or review item: text and options (the last one
 /// takes own words)
-fn card_of(kind: Kind, item: &Value, all: &[Value]) -> (String, Vec<String>) {
+fn card_of(kind: Module, item: &Value, all: &[Value]) -> (String, Vec<String>) {
     let g = style::g();
     let body = body_of(item);
     let (context, mut options): (String, Vec<String>) = match kind {
-        Kind::Answer => {
+        Module::Answer => {
             let (c, o) = split_options(&body);
             (c, o.into_iter().map(|(_, t)| t).collect())
         }
@@ -252,7 +152,7 @@ fn card_of(kind: Kind, item: &Value, all: &[Value]) -> (String, Vec<String>) {
             (text, vec!["ok, done".into(), "drop".into()])
         }
     };
-    options.push(format!("{} {}", g.ellipsis, if kind == Kind::Answer { "own words" } else { "not ok yet #discuss" }));
+    options.push(format!("{} {}", g.ellipsis, if kind == Module::Answer { "own words" } else { "not ok yet #discuss" }));
     (context, options)
 }
 
@@ -461,7 +361,7 @@ pub(crate) fn fields(i: &Value, user: &str, since: i64, news: bool, context: boo
 
 /// what the module shows for one state; pure, so screens can be dumped
 struct View<'a> {
-    kind: Kind,
+    kind: Module,
     user: &'a str,
     since: i64,
     /// results of this run per id (an answer, "sent back")
@@ -488,7 +388,7 @@ impl View<'_> {
         if !commits.is_empty() {
             lines.push(Line::from(Span::styled(format!("commits {}", commits.join(" ")), dim())));
         }
-        if let Some(what) = news_what(item, self.user, self.since).filter(|_| self.kind == Kind::News) {
+        if let Some(what) = news_what(item, self.user, self.since).filter(|_| self.kind == Module::News) {
             lines.push(Line::from(vec![Span::styled("what ", dim()), Span::raw(what)]));
         }
         if let Some(r) = self.results.get(str_of(item, "id")) {
@@ -560,50 +460,50 @@ struct State {
 }
 
 /// runs one module in one store; returns (items changed, how it left)
-pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str, store: &str, since: i64) -> Result<(usize, Leave), Box<dyn Error>> {
-    let sort_who = match ui.sort_who.as_str() {
+pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Module, user: &str, store: &str, since: i64) -> Result<(usize, Leave), Box<dyn Error>> {
+    let sort_who = match ui.cfg.sort_who.as_str() {
         "-" => None,
         "me" => Some(user.to_string()),
         w => Some(w.to_string()),
     };
     let stores: Vec<String> = crate::stores::all()?.into_iter().map(|(n, _)| n).filter(|n| n != store).collect();
     let whos = who_cycle(root, user);
-    ui.module = kind.name();
+    ui.run.module = kind;
     let mut st = State { cur_id: String::new(), added: HashSet::new(), opened: HashSet::new(), in_box: false, sel: 0, scroll: 0, help: false, center: false, note: None };
     let mut decided = 0;
     let page = 10usize;
     loop {
-        let changed = ui.changed.entry((root.to_path_buf(), kind.name())).or_default().clone();
+        let changed = ui.run.changed.entry((root.to_path_buf(), kind)).or_default().clone();
         let results: std::collections::HashMap<String, String> =
-            ui.results.iter().filter(|((r, _), _)| r == root).map(|((_, id), v)| (id.clone(), v.clone())).collect();
-        let level = if kind == Kind::All { ui.all_filter } else { 0 };
+            ui.run.results.iter().filter(|(k, _)| k.root == root).map(|(k, v)| (k.id.clone(), v.clone())).collect();
+        let level = if kind == Module::All { ui.run.all_filter } else { 0 };
         let mut all = load(ui, cake, root, &changed, level >= 2)?;
-        keep_order(ui.order.entry(root.to_path_buf()).or_default(), &mut all);
-        let tagged = |i: &Value| ui.tag_filter.as_ref().is_none_or(|t| i["tags"].as_array().is_some_and(|ts| ts.iter().any(|x| x.as_str() == Some(t))));
+        keep_order(ui.run.order.entry(root.to_path_buf()).or_default(), &mut all);
+        let tagged = |i: &Value| ui.run.tag_filter.as_ref().is_none_or(|t| i["tags"].as_array().is_some_and(|ts| ts.iter().any(|x| x.as_str() == Some(t))));
         let mut matched: Vec<String> = all
             .iter()
-            .filter(|i| tagged(i) && if kind == Kind::All { in_all(i, if ui.tag_filter.is_some() { level.max(1) } else { level }) } else { matches(kind, i, &all, user, since) })
+            .filter(|i| tagged(i) && if kind == Module::All { in_all(i, if ui.run.tag_filter.is_some() { level.max(1) } else { level }) } else { matches(kind, i, &all, user, since) })
             .map(|i| str_of(i, "id").to_string())
             .collect();
         matched.extend(st.added.iter().filter(|id| !matched.contains(id)).cloned().collect::<Vec<_>>());
         // ALL shows the whole way up, the modules `tree_depth` parents
-        let depth = if kind == Kind::All { crate::store::MAX_DEPTH } else { ui.tree_depth };
+        let depth = if kind == Module::All { crate::store::MAX_DEPTH } else { ui.cfg.tree_depth };
         let mut tree = Tree::new(&all, matched, depth);
         tree.changed = changed.clone();
         tree.opened = st.opened.clone();
         tree.accent = Some(kind.accent());
-        if kind == Kind::All {
+        if kind == Module::All {
             tree.mine = Some(user.to_owned());
         }
-        tree.tags = ui.show_tags;
-        if let Some(at) = ui.at.take() {
+        tree.tags = !ui.run.hide_tags;
+        if let Some(at) = ui.run.at.take() {
             st.cur_id = at.clone();
             st.opened.insert(at);
             st.center = true;
         }
         let rows = tree.rows();
-        if rows.is_empty() && ui.tag_filter.is_some() {
-            st.note = Some((format!("no #{} here", ui.tag_filter.take().unwrap()), true));
+        if rows.is_empty() && ui.run.tag_filter.is_some() {
+            st.note = Some((format!("no #{} here", ui.run.tag_filter.take().unwrap()), true));
             continue;
         }
         if rows.is_empty() {
@@ -612,17 +512,17 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
         // the last open item decided: the module stays, the header marks it
         // done and the note line says how to go on
         // news is read only: nothing to decide, never "done"
-        let all_done = !matches!(kind, Kind::All | Kind::News) && !rows.iter().any(|r| r.editable && !r.changed);
+        let all_done = !matches!(kind, Module::All | Module::News) && !rows.iter().any(|r| r.editable && !r.changed);
         // items that arrive during the run (a parent goes to review when its
         // last child closes) raise the module's count and the total
         let here = rows.iter().filter(|r| r.editable).count();
-        if let Some(c) = ui.counts.get_mut(ui.step).filter(|c| here > **c && kind != Kind::All) {
-            if kind != Kind::News {
-                ui.total += here - *c;
+        if let Some(c) = ui.run.counts.get_mut(ui.run.step).filter(|c| here > **c && kind != Module::All) {
+            if kind != Module::News {
+                ui.run.total += here - *c;
             }
             *c = here;
         }
-        if let Some(d) = ui.done.get_mut(ui.step) {
+        if let Some(d) = ui.run.done.get_mut(ui.run.step) {
             *d = all_done;
         }
         if all_done && st.note.is_none() {
@@ -643,13 +543,13 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
         let editable = rows[cur].editable;
         // answer, review: options for an open item; a review decided in
         // this run (ok, drop) can still be sent back as not ok yet
-        let reopen = kind == Kind::Review && changed.contains(&st.cur_id) && matches!(str_of(&item, "status"), "done" | "dropped");
+        let reopen = kind == Module::Review && changed.contains(&st.cur_id) && matches!(str_of(&item, "status"), "done" | "dropped");
         let with_options = editable && kind.cards() && (reopen || matches(kind, &item, &all, user, since));
         let n_opts = if with_options { card_of(kind, &item, &all).1.len() } else { 0 };
         let view = View { kind, user, since, results: &results, reopen };
-        let width = column_width(ui.term.size()?.width, ui.max_width);
+        let width = column_width(ui.term.size()?.width, ui.cfg.max_width);
         // the last column is the scrollbar's
-        let lines = tree.lines(&rows, cur, width.saturating_sub(2), &|i, context| fields(i, user, since, kind == Kind::News, context), st.in_box);
+        let lines = tree.lines(&rows, cur, width.saturating_sub(2), &|i, context| fields(i, user, since, kind == Module::News, context), st.in_box);
         let (card_title, card, choices) = view.detail(&item, &all, editable, (st.in_box && with_options).then_some(st.sel), width);
         let k = &ui.keys;
         let ks = |a: Act| k.keys_of(a);
@@ -659,27 +559,28 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
             vec![("j/k".into(), "scroll".into())]
         } else {
             match kind {
-                Kind::Sort => vec![
+                Module::Inbox => vec![
                     (format!("{}/{}/{}", ks(Act::Task), ks(Act::Note), ks(Act::Drop)), "task note drop".into()),
                     (ks(Act::Who), "who".into()),
                     (ks(Act::Prio), "prio".into()),
                     (":due".into(), String::new()),
                 ],
-                Kind::News => vec![("read only:".into(), String::new()), (ks(Act::Timer), "stop agent".into()), (ks(Act::Drop), "drop".into())],
-                Kind::All => vec![
-                    (ks(Act::Filter), ["more", "closed too", "focus"][ui.all_filter as usize % 3].into()),
+                Module::News => vec![("read only:".into(), String::new()), (ks(Act::Timer), "stop agent".into()), (ks(Act::Drop), "drop".into())],
+                Module::All => vec![
+                    (ks(Act::Filter), ["more", "closed too", "focus"][ui.run.all_filter as usize % 3].into()),
                     (format!("{}/{}/{}/{}", ks(Act::Complete), ks(Act::Drop), ks(Act::Note), ks(Act::Task)), "done drop note task".into()),
                     (ks(Act::Who), "who".into()),
                     (ks(Act::Prio), "prio".into()),
                     (":due".into(), String::new()),
                 ],
-                Kind::Mine => vec![
+                Module::Mine => vec![
                     (format!("{}/{}/{}", ks(Act::Timer), ks(Act::Complete), ks(Act::Drop)), "start done drop".into()),
                     (ks(Act::Who), "who".into()),
                     (ks(Act::Prio), "prio".into()),
                 ],
-                Kind::Answer => vec![("1-9".into(), "pick".into()), (ks(Act::Insert), "own words".into())],
-                Kind::Review => vec![
+                Module::Answer => vec![("1-9".into(), "pick".into()), (ks(Act::Insert), "own words".into())],
+                Module::Dump => vec![],
+                Module::Review => vec![
                     (ks(Act::Complete), "ok".into()),
                     (ks(Act::Drop), "drop".into()),
                     (ks(Act::Insert), "not ok".into()),
@@ -700,13 +601,13 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
         // ? keys always last: kept when the line is cut
         parts.push((ks(Act::Help), "keys".into()));
         let parts: Vec<(&str, &str)> = parts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-        let title = if kind == Kind::All { ["open work, by score", "open work and notes", "everything, closed too"][level as usize % 3] } else { kind.title() };
+        let title = if kind == Module::All { ["open work, by score", "open work and notes", "everything, closed too"][level as usize % 3] } else { kind.title() };
         let mut head = vec![Span::styled(format!("{} · {}", title, store), bold().fg(kind.accent().1))];
-        if let Some(t) = &ui.tag_filter {
+        if let Some(t) = &ui.run.tag_filter {
             head.push(Span::styled(format!(" · #{}", t), Style::default().fg(theme::t().tag)));
         }
-        if kind == Kind::All && !ui.summary.is_empty() {
-            head.push(Span::styled(format!(" · {}", ui.summary), dim()));
+        if kind == Module::All && !ui.run.summary.is_empty() {
+            head.push(Span::styled(format!(" · {}", ui.run.summary), dim()));
         }
         let mut tree_lines = vec![Line::from(head)];
         tree_lines.extend(lines);
@@ -725,7 +626,7 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
             ..Default::default()
         };
         ui.draw(&screen)?;
-        st.scroll = st.scroll.min(ui.box_max);
+        st.scroll = st.scroll.min(ui.run.box_max);
         if st.help {
             st.help = false;
             let _ = ui.keys.act()?;
@@ -771,7 +672,7 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
                     true
                 }
                 Act::Bottom => {
-                    st.scroll = ui.box_max;
+                    st.scroll = ui.run.box_max;
                     true
                 }
                 Act::Down => {
@@ -825,9 +726,9 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
                 }
             }
             Act::PrevModule => return Ok((decided, Leave::Prev)),
-            Act::NextModule if kind == Kind::All => st.note = Some(("the last tab: q closes the form".into(), false)),
+            Act::NextModule if kind == Module::All => st.note = Some(("the last tab: q closes the form".into(), false)),
             // all done: on like the flow goes, past empty modules
-            Act::NextModule if all_done || kind == Kind::News => return Ok((decided, Leave::Done)),
+            Act::NextModule if all_done || kind == Module::News => return Ok((decided, Leave::Done)),
             Act::NextModule => return Ok((decided, Leave::Next)),
             Act::Quit => return Ok((decided, Leave::Quit)),
             // the last tab: nothing left to lose, q quits
@@ -843,7 +744,7 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
                 }
                 st.note = screen.note.take();
             }
-            Act::Undo => match ui.before.get(&(root.to_path_buf(), st.cur_id.clone())) {
+            Act::Undo => match ui.run.before.get(&ItemKey::new(root, &st.cur_id)) {
                 Some(b) => change = Some(Change::Undo(b.clone())),
                 None => st.note = Some(("nothing to undo here".into(), false)),
             },
@@ -871,17 +772,17 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
                     then_next = true;
                 }
             }
-            Act::Complete if matches!(kind, Kind::Review | Kind::Mine | Kind::All) => (change, then_next) = (Some(Change::Status("done")), true),
-            Act::Drop if kind != Kind::Answer => (change, then_next) = (Some(Change::Status("dropped")), true),
-            Act::Timer if kind == Kind::Mine => change = Some(Change::Timer(str_of(&item, "status") != "doing")),
-            Act::Timer if kind == Kind::News => (change, then_next) = (Some(Change::Hold), true),
-            Act::Task if matches!(kind, Kind::Sort | Kind::All) => change = Some(Change::Status("task")),
-            Act::Note if kind == Kind::Sort => (change, then_next) = (Some(Change::Status("note")), true),
+            Act::Complete if matches!(kind, Module::Review | Module::Mine | Module::All) => (change, then_next) = (Some(Change::Status("done")), true),
+            Act::Drop if kind != Module::Answer => (change, then_next) = (Some(Change::Status("dropped")), true),
+            Act::Timer if kind == Module::Mine => change = Some(Change::Timer(str_of(&item, "status") != "doing")),
+            Act::Timer if kind == Module::News => (change, then_next) = (Some(Change::Hold), true),
+            Act::Task if matches!(kind, Module::Inbox | Module::All) => change = Some(Change::Status("task")),
+            Act::Note if kind == Module::Inbox => (change, then_next) = (Some(Change::Status("note")), true),
             // ALL: park a task right where it is
-            Act::Note if kind == Kind::All => change = Some(Change::Status("note")),
-            Act::Filter if kind == Kind::All => ui.all_filter = (ui.all_filter + 1) % 3,
+            Act::Note if kind == Module::All => change = Some(Change::Status("note")),
+            Act::Filter if kind == Module::All => ui.run.all_filter = (ui.run.all_filter + 1) % 3,
             Act::Center => st.center = true,
-            Act::Tags => ui.show_tags = !ui.show_tags,
+            Act::Tags => ui.run.hide_tags = !ui.run.hide_tags,
             Act::Who if kind.edits() => {
                 let at = item["assignee"].as_str().and_then(|w| whos.iter().position(|x| x == w));
                 change = Some(Change::Who(Some(whos[at.map_or(0, |a| (a + 1) % whos.len())].clone())));
@@ -906,7 +807,7 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
                     "q" | "q!" | "wq" | "x" => return Ok((decided, Leave::Quit)),
                     "w" => return Ok((decided, Leave::Done)),
                     // a filter, not a change: works on any row
-                    "filter" => ui.tag_filter = Some(arg.trim_start_matches('#').to_string()).filter(|t| !t.is_empty()),
+                    "filter" => ui.run.tag_filter = Some(arg.trim_start_matches('#').to_string()).filter(|t| !t.is_empty()),
                     _ if ours && !editable => st.note = Some((format!("context: not in {}, no actions here", kind.name()), true)),
                     "due" | "deadline" if ours => match date(arg) {
                         Ok(v) => change = Some(if cmd == "due" { Change::Due(v) } else { Change::Deadline(v) }),
@@ -1001,12 +902,12 @@ fn has_ancestor(all: &[Value], i: &Value, id: &str) -> bool {
 }
 
 /// option `pick` of the card as a change; the last one asks for text
-fn choose(ui: &mut Ui, screen: &mut Screen, kind: Kind, item: &Value, all: &[Value], pick: usize) -> Result<Option<Change>, Box<dyn Error>> {
+fn choose(ui: &mut Ui, screen: &mut Screen, kind: Module, item: &Value, all: &[Value], pick: usize) -> Result<Option<Change>, Box<dyn Error>> {
     let (_, options) = card_of(kind, item, all);
     if pick >= options.len() {
         return Ok(None);
     }
-    if pick == options.len() - 1 && kind != Kind::Answer {
+    if pick == options.len() - 1 && kind != Module::Answer {
         // room for the doubts; empty is fine: then it is just to talk
         let Some(text) = ui.overlay(screen, "not ok yet #discuss")? else { return Ok(None) };
         return Ok(Some(Change::Talk(text)));
@@ -1016,7 +917,7 @@ fn choose(ui: &mut Ui, screen: &mut Screen, kind: Kind, item: &Value, all: &[Val
         return Ok(Some(Change::Answer(text)));
     }
     Ok(Some(match kind {
-        Kind::Answer => Change::Answer(answer_text(&body_of(item), &((b'a' + pick as u8) as char).to_string())),
+        Module::Answer => Change::Answer(answer_text(&body_of(item), &((b'a' + pick as u8) as char).to_string())),
         _ if pick == 0 => Change::Status("done"),
         _ => Change::Status("dropped"),
     }))
@@ -1038,7 +939,7 @@ fn commit(
     note: &mut Option<(String, bool)>,
 ) -> Result<bool, Box<dyn Error>> {
     let id = str_of(item, "id").to_string();
-    let key = (root.to_path_buf(), id.clone());
+    let key = ItemKey::new(root, &id);
     let result = match ui.save(screen, || apply(cake, item, change, user, sort_who))? {
         Ok(r) => r,
         Err(e) => {
@@ -1046,18 +947,18 @@ fn commit(
             return Ok(false);
         }
     };
-    let changed = ui.changed.entry((root.to_path_buf(), ui.module)).or_default();
+    let changed = ui.run.changed.entry((root.to_path_buf(), ui.run.module)).or_default();
     if let Change::Rename(new) = change {
         // not a decision: the row keeps what was decided under its new id
-        let to = (root.to_path_buf(), new.clone());
+        let to = ItemKey::new(root, new);
         if changed.remove(&id) {
             changed.insert(new.clone());
         }
-        if let Some(b) = ui.before.remove(&key) {
-            ui.before.insert(to.clone(), b);
+        if let Some(b) = ui.run.before.remove(&key) {
+            ui.run.before.insert(to.clone(), b);
         }
-        if let Some(r) = ui.results.remove(&key) {
-            ui.results.insert(to, r);
+        if let Some(r) = ui.run.results.remove(&key) {
+            ui.run.results.insert(to, r);
         }
         *note = Some((result, false));
     } else if let Change::Parent(_) = change {
@@ -1065,24 +966,26 @@ fn commit(
         *note = Some((result, false));
     } else if let Change::Undo(_) = change {
         changed.remove(&id);
-        ui.before.remove(&key);
-        ui.results.remove(&key);
+        ui.run.before.remove(&key);
+        ui.run.results.remove(&key);
         *decided = decided.saturating_sub(1);
-        if ui.module != "news" {
-            ui.handled = ui.handled.saturating_sub(1);
+        if ui.run.module.decides()
+ {
+            ui.run.handled = ui.run.handled.saturating_sub(1);
         }
     } else {
-        if !ui.before.contains_key(&key) {
+        if !ui.run.before.contains_key(&key) {
             changed.insert(id);
-            ui.before.insert(key.clone(), before(item));
+            ui.run.before.insert(key.clone(), before(item));
             *decided += 1;
             // news is read only: not in the progress
-            if ui.module != "news" {
-                ui.handled += 1;
+            if ui.run.module.decides()
+ {
+                ui.run.handled += 1;
             }
         }
         if !result.is_empty() {
-            ui.results.insert(key, result);
+            ui.run.results.insert(key, result);
         }
     }
     Ok(true)
@@ -1104,14 +1007,14 @@ mod tests {
             json!({"id": "r", "status": "review", "owner": "jul"}),
             json!({"id": "n", "status": "task", "assignee": "ai", "by": "claude-code", "created": "2026-11-14T10:00:00Z"}),
         ];
-        let ids = |k: Kind| -> Vec<&str> { all.iter().filter(|i| matches(k, i, &all, "jul", 1)).map(|i| str_of(i, "id")).collect() };
-        assert_eq!(ids(Kind::Sort), ["in", "t0"]);
-        assert_eq!(ids(Kind::Answer), ["q"]);
-        assert_eq!(ids(Kind::Mine), ["m"]);
-        assert_eq!(ids(Kind::Review), ["r"]);
-        assert_eq!(ids(Kind::News), ["n"]);
+        let ids = |k: Module| -> Vec<&str> { all.iter().filter(|i| matches(k, i, &all, "jul", 1)).map(|i| str_of(i, "id")).collect() };
+        assert_eq!(ids(Module::Inbox), ["in", "t0"]);
+        assert_eq!(ids(Module::Answer), ["q"]);
+        assert_eq!(ids(Module::Mine), ["m"]);
+        assert_eq!(ids(Module::Review), ["r"]);
+        assert_eq!(ids(Module::News), ["n"]);
         let finished = vec![json!({"id": "f", "status": "review", "by": "claude-code", "created": "2026-11-14T10:00:00Z"})];
-        assert!(!matches(Kind::News, &finished[0], &finished, "jul", 1), "finished work is in review, not news");
+        assert!(!matches(Module::News, &finished[0], &finished, "jul", 1), "finished work is in review, not news");
     }
 
     #[test]
@@ -1122,13 +1025,6 @@ mod tests {
         assert_eq!(ids(0), ["inbox", "task", "doing", "review"]);
         assert_eq!(ids(1), ["inbox", "task", "doing", "review", ""]);
         assert_eq!(ids(2).len(), 7);
-    }
-
-    #[test]
-    fn command_hints_list_only_what_works() {
-        assert_eq!(Kind::Review.command_hint(), "id merge-driver · parent gekkofs · due fri · deadline 30.11. · who ai · prio 1 · est 2h · tag doc,~old · filter doc · w · q");
-        assert_eq!(Kind::Sort.command_hint(), "id merge-driver · parent gekkofs · due fri · deadline 30.11. · who ai · prio 1 · est 2h · tag doc,~old · move <store> · all · filter doc · w · q");
-        assert_eq!(Kind::Answer.command_hint(), "filter doc · w · q");
     }
 
     #[test]
@@ -1166,10 +1062,10 @@ mod tests {
     fn card_options_end_with_own_words() {
         style::init("unicode");
         let q = json!({"id": "q", "title": "Raw?", "body": "# Raw?\n\nWhy.\n\n- a) always\n- b) with -d (recommended)"});
-        let (ctx, opts) = card_of(Kind::Answer, &q, &[]);
+        let (ctx, opts) = card_of(Module::Answer, &q, &[]);
         assert_eq!(ctx, "Why.");
         assert_eq!(opts, ["always", "with -d (recommended)", "… own words"]);
-        let (_, opts) = card_of(Kind::Review, &q, &[]);
+        let (_, opts) = card_of(Module::Review, &q, &[]);
         assert_eq!(opts, ["ok, done", "drop", "… not ok yet #discuss"]);
     }
 
@@ -1194,7 +1090,7 @@ mod tests {
             item("land", "", "call landlord", json!({"status": "task", "assignee": "jul", "due": "2026-11-20"})),
         ];
         let results = std::collections::HashMap::new();
-        for (kind, cur) in [(Kind::Sort, "pass"), (Kind::Answer, "raw"), (Kind::Review, "feat"), (Kind::Mine, "land")] {
+        for (kind, cur) in [(Module::Inbox, "pass"), (Module::Answer, "raw"), (Module::Review, "feat"), (Module::Mine, "land")] {
             let tree = Tree::new(&all, all.iter().filter(|i| matches(kind, i, &all, "jul", 0)).map(|i| str_of(i, "id").to_string()), 2);
             let rows = tree.rows();
             let at = rows.iter().position(|r| r.id == cur).unwrap();
@@ -1204,7 +1100,7 @@ mod tests {
                 let it = tree.item(cur).unwrap();
                 let mut tree = Tree::new(&all, tree.matched.iter().cloned(), 2);
                 tree.accent = Some(kind.accent());
-                let lines = tree.lines(&rows, at, inner, &|i, c| fields(i, "jul", 0, kind == Kind::News, c), false);
+                let lines = tree.lines(&rows, at, inner, &|i, c| fields(i, "jul", 0, kind == Module::News, c), false);
                 let (card_title, card, choices) = view.detail(it, &all, true, None, inner);
                 let mut tree_lines = vec![Line::from(Span::styled(format!("{} · cake", kind.title()), bold()))];
                 tree_lines.extend(lines);
