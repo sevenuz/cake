@@ -2,6 +2,8 @@
 //! calls they start, the terminal handed over to one, styles, text cuts,
 //! durations and one store's input for the views.
 
+pub mod fields;
+
 use crate::log::Line as LogLine;
 use crate::store::Store;
 use crate::{style, theme};

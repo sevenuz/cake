@@ -137,7 +137,7 @@ fn item_row(user: &str, srcs: &[Loaded], n: usize, all: bool, mark: &str, i: &It
     }
     // who, prio, estimate, dates: as in the form's tree
     if let Some(v) = srcs[n].store.item_json(i.id()) {
-        let f = crate::form::fields(&v, user, 0, false, false);
+        let f = crate::tui::fields::fields(&v, user, 0, false, false);
         if !f.is_empty() {
             spans.push(Span::raw("  "));
             spans.extend(f);

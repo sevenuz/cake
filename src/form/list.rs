@@ -1,39 +1,11 @@
-//! every module on the tree: news (what agents did), inbox (new items and
-//! tasks without assignee), answer (questions for you), review (finished
-//! work you own), mine (your tasks). The tree fills the screen; the
-//! module's items are editable, parents give context. Every key saves at
-//! once; items changed this run stay with a check until the form quits,
-//! and `u` puts an item back to how it was.
+//! the tree modules: the tree fills the screen; the module's items are
+//! editable, parents give context. Every key saves at once; items changed
+//! this run keep a check until the form quits, and `u` puts an item back
+//! to how it was.
 
 use super::tree::Tree;
 use super::*;
 use std::collections::HashSet;
-
-/// an item before this run's first change, for undo
-#[derive(Clone, Debug)]
-pub(super) struct Before {
-    status: String,
-    who: Option<String>,
-    prio: Option<u64>,
-    due: Option<String>,
-    deadline: Option<String>,
-    tags: Vec<String>,
-}
-
-fn tags_of(i: &Value) -> Vec<String> {
-    i["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(String::from).collect()
-}
-
-fn before(i: &Value) -> Before {
-    Before {
-        status: i["status"].as_str().unwrap_or("note").to_string(),
-        who: i["assignee"].as_str().map(String::from),
-        prio: i["priority"].as_u64(),
-        due: i["due"].as_str().map(String::from),
-        deadline: i["deadline"].as_str().map(String::from),
-        tags: tags_of(i),
-    }
-}
 
 /// an item of the ALL tab at filter `level`: 0 open work (inbox, task,
 /// doing, review), 1 also notes, 2 also done and dropped
@@ -49,30 +21,8 @@ fn closed(i: &Value) -> bool {
     matches!(str_of(i, "status"), "done" | "dropped")
 }
 
-fn ts(v: &Value) -> i64 {
-    v.as_str().and_then(|t| crate::util::parse_timestamp(t).ok()).unwrap_or(0)
-}
-
-/// news: new, started or finished by an agent since the last run
-fn news_what(i: &Value, user: &str, since: i64) -> Option<&'static str> {
-    let agent = !i["by"].is_null() && str_of(i, "by") != user;
-    if since == 0 || !agent {
-        return None;
-    }
-    let started = i["time"].as_array().is_some_and(|t| t.iter().any(|t| ts(&t["start"]) >= since));
-    if ts(&i["created"]) >= since {
-        Some("new")
-    } else if str_of(i, "status") == "review" && started {
-        Some("finished")
-    } else if started {
-        Some("started")
-    } else {
-        None
-    }
-}
-
 /// is `i` one of the module's items
-fn matches(kind: Module, i: &Value, all: &[Value], user: &str, since: i64) -> bool {
+pub(super) fn matches(kind: Module, i: &Value, all: &[Value], user: &str, since: i64) -> bool {
     let status = str_of(i, "status");
     let open = |id: &str| find(all, id).is_some_and(|x| matches!(str_of(x, "status"), "inbox" | "task" | "doing" | "review"));
     let blocks_open = i["blocks"].as_array().is_some_and(|b| b.iter().any(|b| open(b.as_str().unwrap_or(""))));
@@ -88,7 +38,6 @@ fn matches(kind: Module, i: &Value, all: &[Value], user: &str, since: i64) -> bo
         Module::Dump => false,
     }
 }
-
 
 /// all items with closed ones only when changed this run; `cake ls` runs
 /// again only when the store changed on disk (own saves, agents, sync)
@@ -110,14 +59,6 @@ pub(super) fn count(cake: &Cake, kind: Module, user: &str, since: i64) -> Result
     Ok(all.iter().filter(|i| matches(kind, i, &all, user, since)).count())
 }
 
-fn short_date(d: &str) -> String {
-    chrono::NaiveDate::parse_from_str(&d[..d.len().min(10)], "%Y-%m-%d").map_or(d.to_string(), |d| d.format("%d.%m.").to_string())
-}
-
-fn who_of(i: &Value, user: &str) -> Option<String> {
-    i["assignee"].as_str().map(|w| if w == user { "me".to_string() } else { w.to_string() })
-}
-
 /// who `w` cycles through: you, ai, agents and people of the store config
 fn who_cycle(root: &Path, user: &str) -> Vec<String> {
     let sc = crate::config::Config::store(root).unwrap_or_default();
@@ -128,317 +69,6 @@ fn who_cycle(root: &Path, user: &str) -> Vec<String> {
         }
     }
     list
-}
-
-/// the card of an answer or review item: text and options (the last one
-/// takes own words)
-fn card_of(kind: Module, item: &Value, all: &[Value]) -> (String, Vec<String>) {
-    let g = style::g();
-    let body = body_of(item);
-    let (context, mut options): (String, Vec<String>) = match kind {
-        Module::Answer => {
-            let (c, o) = split_options(&body);
-            (c, o.into_iter().map(|(_, t)| t).collect())
-        }
-        _ => {
-            // a parent: its parts with their result
-            let parts: Vec<String> = all
-                .iter()
-                .filter(|c| str_of(c, "parent") == str_of(item, "id") && !c["status"].is_null())
-                .map(|c| format!("- {} {}", if str_of(c, "status") == "done" { g.check } else { g.dropped }, str_of(c, "title")))
-                .collect();
-            let text = if parts.is_empty() { body } else { format!("{}\n\nparts:\n{}", body, parts.join("\n")) };
-            (text, vec!["ok, done".into(), "drop".into()])
-        }
-    };
-    options.push(format!("{} {}", g.ellipsis, if kind == Module::Answer { "own words" } else { "not ok yet #discuss" }));
-    (context, options)
-}
-
-/// one change to an item, through cake calls
-#[derive(Debug)]
-enum Change {
-    Status(&'static str),
-    Who(Option<String>),
-    Prio(Option<u64>),
-    Due(Option<String>),
-    Deadline(Option<String>),
-    /// `a,~b` as for `cake edit --tag`
-    Tags(String),
-    /// expected work, `-` clears
-    Est(String),
-    Move(String),
-    /// a new id; children, blockers and links follow
-    Rename(String),
-    /// under another item, `-` the top level
-    Parent(String),
-    Timer(bool),
-    /// news: back to you; a started item waits as a task
-    Hold,
-    /// answer: an option's text or own words
-    Answer(String),
-    /// review, not ok yet: back to the user as a task tagged discuss, with
-    /// what bothers them (may be empty)
-    Talk(String),
-    Undo(Before),
-}
-
-/// a field set on an inbox item makes it a task first, with the default who
-fn apply(cake: &Cake, item: &Value, change: &Change, user: &str, sort_who: Option<&str>) -> Result<String, Box<dyn Error>> {
-    let id = str_of(item, "id");
-    let to_task = |cake: &Cake| -> Result<(), Box<dyn Error>> {
-        if str_of(item, "status") == "inbox" {
-            cake.call(&["set", "task", id])?;
-            if let (true, Some(w)) = (item["assignee"].is_null(), sort_who) {
-                cake.call(&["edit", id, "--assignee", w])?;
-            }
-        }
-        Ok(())
-    };
-    let opt = |v: &Option<String>| v.clone().unwrap_or("-".into());
-    Ok(match change {
-        Change::Status("task") => {
-            to_task(cake)?;
-            String::new()
-        }
-        Change::Status(s) => {
-            cake.call(&["set", s, id])?;
-            String::new()
-        }
-        Change::Who(w) => {
-            to_task(cake)?;
-            cake.call(&["edit", id, "--assignee", &opt(w)])?;
-            String::new()
-        }
-        Change::Talk(text) => {
-            // the body keeps the work so far (the review note above); this
-            // line says what bothers the user
-            let head = format!("discuss ({})", user);
-            let line = if text.trim().is_empty() { head } else { format!("{}: {}", head, text.trim()) };
-            cake.call(&["set", "task", id, "-m", &line])?;
-            cake.call(&["edit", id, "--tag", "discuss", "--assignee", user])?;
-            "to discuss".into()
-        }
-        Change::Est(e) => {
-            cake.call(&["edit", id, "--est", e])?;
-            String::new()
-        }
-        Change::Tags(t) => {
-            cake.call(&["edit", id, "--tag", t])?;
-            String::new()
-        }
-        Change::Prio(p) => {
-            to_task(cake)?;
-            cake.call(&["edit", id, "--prio", &p.unwrap_or(0).to_string()])?;
-            String::new()
-        }
-        Change::Due(d) => {
-            to_task(cake)?;
-            cake.call(&["edit", id, "--due", &opt(d)])?;
-            String::new()
-        }
-        Change::Deadline(d) => {
-            to_task(cake)?;
-            cake.call(&["edit", id, "--deadline", &opt(d)])?;
-            String::new()
-        }
-        Change::Parent(p) => {
-            cake.call(&["edit", id, "--parent", p])?;
-            if p == "-" { "at the top level".into() } else { format!("under {}", p) }
-        }
-        Change::Rename(new) => {
-            cake.call(&["rename", id, new])?;
-            format!("now {}", new)
-        }
-        Change::Move(to) => {
-            cake.call(&["mv", id, "--to-store", to])?;
-            format!("moved to {}", to)
-        }
-        Change::Timer(start) => {
-            cake.call(&[if *start { "start" } else { "stop" }, id])?;
-            String::new()
-        }
-        Change::Hold => {
-            cake.call(&["edit", id, "--assignee", user])?;
-            if str_of(item, "status") == "doing" {
-                cake.call(&["set", "task", id])?;
-            }
-            "stopped: back to you".into()
-        }
-        Change::Answer(text) => {
-            cake.call(&["set", "done", id, "-m", &format!("answer: {}", text)])?;
-            text.clone()
-        }
-        Change::Undo(b) => {
-            cake.call(&["set", &b.status, id])?;
-            let (prio, due, deadline) = (b.prio.unwrap_or(0).to_string(), opt(&b.due), opt(&b.deadline));
-            cake.call(&["edit", id, "--assignee", &opt(&b.who), "--prio", &prio, "--due", &due, "--deadline", &deadline])?;
-            let now = tags_of(item);
-            let tags: Vec<String> = b.tags.iter().cloned().chain(now.iter().filter(|t| !b.tags.contains(t)).map(|t| format!("~{}", t))).collect();
-            if !tags.is_empty() {
-                cake.call(&["edit", id, "--tag", &tags.join(",")])?;
-            }
-            String::new()
-        }
-    })
-}
-
-/// the set values of an item after its title, ` · ` between them, in the
-/// colors of the `:` hint: what (news), status when the mark does not say
-/// enough, who, prio, due, deadline; late dates red, near ones yellow;
-/// context rows all dim
-pub(crate) fn fields(i: &Value, user: &str, since: i64, news: bool, context: bool) -> Vec<Span<'static>> {
-    let t = theme::t();
-    let today = chrono::Local::now().date_naive();
-    let date = |name: &str, d: &str| -> (String, Style) {
-        let style = match chrono::NaiveDate::parse_from_str(&d[..d.len().min(10)], "%Y-%m-%d") {
-            Ok(x) if x < today => Style::default().fg(t.error),
-            Ok(x) if (x - today).num_days() <= 2 => Style::default().fg(t.doing),
-            _ => Style::default(),
-        };
-        (format!("{}{}", name, short_date(d)), style)
-    };
-    let mut parts: Vec<(String, Style)> = vec![];
-    if news {
-        if let Some(w) = news_what(i, user, since) {
-            parts.push((w.to_string(), Style::default().fg(t.hint)));
-        }
-    }
-    let status = match (str_of(i, "status"), i["running"].as_bool() == Some(true)) {
-        (_, true) => Some(("running", t.doing)),
-        ("doing", _) => Some(("doing", t.doing)),
-        ("review", _) => Some(("review", t.code)),
-        ("done", _) => Some(("done", t.ok)),
-        ("dropped", _) => Some(("dropped", t.dim)),
-        _ => None,
-    };
-    if let Some((s, c)) = status {
-        parts.push((s.to_string(), Style::default().fg(c)));
-    }
-    match who_of(i, user) {
-        Some(w) if w == "me" => parts.push((w, Style::default())),
-        Some(w) => parts.push((w, Style::default().fg(t.hint))),
-        None => (),
-    }
-    match i["priority"].as_u64() {
-        Some(1) => parts.push(("p1".into(), Style::default().fg(t.error))),
-        Some(2) => parts.push(("p2".into(), Style::default().fg(t.doing))),
-        Some(p) => parts.push((format!("p{}", p), Style::default())),
-        // from a parent: dim, so own values stand out
-        None => {
-            if let Some(p) = i["inherited"]["priority"].as_u64() {
-                parts.push((format!("p{}", p), dim().add_modifier(Modifier::ITALIC)));
-            }
-        }
-    }
-    // expected work of open items: own estimate, ~ from history (dim)
-    let hours = |s: i64| if s >= 3600 { format!("{}h{}", s / 3600, if s % 3600 >= 60 { format!("{:02}", s % 3600 / 60) } else { String::new() }) } else { format!("{}m", (s / 60).max(1)) };
-    if matches!(str_of(i, "status"), "inbox" | "task" | "doing") {
-        if let Some(e) = i["estimate"].as_i64() {
-            parts.push((hours(e), Style::default()));
-        } else if let Some(e) = i["inherited"]["estimate"].as_i64() {
-            parts.push((format!("~{}", hours(e)), dim().add_modifier(Modifier::ITALIC)));
-        }
-    }
-    if let Some(d) = i["due"].as_str() {
-        parts.push(date("due ", d));
-    }
-    if let Some(d) = i["deadline"].as_str() {
-        parts.push(date("deadline ", d));
-    } else if let Some(d) = i["inherited"]["deadline"].as_str() {
-        parts.push((format!("deadline {}", short_date(d)), dim().add_modifier(Modifier::ITALIC)));
-    }
-    let mut out = vec![];
-    for (n, (text, style)) in parts.into_iter().enumerate() {
-        if n > 0 {
-            out.push(Span::styled(style::g().sep, dim()));
-        }
-        // muted: never bold; context rows all dim
-        out.push(Span::styled(text, if context { dim() } else { style.add_modifier(Modifier::DIM) }));
-    }
-    out
-}
-
-/// what the module shows for one state; pure, so screens can be dumped
-struct View<'a> {
-    kind: Module,
-    user: &'a str,
-    since: i64,
-    /// results of this run per id (an answer, "sent back")
-    results: &'a std::collections::HashMap<String, String>,
-    /// the hovered item was decided in this run and may be decided again
-    reopen: bool,
-}
-
-impl View<'_> {
-    /// the detail box of the hovered row: title, the fields, the whole
-    /// text; for an open answer or review item its options (`sel` marked)
-    fn detail(&self, item: &Value, all: &[Value], actions: bool, sel: Option<usize>, width: u16) -> (String, Vec<Line<'static>>, Vec<Line<'static>>) {
-        let (t, g) = (theme::t(), style::g());
-        let with_options = actions && self.kind.cards() && (self.reopen || matches(self.kind, item, all, self.user, self.since));
-        let (text, options) = if with_options { card_of(self.kind, item, all) } else { (body_of(item), vec![]) };
-        // the fields are in the tree row, not repeated here; tags may be
-        // hidden there (#) or cut
-        let mut lines: Vec<Line<'static>> = vec![];
-        let tags: Vec<String> = item["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| format!("#{}", t)).collect();
-        if !tags.is_empty() {
-            lines.push(Line::from(Span::styled(tags.join(" "), Style::default().fg(t.tag))));
-        }
-        let commits: Vec<&str> = item["commits"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect();
-        if !commits.is_empty() {
-            lines.push(Line::from(Span::styled(format!("commits {}", commits.join(" ")), dim())));
-        }
-        if let Some(what) = news_what(item, self.user, self.since).filter(|_| self.kind == Module::News) {
-            lines.push(Line::from(vec![Span::styled("what ", dim()), Span::raw(what)]));
-        }
-        if let Some(r) = self.results.get(str_of(item, "id")) {
-            lines.push(Line::from(vec![Span::styled("this run ", dim()), Span::styled(r.clone(), Style::default().fg(t.ok))]));
-        }
-        if !text.trim().is_empty() {
-            if !lines.is_empty() {
-                lines.push(Line::default());
-            }
-            lines.extend(markdown::render(&text, width.saturating_sub(4)));
-        }
-        let choices = options
-            .iter()
-            .enumerate()
-            .flat_map(|(n, text)| {
-                let chosen = sel == Some(n);
-                let lead = Span::styled(format!("{} {}) ", if chosen { g.select } else { " " }, n + 1), Style::default().fg(t.hint));
-                hanging(lead, text, if chosen { bold().fg(t.hint) } else { Style::default() }, width.saturating_sub(4) as usize)
-            })
-            .collect();
-        let title = if actions { str_of(item, "title").to_string() } else { format!("{} · context, no actions here", str_of(item, "title")) };
-        (title, lines, choices)
-    }
-}
-
-/// `lead` then `text` word-wrapped at `width`; wrapped lines start under
-/// the text's first word, not under the lead
-fn hanging(lead: Span<'static>, text: &str, style: Style, width: usize) -> Vec<Line<'static>> {
-    let indent = lead.width();
-    let room = width.saturating_sub(indent).max(8);
-    let mut rows: Vec<String> = vec![String::new()];
-    for word in text.split_whitespace() {
-        let row = rows.last_mut().unwrap();
-        let len = row.chars().count();
-        if len > 0 && len + 1 + word.chars().count() > room {
-            rows.push(word.to_string());
-        } else {
-            if len > 0 {
-                row.push(' ');
-            }
-            row.push_str(word);
-        }
-    }
-    rows.into_iter()
-        .enumerate()
-        .map(|(n, r)| {
-            let head = if n == 0 { lead.clone() } else { Span::raw(" ".repeat(indent)) };
-            Line::from(vec![head, Span::styled(r, style)])
-        })
-        .collect()
 }
 
 /// what a key does to the hovered item
@@ -1027,7 +657,7 @@ fn choose(ui: &mut Ui, screen: &mut Screen, kind: Module, item: &Value, all: &[V
         return Ok(Some(Change::Answer(text)));
     }
     Ok(Some(match kind {
-        Module::Answer => Change::Answer(answer_text(&body_of(item), &((b'a' + pick as u8) as char).to_string())),
+        Module::Answer => Change::Answer(answer_of(&options[pick])),
         _ if pick == 0 => Change::Status("done"),
         _ => Change::Status("dropped"),
     }))
@@ -1163,25 +793,6 @@ mod tests {
     }
 
     #[test]
-    fn wrapped_options_hang_under_their_first_word() {
-        let lines = hanging(Span::raw("› 1) "), "one two three four five", Style::default(), 18);
-        let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-        assert_eq!(text, ["› 1) one two three", "     four five"]);
-    }
-
-    #[test]
-    fn tree_fields_show_only_set_values() {
-        style::init("unicode");
-        let text = |i: &Value| Line::from(fields(i, "jul", 0, false, false)).to_string();
-        let i = json!({"id": "a", "status": "task", "assignee": "jul", "priority": 1, "due": "2026-11-20"});
-        assert_eq!(text(&i), "me · p1 · due 20.11.");
-        assert_eq!(text(&json!({"id": "a", "status": "inbox"})), "");
-        assert_eq!(text(&json!({"id": "a", "status": "review", "assignee": "claude-code"})), "review · claude-code");
-        let inh = json!({"id": "a", "status": "task", "inherited": {"priority": 1, "deadline": "2026-12-01"}});
-        assert_eq!(text(&inh), "p1 · deadline 01.12.");
-    }
-
-    #[test]
     fn rows_keep_the_first_seen_order() {
         let mut seen = std::collections::HashMap::new();
         let mut all = vec![json!({"id": "a"}), json!({"id": "b"}), json!({"id": "c"})];
@@ -1191,17 +802,6 @@ mod tests {
         keep_order(&mut seen, &mut all);
         let ids: Vec<&str> = all.iter().map(|i| str_of(i, "id")).collect();
         assert_eq!(ids, ["a", "b", "c", "d"]);
-    }
-
-    #[test]
-    fn card_options_end_with_own_words() {
-        style::init("unicode");
-        let q = json!({"id": "q", "title": "Raw?", "body": "# Raw?\n\nWhy.\n\n- a) always\n- b) with -d (recommended)"});
-        let (ctx, opts) = card_of(Module::Answer, &q, &[]);
-        assert_eq!(ctx, "Why.");
-        assert_eq!(opts, ["always", "with -d (recommended)", "… own words"]);
-        let (_, opts) = card_of(Module::Review, &q, &[]);
-        assert_eq!(opts, ["ok, done", "drop", "… not ok yet #discuss"]);
     }
 
     #[test]
