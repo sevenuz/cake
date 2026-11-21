@@ -21,6 +21,7 @@ impl Store {
     /// rename); their files stay where they are until they change
     pub fn include_archive(&mut self) {
         let archive = std::mem::take(&mut self.archive);
+        self.changed();
         let ids: Vec<String> = archive.keys().cloned().collect();
         self.items.extend(archive);
         for id in ids {

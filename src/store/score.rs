@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 use super::Store;
-use crate::item::{Item, Status};
+use crate::item::Item;
 use crate::util;
 
 /// points of the score, config `score`
@@ -74,20 +74,7 @@ impl Store {
         if let Some(e) = item.estimate() {
             return Some((e, false));
         }
-        let own = |i: &Item| i.assignee().is_some() && i.assignee() == i.owner();
-        let mut done: Vec<i64> = self
-            .items
-            .values()
-            .filter(|i| i.status() == Some(Status::Done) && own(i) == own(item))
-            .map(|i| i.tracked_seconds())
-            // a timer from start straight to review says nothing
-            .filter(|t| *t >= 600)
-            .collect();
-        if done.is_empty() {
-            return None;
-        }
-        done.sort();
-        Some((done[done.len() / 2], true))
+        self.derived().done_median[super::own_work(item) as usize].map(|m| (m, true))
     }
 
     /// how much an open item needs attention, 0 for closed ones: deadline
@@ -120,7 +107,7 @@ impl Store {
         let mut seen = HashSet::new();
         let mut todo = vec![id.to_owned()];
         while let Some(c) = todo.pop() {
-            for i in self.items.values().filter(|i| i.blocked_by().contains(&c)) {
+            for i in self.blocks(&c).iter().filter_map(|b| self.items.get(b)) {
                 if i.is_open() && seen.insert(i.id().to_owned()) {
                     todo.push(i.id().to_owned());
                 }

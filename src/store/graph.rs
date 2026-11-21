@@ -97,6 +97,7 @@ impl Store {
         crate::util::check_id(new)?;
         // archived children, blockers and links follow too
         self.include_archive();
+        self.changed();
         let Some(mut item) = self.items.remove(old) else { return Err(error::not_found(old)) };
         if self.items.contains_key(new) {
             self.items.insert(old.to_owned(), item);

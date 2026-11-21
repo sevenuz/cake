@@ -221,6 +221,26 @@ fn block_adds_once_and_refuses_cycles() {
 }
 
 #[test]
+fn blocks_follow_block_unblock_rename_and_remove() {
+    let mut s = empty_store();
+    for id in ["a", "b", "c"] {
+        s.add(item(id, None, vec![])).unwrap();
+    }
+    s.block("a", &["c".into()]).unwrap();
+    s.block("b", &["c".into()]).unwrap();
+    assert_eq!(s.blocks("c"), ["a", "b"]);
+    s.unblock("a", &["c".into()]).unwrap();
+    assert_eq!(s.blocks("c"), ["b"]);
+    s.rename("b", "bb").unwrap();
+    assert_eq!(s.blocks("c"), ["bb"]);
+    s.rename("c", "cc").unwrap();
+    assert_eq!(s.blocks("cc"), ["bb"]);
+    assert!(s.blocks("c").is_empty());
+    s.remove("bb").unwrap();
+    assert!(s.blocks("cc").is_empty());
+}
+
+#[test]
 fn prefixes_resolve_and_short_ids_are_unique() {
     let mut store = empty_store();
     for id in ["abcdef", "abxyzq", "kmnpqr", "x"] {

@@ -48,6 +48,48 @@ pub struct Store {
     sums: std::cell::RefCell<HashMap<String, Vec<f64>>>,
     /// files to move without content changes (archive)
     relayout: bool,
+    /// relations over all items, built on first use after a change
+    derived: std::cell::OnceCell<Derived>,
+}
+
+/// what follows from all items together
+struct Derived {
+    /// blocker → the items it blocks, sorted
+    blocks: HashMap<String, Vec<String>>,
+    /// median tracked seconds of done tasks, [delegated, own work]
+    done_median: [Option<i64>; 2],
+}
+
+/// own work: the assignee is the owner
+fn own_work(i: &Item) -> bool {
+    i.assignee().is_some() && i.assignee() == i.owner()
+}
+
+impl Derived {
+    fn of(items: &HashMap<String, Item>) -> Derived {
+        let mut blocks: HashMap<String, Vec<String>> = HashMap::new();
+        for i in items.values() {
+            for b in i.blocked_by() {
+                let ids = blocks.entry(b.clone()).or_default();
+                if !ids.contains(i.id()) {
+                    ids.push(i.id().clone());
+                }
+            }
+        }
+        blocks.values_mut().for_each(|v| v.sort());
+        let median = |own: bool| {
+            let mut done: Vec<i64> = items
+                .values()
+                .filter(|i| i.status() == Some(crate::item::Status::Done) && own_work(i) == own)
+                .map(|i| i.tracked_seconds())
+                // a timer from start straight to review says nothing
+                .filter(|t| *t >= 600)
+                .collect();
+            done.sort();
+            done.get(done.len() / 2).copied()
+        };
+        Derived { blocks, done_median: [median(false), median(true)] }
+    }
 }
 
 impl Store {
@@ -118,6 +160,7 @@ impl Store {
             field_errors: Default::default(),
             sums: Default::default(),
             relayout: false,
+            derived: Default::default(),
         };
         // a parent that does not exist (e.g. a directory left by a merge) detaches
         let dangling: Vec<String> = store
@@ -273,6 +316,7 @@ impl Store {
     // existence is checked in command
 
     pub fn add(&mut self, item: Item) -> Result<(), Box<dyn Error>> {
+        self.changed();
         self.set_relations(&item, true);
         self.dirty.insert(item.id().to_owned());
         self.items.insert(item.id().to_owned(), item);
@@ -280,6 +324,7 @@ impl Store {
     }
 
     pub fn remove(&mut self, id: &str) -> Result<(), Box<dyn Error>> {
+        self.changed();
         match self.items.remove(id) {
             Some(item) => {
                 self.set_relations(&item, false);
@@ -326,14 +371,7 @@ impl Store {
         let item = self.items.get(id)?;
         let mut m = item.to_json();
         m.insert("fields".into(), self.fields_json(item).into());
-        let mut blocks: Vec<&String> = self
-            .items
-            .values()
-            .filter(|i| i.blocked_by().iter().any(|b| b == id))
-            .map(|i| i.id())
-            .collect();
-        blocks.sort();
-        m.insert("blocks".into(), serde_json::json!(blocks));
+        m.insert("blocks".into(), serde_json::json!(self.blocks(id)));
         m.insert("ready".into(), self.is_ready(id).into());
         m.insert("score".into(), self.score(id, util::timestamp()).into());
         // values that come from a parent, for views that show them dim
@@ -419,8 +457,23 @@ impl Store {
     }
 
     pub fn get_item_mut(&mut self, id: &str) -> Option<&mut Item> {
+        self.changed();
         self.dirty.insert(id.to_owned());
         return self.items.get_mut(id);
+    }
+
+    fn derived(&self) -> &Derived {
+        self.derived.get_or_init(|| Derived::of(&self.items))
+    }
+
+    /// items changed: derived relations are built again when needed
+    fn changed(&mut self) {
+        self.derived.take();
+    }
+
+    /// the ids of the items `id` blocks, sorted
+    pub fn blocks(&self, id: &str) -> &[String] {
+        self.derived().blocks.get(id).map_or(&[], |v| v.as_slice())
     }
 
     pub fn get(&self) -> &HashMap<String, Item> {

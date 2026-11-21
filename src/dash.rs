@@ -194,13 +194,13 @@ fn rows(srcs: &[Src], tab: Option<usize>, user: &str) -> Vec<Row> {
             }
         }
         let mut own: Vec<&Item> = items.iter().copied().filter(|i| mine(i) && s.is_ready(i.id())).collect();
-        own.sort_by_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
+        own.sort_by_cached_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
         for i in own.into_iter().take(OWN) {
             focus.push(item_row(user, srcs, n, all, g.todo, i, String::new(), Some("mine")));
         }
         // ai queue: ready tasks of others by score
         let mut ai: Vec<&Item> = items.iter().copied().filter(|i| !mine(i) && i.assignee().is_some() && s.is_ready(i.id()) && !i.is_started()).collect();
-        ai.sort_by_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
+        ai.sort_by_cached_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
         queue_more += ai.len().saturating_sub(QUEUE);
         for i in ai.into_iter().take(QUEUE) {
             queue.push(item_row(user, srcs, n, all, g.todo, i, String::new(), None));
