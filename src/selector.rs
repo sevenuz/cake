@@ -111,12 +111,12 @@ impl Selector {
 
     /// check if selector is empty, except exclude_tags
     pub fn is_empty(&self) -> bool {
-        self.criteria().is_empty()
+        self.criteria(None).is_empty()
     }
 
     /// the criteria that are set; exclude_tags are no criterion, `keeps`
     /// applies them
-    fn criteria(&self) -> Vec<Criterion<'_>> {
+    fn criteria(&self, store: Option<&Store>) -> Vec<Criterion<'_>> {
         use Criterion::*;
         let list = |l: &[String]| !l.is_empty();
         [
@@ -124,6 +124,9 @@ impl Selector {
             list(&self.children).then_some(Children(&self.children)),
             list(&self.parents).then_some(Parents(&self.parents)),
             list(&self.tags).then_some(Tags(&self.tags)),
+            (!self.any_tags.is_empty()).then_some(AnyTags(&self.any_tags)),
+            self.along.as_deref().map(|id| Along(store.map(|s| along(s, id)).unwrap_or_default())),
+            self.only.as_ref().map(Only),
             self.before.map(Before),
             self.after.map(After),
             self.started.then_some(Started),
@@ -192,7 +195,8 @@ impl Selector {
     }
 
     pub fn get(&self, store: &Store, recursive: bool) -> Vec<String> {
-        let criteria = self.criteria();
+        crate::out::debug(&format!("selector: {}", self.describe()));
+        let criteria = self.criteria(Some(store));
         // or: any criterion (all items without one), else all of them
         let mut r: Vec<String> = store
             .get()
@@ -224,6 +228,12 @@ enum Criterion<'a> {
     Children(&'a [String]),
     Parents(&'a [String]),
     Tags(&'a [String]),
+    /// `-t a/b`: every group needs one of its tags (or: any group)
+    AnyTags(&'a [Vec<String>]),
+    /// `--along`: the precomputed set
+    Along(HashSet<String>),
+    /// `--new-for`: ids from the store's history
+    Only(&'a HashSet<String>),
     Before(i64),
     After(i64),
     Started,
@@ -254,6 +264,9 @@ impl Criterion<'_> {
             Criterion::Children(c) => among(c, item.children()),
             Criterion::Parents(p) => listed(p, all, |p| item.parent() == Some(p.as_str())),
             Criterion::Tags(t) => among(t, item.tags()),
+            Criterion::AnyTags(g) => listed(g, all, |g| g.iter().any(|t| item.tags().contains(t))),
+            Criterion::Along(set) => set.contains(id),
+            Criterion::Only(set) => set.contains(id),
             Criterion::Before(t) => item.timestamp() < *t,
             Criterion::After(t) => item.timestamp() > *t,
             Criterion::Started => item.is_started(),
@@ -275,14 +288,9 @@ impl Criterion<'_> {
 /// direct children of every item on it
 fn along(store: &Store, id: &str) -> HashSet<String> {
     let mut set: HashSet<String> = store.get().values().filter(|i| i.parent().is_none()).map(|i| i.id().clone()).collect();
-    let mut cur = (!id.is_empty()).then(|| id.to_string());
-    let mut path = HashSet::new();
-    // a parent loop ends the walk where it comes back
-    while let Some(c) = cur.filter(|c| path.insert(c.clone())) {
-        let Some(item) = store.get_item(&c) else { break };
-        set.insert(c.clone());
-        set.extend(item.children().iter().cloned());
-        cur = item.parent().map(String::from);
+    for step in store.get_item(id).into_iter().chain(store.ancestors(id)) {
+        set.insert(step.id().clone());
+        set.extend(step.children().iter().cloned());
     }
     set
 }
