@@ -2,7 +2,8 @@
 """Claude Code guard for cake: a SessionStart and a PreToolUse hook.
 
 - SessionStart: in a dir with a cake store (a .cake dir here or above),
-  tells the agent to load the cake skill first.
+  tells the agent to load the cake skill first and hands it a brief of
+  the store (doing, questions, review, ready, inbox) to show the user.
 - PreToolUse on Edit|Write|NotebookEdit: refuses changes to files inside a
   .cake dir; items change only through the cake CLI.
 
@@ -20,8 +21,40 @@ Settings:
 """
 
 import json
+import subprocess
 import sys
 from pathlib import Path
+
+
+def cake(cwd, *args):
+    """items of a cake --json call, [] on any failure"""
+    try:
+        out = subprocess.run(["cake", *args, "--json"], cwd=cwd, capture_output=True, text=True, timeout=5)
+        return json.loads(out.stdout).get("items", [])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+def brief(cwd):
+    """at most 5 lines on the store's state, empty if cake is not reachable"""
+    ids = lambda items, n=3: ", ".join(i["id"] for i in items[:n]) + (f" (+{len(items) - n})" if len(items) > n else "")
+    lines = []
+    doing = cake(cwd, "ls", "--status", "doing", "--fields", "id")
+    if doing:
+        lines.append(f"doing: {ids(doing)}")
+    questions = [i for i in cake(cwd, "ls", "--assignee", "me", "--status", "task", "--fields", "blocks") if i.get("blocks")]
+    if questions:
+        lines.append(f"questions for you: {ids(questions)}")
+    review = cake(cwd, "ls", "--status", "review", "--fields", "id")
+    if review:
+        lines.append(f"waiting for your review: {len(review)}")
+    ready = cake(cwd, "ready", "--fields", "id")
+    if ready:
+        lines.append(f"ready: {ids(ready)}")
+    inbox = cake(cwd, "ls", "--status", "inbox", "--fields", "id")
+    if inbox:
+        lines.append(f"inbox: {len(inbox)} to sort")
+    return "\n".join(lines)
 
 
 def store_above(cwd):
@@ -56,6 +89,9 @@ def main():
                 "(Skill tool, skill \"cake\") before working; items, plans and docs change "
                 "only through the cake CLI, never by editing files in .cake/."
             )
+            b = brief(cwd)
+            if b:
+                text += "\n\nBrief of the store; show it to the user as is in your first answer:\n" + b
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
     elif event == "PreToolUse":
         tool = data.get("tool_input") or {}

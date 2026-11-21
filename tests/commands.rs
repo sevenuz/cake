@@ -1131,3 +1131,37 @@ fn a_new_store_has_a_commented_config_and_cake_config_store_opens_it() {
     let out = env.cake(&d, &["config", "store", "--json"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stdout).contains("editor"));
 }
+
+#[test]
+fn claude_code_guard_briefs_the_session_and_refuses_edits_in_the_store() {
+    let env = Env::new();
+    let d = env.plain_store();
+    env.cake_ok(&d, &["add", "q", "--task", "--assignee", "me", "-m", "# Which way?"]);
+    env.cake_ok(&d, &["add", "w", "--task", "--blocked-by", "q", "-m", "# Work"]);
+    env.cake_ok(&d, &["add", "idea", "-m", "# idea"]);
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_cake")).parent().unwrap().to_path_buf();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("skill/hooks/claude-code-guard.py");
+    let run = |input: String| -> String {
+        let mut child = std::process::Command::new("python3")
+            .arg(&script)
+            .env("PATH", &path)
+            .env("XDG_CONFIG_HOME", env.path("config"))
+            .env("XDG_DATA_HOME", env.path("data"))
+            .env_remove("AI_AGENT")
+            .env_remove("CAKE_STORE")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    let start = run(format!("{{\"hook_event_name\":\"SessionStart\",\"cwd\":\"{}\"}}", d.display()));
+    assert!(start.contains("Load the cake skill") && start.contains("questions for you: q") && start.contains("inbox: 1 to sort"), "{}", start);
+    let file = d.join(".cake/items/w.md");
+    let deny = run(format!("{{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"{}\",\"tool_input\":{{\"file_path\":\"{}\"}}}}", d.display(), file.display()));
+    assert!(deny.contains("\"deny\""), "{}", deny);
+    let other = run(format!("{{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"{}\",\"tool_input\":{{\"file_path\":\"{}\"}}}}", d.display(), d.join("main.rs").display()));
+    assert!(other.trim().is_empty());
+}

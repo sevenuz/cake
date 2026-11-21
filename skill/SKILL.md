@@ -208,7 +208,9 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
 While the user is in the chat, the chat is the work loop and cake the
 record. Nothing is asked or answered twice.
 
-- **Session start:** read the handoff of the goal you work in
+- **Session start:** a session-start hook may hand you a brief of the
+  store (doing, questions, review, ready, inbox): show it as is, at most 5
+  lines, at the top of your first answer. Read the handoff of the goal you work in
   (`<goal>-handoff` and its children) and `cake rules <goal> --json`;
   bring up `discuss` items first.
 - **Session end** (the user leaves, or a big topic is done): rewrite that
