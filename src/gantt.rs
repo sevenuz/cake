@@ -539,7 +539,7 @@ mod tests {
     fn task(id: &str, who: &str, time: Vec<i64>) -> Item {
         let mut i = Item::new(id.into(), vec![], None, vec![]);
         i.set_content(format!("# {}\n", id));
-        i.set_status(Status::Task).unwrap();
+        i.set_status(Status::Task);
         i.set_assignee(Some(who.into()));
         i.set_timetrack(time);
         i
@@ -556,7 +556,7 @@ mod tests {
         blocked.set_blocked_by(vec!["q".into()]);
         s.add(blocked).unwrap();
         let mut q = task("q", "jul", vec![]);
-        q.set_status(Status::Done).unwrap();
+        q.set_status(Status::Done);
         s.add(q).unwrap();
         let log = vec![LogLine::new(0, h, "jul", "chat"), LogLine::new(h, h + 600, "jul", "cake")];
         let src = Src { name: "cake", store: &s, log: &log };
@@ -668,7 +668,7 @@ mod tests {
             let mut i = Item::new(id.into(), vec![], None, if goal { vec!["goal".into()] } else { vec![] });
             i.set_content(format!("# {}\n", id));
             if let Some(st) = status {
-                i.set_status(st).unwrap();
+                i.set_status(st);
             }
             i.set_parent(parent.map(String::from));
             i.set_deadline(deadline.map(String::from)).unwrap();

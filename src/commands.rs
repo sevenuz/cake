@@ -75,7 +75,7 @@ where
         return Err(error::not_found(missing));
     }
     if let Some(st) = options.status {
-        item.set_status(st)?;
+        item.set_status(st);
     }
     item.set_assignee(options.assignee);
     // subtasks are reviewed by whoever owns the parent
@@ -391,7 +391,7 @@ where
     let ids = select(store, &selector)?;
     for id in &ids {
         let item = store.get_item_mut(id).unwrap();
-        item.set_status(status)?;
+        item.set_status(status);
         if let Some(n) = &note {
             item.append_log(n);
         }
@@ -423,7 +423,7 @@ pub fn default_owner(store: &mut Store, report: &Report, user: &str) {
 pub fn to_note(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
     let ids = select(store, &selector)?;
     for id in &ids {
-        store.get_item_mut(id).unwrap().set_note()?;
+        store.get_item_mut(id).unwrap().set_note();
     }
     say!("{} note.", ids.len());
     Ok(Report::Items(ids))
@@ -436,7 +436,7 @@ pub fn comment(store: &mut Store, id: &str, user: &str, text: &str) -> Result<Re
     let item = store.get_item_mut(id).ok_or_else(|| error::not_found(id))?;
     item.append_log(&format!("comment ({}): {}", user, text.trim()));
     if matches!(item.status(), Some(Status::Review) | Some(Status::Doing)) {
-        item.set_status(Status::Task)?;
+        item.set_status(Status::Task);
     }
     say!("{} commented.", id);
     Ok(Report::Items(vec![id.to_owned()]))

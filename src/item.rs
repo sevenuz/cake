@@ -54,6 +54,21 @@ impl Status {
     }
 }
 
+/// a stretch of tracked time, unix seconds; only the last one may run
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Interval {
+    pub start: i64,
+    /// None while the timer runs
+    pub end: Option<i64>,
+}
+
+impl Interval {
+    /// seconds, a running interval counts until now
+    fn seconds(&self) -> i64 {
+        self.end.unwrap_or_else(util::timestamp) - self.start
+    }
+}
+
 #[derive(Clone)]
 pub struct Item {
     id: String,
@@ -73,7 +88,7 @@ pub struct Item {
     priority: Option<u64>,
     /// expected work, seconds
     estimate: Option<i64>,
-    timetrack: Vec<i64>,
+    timetrack: Vec<Interval>,
     extra: Mapping,
     content: String,
     children: Vec<String>, // derived by store
@@ -236,10 +251,11 @@ impl Item {
             let (start, end) = interval
                 .split_once('/')
                 .ok_or(err(format!("invalid interval '{}'", interval)))?;
-            timetrack.push(util::parse_timestamp(start)?);
-            if !end.trim().is_empty() {
-                timetrack.push(util::parse_timestamp(end)?);
-            } else if timetrack.len() % 2 == 1 {
+            let start = util::parse_timestamp(start)?;
+            let end = (!end.trim().is_empty()).then(|| util::parse_timestamp(end)).transpose()?;
+            timetrack.push(Interval { start, end });
+            // a running interval is the last one
+            if end.is_none() {
                 break;
             }
         }
@@ -314,11 +330,11 @@ impl Item {
         }
         if !self.timetrack.is_empty() {
             s += "time:\n";
-            for pair in self.timetrack.chunks(2) {
+            for t in &self.timetrack {
                 s += &format!(
                     "  - {}/{}\n",
-                    util::format_timestamp(pair[0]),
-                    pair.get(1).map(|t| util::format_timestamp(*t)).unwrap_or_default()
+                    util::format_timestamp(t.start),
+                    t.end.map(util::format_timestamp).unwrap_or_default()
                 );
             }
         }
@@ -464,47 +480,46 @@ impl Item {
         &self.sessions
     }
 
+    /// (start, end), a running interval ends now
     pub fn intervals(&self) -> Vec<(i64, i64)> {
-        self.timetrack
-            .chunks(2)
-            .map(|p| (p[0], p.get(1).copied().unwrap_or_else(util::timestamp)))
-            .collect()
+        self.timetrack.iter().map(|t| (t.start, t.end.unwrap_or_else(util::timestamp))).collect()
+    }
+
+    /// the running interval
+    fn running(&self) -> Option<&Interval> {
+        self.timetrack.last().filter(|t| t.end.is_none())
     }
 
     /// seconds the running timer runs, None if stopped
     pub fn running_seconds(&self) -> Option<i64> {
-        self.is_started()
-            .then(|| util::timestamp() - self.timetrack.last().unwrap())
+        self.running().map(Interval::seconds)
     }
 
     pub fn is_started(&self) -> bool {
-        self.timetrack.len() % 2 == 1
-    }
-
-    pub fn is_stopped(&self) -> bool {
-        self.timetrack.len().is_multiple_of(2)
+        self.running().is_some()
     }
 
     pub fn start(&mut self) -> Result<(), String> {
-        if self.is_stopped() {
-            self.timetrack.push(util::timestamp());
-            self.status = Some(Status::Doing);
-            Ok(())
-        } else {
-            Err(format!(
-                "{} runs already since {}",
-                self.id,
-                util::format_timestamp(*self.timetrack.last().unwrap())
-            ))
+        if let Some(t) = self.running() {
+            return Err(format!("{} runs already since {}", self.id, util::format_timestamp(t.start)));
         }
+        self.timetrack.push(Interval { start: util::timestamp(), end: None });
+        self.status = Some(Status::Doing);
+        Ok(())
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
-        if self.is_started() {
-            self.timetrack.push(util::timestamp());
-            Ok(())
-        } else {
-            Err(format!("{} is not running.", self.id))
+        if !self.is_started() {
+            return Err(format!("{} is not running.", self.id));
+        }
+        self.stop_running();
+        Ok(())
+    }
+
+    /// ends the running interval, if any
+    fn stop_running(&mut self) {
+        if let Some(t) = self.timetrack.last_mut().filter(|t| t.end.is_none()) {
+            t.end = Some(util::timestamp());
         }
     }
 
@@ -555,13 +570,10 @@ impl Item {
     }
 
     /// back to a plain note: no status
-    pub fn set_note(&mut self) -> Result<(), String> {
-        if self.is_started() {
-            self.stop()?;
-        }
+    pub fn set_note(&mut self) {
+        self.stop_running();
         self.status = None;
         self.closed = None;
-        Ok(())
     }
 
     /// todo or doing
@@ -575,14 +587,13 @@ impl Item {
 
     /// sets the status: review, done and dropped stop a running timer,
     /// done and dropped set `closed`
-    pub fn set_status(&mut self, status: Status) -> Result<(), String> {
+    pub fn set_status(&mut self, status: Status) {
         // the timer only runs while someone works on it
-        if self.is_started() && !matches!(status, Status::Task | Status::Doing) {
-            self.stop()?;
+        if !matches!(status, Status::Task | Status::Doing) {
+            self.stop_running();
         }
         self.closed = (!status.is_open()).then(util::timestamp);
         self.status = Some(status);
-        Ok(())
     }
 
     /// soft target: a date in any form of util::parse_date, stored as YYYY-MM-DD
@@ -591,10 +602,11 @@ impl Item {
         Ok(())
     }
 
-    /// hard limit, same forms as `due`
+    /// tracked time for tests: start, end, start, ...; an odd count
+    /// leaves the last interval running
     #[cfg(test)]
     pub fn set_timetrack(&mut self, t: Vec<i64>) {
-        self.timetrack = t;
+        self.timetrack = t.chunks(2).map(|p| Interval { start: p[0], end: p.get(1).copied() }).collect();
     }
 
     pub fn estimate(&self) -> Option<i64> {
@@ -613,6 +625,7 @@ impl Item {
         Ok(())
     }
 
+    /// hard limit, same forms as `due`
     pub fn set_deadline(&mut self, deadline: Option<String>) -> Result<(), String> {
         self.deadline = deadline.map(|d| util::parse_date(&d).map_err(|e| format!("deadline: {}", e))).transpose()?;
         Ok(())
@@ -724,21 +737,18 @@ impl Item {
 
     /// tracked time, a running interval counts until now
     pub fn tracked_seconds(&self) -> i64 {
-        self.timetrack
-            .chunks(2)
-            .map(|p| p.get(1).copied().unwrap_or_else(util::timestamp) - p[0])
-            .sum()
+        self.timetrack.iter().map(Interval::seconds).sum()
     }
 
     /// stored fields plus title, body and time stats; derived relations are added by the store
     pub fn to_json(&self) -> serde_json::Map<String, serde_json::Value> {
         let time: Vec<_> = self
             .timetrack
-            .chunks(2)
-            .map(|p| {
+            .iter()
+            .map(|t| {
                 serde_json::json!({
-                    "start": util::format_timestamp(p[0]),
-                    "end": p.get(1).map(|t| util::format_timestamp(*t)),
+                    "start": util::format_timestamp(t.start),
+                    "end": t.end.map(util::format_timestamp),
                 })
             })
             .collect();

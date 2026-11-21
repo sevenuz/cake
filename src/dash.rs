@@ -1280,7 +1280,7 @@ mod tests {
     fn task(id: &str, who: &str) -> Item {
         let mut i = Item::new(id.into(), vec![], None, vec![]);
         i.set_content(format!("# {}\n", id));
-        i.set_status(Status::Task).unwrap();
+        i.set_status(Status::Task);
         i.set_assignee(Some(who.into()));
         i
     }
@@ -1295,7 +1295,7 @@ mod tests {
         let mut work = task("work", "claude-code");
         work.set_blocked_by(vec!["ask".into()]);
         let mut review = task("done-ish", "claude-code");
-        review.set_status(Status::Review).unwrap();
+        review.set_status(Status::Review);
         let s = src("cake", vec![work, task("ask", "jul"), review, task("next", "ai"), task("mine", "jul")]);
         let rows = rows(&[s], Some(0), "jul");
         let t = text(&rows);
@@ -1377,9 +1377,9 @@ mod tests {
         let mut goal = Item::new("g".into(), vec![], None, vec!["goal".into()]);
         goal.set_content("# g\n".into());
         let mut a = task("a", "ai");
-        a.set_status(Status::Done).unwrap();
+        a.set_status(Status::Done);
         let mut b = task("b", "ai");
-        b.set_status(Status::Done).unwrap();
+        b.set_status(Status::Done);
         b.set_parent(Some("g".into()));
         let srcs = vec![src("small", vec![task("x", "ai")]), src("big", vec![goal, a, b])];
         let mut o = Overlay::new(Kind::Pie, &srcs, "jul", None);

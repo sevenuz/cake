@@ -257,7 +257,7 @@ impl Criterion<'_> {
             Criterion::Before(t) => item.timestamp() < *t,
             Criterion::After(t) => item.timestamp() > *t,
             Criterion::Started => item.is_started(),
-            Criterion::Stopped => item.is_stopped(),
+            Criterion::Stopped => !item.is_started(),
             Criterion::Search(s) => item.content().to_lowercase().contains(s),
             Criterion::Status(s) => s.contains(&item.status()),
             Criterion::Ready => store.is_ready(id),
@@ -392,7 +392,7 @@ mod tests {
 
     fn task(id: &str, status: Status) -> Item {
         let mut item = Item::new(id.into(), vec![], None, vec![]);
-        item.set_status(status).unwrap();
+        item.set_status(status);
         item
     }
 

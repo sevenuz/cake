@@ -59,19 +59,19 @@ fn start_sets_doing_and_stop_closes_interval() {
     item.start().unwrap();
     assert!(item.to_markdown().contains("status: doing\n"));
     item.stop().unwrap();
-    assert!(item.is_stopped());
+    assert!(!item.is_started());
 }
 
 #[test]
 fn done_stops_timer_and_sets_closed_reopen_clears_it() {
     let mut item = Item::new("a".into(), vec![], None, vec![]);
     item.start().unwrap();
-    item.set_status(Status::Done).unwrap();
-    assert!(item.is_stopped());
+    item.set_status(Status::Done);
+    assert!(!item.is_started());
     assert!(item.to_markdown().contains("status: done\n"));
     assert!(item.to_markdown().contains("\nclosed: "));
 
-    item.set_status(Status::Task).unwrap();
+    item.set_status(Status::Task);
     assert!(!item.to_markdown().contains("closed:"));
     assert_eq!(item.status(), Some(Status::Task));
 }
@@ -81,7 +81,7 @@ fn note_from_old_kind_field_becomes_a_task_with_a_status() {
     let mut item = Item::from_markdown("---\nkind: note\n---\nx\n", "n", 0).unwrap();
     assert_eq!(item.status(), None);
     assert!(!item.to_markdown().contains("kind"), "old key dropped");
-    item.set_status(Status::Task).unwrap();
+    item.set_status(Status::Task);
     assert!(item.to_markdown().contains("status: task\n"));
 }
 

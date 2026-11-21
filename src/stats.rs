@@ -585,7 +585,7 @@ mod tests {
         s.add(g).unwrap();
         // an agent's task: 2 h yesterday, 1 h today; 900 tokens
         let mut a = item("agent-task", Some("stats"));
-        a.set_status(Status::Done).unwrap();
+        a.set_status(Status::Done);
         a.set_assignee(Some("claude-code".into()));
         a.set_timetrack(vec![now - 26 * h, now - 24 * h, now - 3 * h, now - 2 * h]);
         a.set_field("tokens_out", serde_yaml_ng::Value::Number(900.into())).unwrap();
@@ -593,7 +593,7 @@ mod tests {
         s.add(a).unwrap();
         // the user's own task without a goal: a running timer for 30 min
         let mut u = item("mine", None);
-        u.set_status(Status::Doing).unwrap();
+        u.set_status(Status::Doing);
         u.set_assignee(Some("jul".into()));
         u.set_timetrack(vec![now - h / 2]);
         s.add(u).unwrap();

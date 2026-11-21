@@ -52,14 +52,14 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
         if !workflow {
         } else if has("ask") && open {
             what.push(format!("question: task for {}", user));
-            next.set_status(Status::Task).ok();
+            next.set_status(Status::Task);
             next.set_assignee(Some(user.to_string()));
             if next.owner().is_none() {
                 next.set_owner(Some(user.to_string()));
             }
         } else if has("review") && open {
             what.push("status review".into());
-            next.set_status(Status::Review).ok();
+            next.set_status(Status::Review);
             if next.owner().is_none() {
                 next.set_owner(Some(user.to_string()));
             }
@@ -78,7 +78,7 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
             let old_inbox = mine && item.parent().is_none() && !has("triaged") && item.children().is_empty();
             if unapproved_plan || old_inbox {
                 what.push(if old_inbox { "inbox (not triaged yet)".into() } else { "inbox (plan not approved yet)".into() });
-                next.set_status(Status::Inbox).ok();
+                next.set_status(Status::Inbox);
             }
         }
         // tokens per model (the old `usage` key) become the free fields an

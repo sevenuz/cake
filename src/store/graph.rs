@@ -256,7 +256,7 @@ impl Store {
             .map(|i| i.id().to_owned())
             .collect();
         for id in &ids {
-            let _ = self.get_item_mut(id).unwrap().set_status(Status::Review);
+            self.get_item_mut(id).unwrap().set_status(Status::Review);
         }
         ids
     }

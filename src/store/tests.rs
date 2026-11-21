@@ -139,13 +139,13 @@ fn expected_work_is_the_estimate_else_the_median_of_done_tasks() {
     let mut s = empty_store();
     for (id, secs) in [("a", 600), ("b", 3600), ("c", 7200), ("quick", 30)] {
         let mut i = item(id, None, vec![]);
-        i.set_status(Status::Done).unwrap();
+        i.set_status(Status::Done);
         i.set_assignee(Some("claude-code".into()));
         i.set_timetrack(vec![0, secs]);
         s.add(i).unwrap();
     }
     let mut open = item("open", None, vec![]);
-    open.set_status(Status::Task).unwrap();
+    open.set_status(Status::Task);
     open.set_assignee(Some("claude-code".into()));
     s.add(open.clone()).unwrap();
     assert_eq!(s.expected("open"), Some((3600, true)));
@@ -155,7 +155,7 @@ fn expected_work_is_the_estimate_else_the_median_of_done_tasks() {
     assert_eq!(s.expected("open"), Some((9000, false)));
     // the user's own work has no history here
     let mut mine = item("mine", None, vec![]);
-    mine.set_status(Status::Task).unwrap();
+    mine.set_status(Status::Task);
     mine.set_assignee(Some("jul".into()));
     mine.set_owner(Some("jul".into()));
     s.add(mine).unwrap();
