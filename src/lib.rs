@@ -17,6 +17,7 @@ mod markdown;
 mod migrate;
 mod out;
 mod selector;
+mod session;
 mod stats;
 mod store;
 mod stores;
@@ -31,11 +32,11 @@ use crate::store::Store;
 use clap::CommandFactory;
 use cli::{Cli, Commands, LogAction};
 use config::Config;
+use session::StoreSession;
 use item::Status;
 use std::error::Error;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use ratatui::crossterm::style::Stylize;
 
 pub use out::print_error;
 
@@ -81,23 +82,23 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
     let inputs = read_inputs(&cli, &ctx)?;
     let mut command = cli.command;
-    with_lock(&ctx.root, command.as_ref().is_some_and(Commands::locks_exclusive), || {
-        // before loading: conflicted items may not parse
-        if let Some(Commands::Sync { publish, cont, abort }) = &command {
-            let report = commands::sync(&config, &ctx.root, publish, *cont, *abort)?;
-            if out::json() {
-                out::print_report(&Store::new_except(&ctx.root, &[])?, report);
-            }
-            return Ok(());
-        }
-        let mut store = load_store(&ctx, command.as_mut())?;
-        let report = dispatch(&ctx, &mut store, command.as_ref(), inputs)?;
-        commit(&ctx, &mut store, command.as_ref())?;
+    // before loading: conflicted items may not parse
+    if let Some(Commands::Sync { publish, cont, abort }) = &command {
+        let _lock = util::lock(&ctx.root, true)?;
+        let report = commands::sync(&config, &ctx.root, publish, *cont, *abort)?;
         if out::json() {
-            out::print_report(&store, report);
+            out::print_report(&Store::new_except(&ctx.root, &[])?, report);
         }
-        Ok(())
-    })
+        return Ok(());
+    }
+    let mut session = StoreSession::open(&config, &ctx.root, command.as_ref().is_some_and(Commands::writes))?;
+    resolve_ids(&mut session.store, command.as_mut())?;
+    let report = dispatch(&ctx, &mut session.store, command.as_ref(), inputs)?;
+    let store = session.finish(&ctx.commit_message())?;
+    if out::json() {
+        out::print_report(&store, report);
+    }
+    Ok(())
 }
 
 /// what every step needs: the store root, config and command line
@@ -110,6 +111,13 @@ struct Ctx<'a> {
     global: bool,
     /// --store given (or CAKE_STORE)
     store_flag: bool,
+}
+
+impl Ctx<'_> {
+    /// the commit subject of this call
+    fn commit_message(&self) -> String {
+        commit_message(&self.args[1..], self.config.agent())
+    }
 }
 
 /// editor and stdin contents, read before the lock
@@ -216,42 +224,16 @@ fn read_inputs(cli: &Cli, ctx: &Ctx) -> Result<Inputs, Box<dyn Error>> {
     Ok(inputs)
 }
 
-/// runs `f` holding the store lock: shared for reads, exclusive for writes
-fn with_lock<T>(root: &Path, exclusive: bool, f: impl FnOnce() -> Result<T, Box<dyn Error>>) -> Result<T, Box<dyn Error>> {
-    let mut lock = util::lock_file(root)?;
-    let _guard = match lock.as_mut() {
-        Some(l) => Some(util::lock(l, exclusive)?),
-        None => None,
-    };
-    f()
-}
-
-/// the store's items, the command's id prefixes resolved; during an
-/// unresolved merge reads skip conflicted items and writes are refused
-fn load_store(ctx: &Ctx, command: Option<&mut Commands>) -> Result<Store, Box<dyn Error>> {
-    let (root, config) = (&ctx.root, ctx.config);
-    let mut conflicted = vec![];
-    if !config.disable_git && git::is_store_repo(root) && git::merge_in_progress(root)? {
-        conflicted = git::conflicted_files(root)?;
-        let msg = format!(
-            "store has an unresolved merge, conflicted: {}. Resolve, then `cake sync --continue` (or `--abort`).",
-            conflicted.join(", ")
-        );
-        if command.as_ref().is_some_and(|c| c.writes()) {
-            return Err(error::conflict(msg));
-        }
-        eprintln!("{}", msg.yellow());
-    }
-    let skip: Vec<PathBuf> = conflicted.iter().map(|f| root.join(f)).collect();
-    let mut store = Store::new_except(root, &skip)?;
+/// the command's id prefixes resolved; the archive loaded when an archived
+/// id is named or asked for
+fn resolve_ids(store: &mut Store, command: Option<&mut Commands>) -> Result<(), Box<dyn Error>> {
     if let Some(command) = command {
-        command.resolve_ids(&store)?;
-        // an archived id named, or the archive asked for
+        command.resolve_ids(store)?;
         if store.archive_hit() || matches!(command, Commands::List { archive: true, .. }) {
             store.include_archive();
         }
     }
-    Ok(store)
+    Ok(())
 }
 
 /// runs the command
@@ -293,7 +275,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         Some(Commands::Mv { id, parent: Some(parent), .. }) => commands::mv(store, id, parent)?,
         Some(Commands::Mv { id, to_store: Some(target), .. }) => {
             let target = stores::resolve(&stores::load()?, target)?;
-            commands::mv_to_store(config, store, id, &target, &commit_message(&ctx.args[1..], config.agent()))?
+            commands::mv_to_store(config, store, id, &target, &ctx.commit_message())?
         }
         Some(Commands::Mv { .. }) => unreachable!("clap requires a parent or --to-store"),
         Some(Commands::Rename { id, new }) => commands::rename(store, id, new)?,
@@ -322,7 +304,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         Some(Commands::Show { target, diff: Some(since) }) => commands::show_diff(config, store, target, since)?,
         Some(Commands::Init { parent }) => commands::init(config, ctx.global, ctx.store_flag.then_some(root.as_path()), parent.as_deref(), store)?,
         Some(Commands::Config { which }) => {
-            commands::config(config, which.is_some().then_some(root.as_path()), &commit_message(&ctx.args[1..], config.agent()))?
+            commands::config(config, which.is_some().then_some(root.as_path()), &ctx.commit_message())?
         }
         Some(Commands::Sync { .. }) => unreachable!("handled before loading the store"),
         Some(Commands::Form { .. }) => unreachable!("handled before the lock"),
@@ -338,31 +320,6 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
             commands::Report::None
         }
     })
-}
-
-/// settle, the agent session, save and the git commit
-fn commit(ctx: &Ctx, store: &mut Store, command: Option<&Commands>) -> Result<(), Box<dyn Error>> {
-    let (root, config, args) = (&ctx.root, ctx.config, ctx.args);
-    if command.is_some_and(Commands::writes) {
-        store.settle();
-    }
-    if let Some(session) = config.session() {
-        store.add_session(&session);
-    }
-    let mut changed = store.save()?;
-    // the session log rides along with the next commit of items: a commit
-    // per hook call (every answer) would flood the history
-    let log_dir = root.join("log");
-    if !changed.is_empty() && log_dir.is_dir() {
-        changed.push(log_dir);
-    }
-    if !config.disable_git && git::is_store_repo(root) {
-        let message = commit_message(&args[1..], config.agent());
-        out::debug(&format!("git commit {:?}: {}", changed, message));
-        git::commit(root, &changed, &message)?;
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

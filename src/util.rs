@@ -226,43 +226,33 @@ pub fn config_path() -> Result<PathBuf, Box<dyn Error>> {
 
 pub const STORE_DIR: &str = ".cake";
 
-/// the store's lock file, None while the store dir does not exist
-pub fn lock_file(root: &Path) -> Result<Option<fd_lock::RwLock<File>>, Box<dyn Error>> {
+/// the store's lock, held until dropped
+pub struct Lock {
+    /// None while the store dir does not exist
+    _file: Option<fd_lock::RwLock<File>>,
+}
+
+/// takes the store's lock, shared or exclusive; blocks until it is free and
+/// says so once on stderr if it has to wait. The OS releases it when the
+/// file closes: on drop, also on a crash
+pub fn lock(root: &Path, exclusive: bool) -> Result<Lock, Box<dyn Error>> {
     if !root.is_dir() {
-        return Ok(None);
+        return Ok(Lock { _file: None });
     }
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(root.join(".lock"))?;
-    Ok(Some(fd_lock::RwLock::new(file)))
-}
-
-/// held, not read: dropping it releases the lock
-#[allow(dead_code)]
-pub enum LockGuard<'a> {
-    Shared(fd_lock::RwLockReadGuard<'a, File>),
-    Exclusive(fd_lock::RwLockWriteGuard<'a, File>),
-}
-
-/// blocks until the lock is free, says so once on stderr if it has to wait;
-/// the OS releases it when the process ends, also on a crash
-pub fn lock(lock: &mut fd_lock::RwLock<File>, exclusive: bool) -> Result<LockGuard<'_>, Box<dyn Error>> {
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(".lock"))?;
+    let mut lock = fd_lock::RwLock::new(file);
     let busy = |r: std::io::Result<()>| matches!(r, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
-    let waiting = if exclusive {
-        busy(lock.try_write().map(drop))
-    } else {
-        busy(lock.try_read().map(drop))
-    };
+    let waiting = if exclusive { busy(lock.try_write().map(drop)) } else { busy(lock.try_read().map(drop)) };
     if waiting {
         eprintln!("waiting for lock (another cake command is running)");
     }
-    Ok(if exclusive {
-        LockGuard::Exclusive(lock.write()?)
+    // the guard would unlock on drop; the lock lives as long as the file
+    if exclusive {
+        std::mem::forget(lock.write()?);
     } else {
-        LockGuard::Shared(lock.read()?)
-    })
+        std::mem::forget(lock.read()?);
+    }
+    Ok(Lock { _file: Some(lock) })
 }
 
 pub const STORE_GITIGNORE: &str = "index.sqlite\n.lock\n.*.md.tmp\n.obsidian/workspace*.json\n";

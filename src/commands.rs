@@ -420,7 +420,7 @@ pub fn archive(store: &mut Store, older: &str, dry_run: bool) -> Result<Report, 
 }
 
 /// moves `id` and its subtree to the store at `target`, top-level there;
-/// the target is locked and committed on its own
+/// the target is locked, saved and committed on its own, first
 pub fn mv_to_store(
     config: &Config,
     store: &mut Store,
@@ -447,13 +447,8 @@ pub fn mv_to_store(
         }
         n += 1;
     }
-    let mut lock = util::lock_file(target)?;
-    let _guard = match lock.as_mut() {
-        Some(l) => Some(util::lock(l, true)?),
-        None => None,
-    };
-    let mut other = Store::new_except(target, &[])?;
-    if let Some(taken) = ids.iter().find(|i| other.get_item(i).is_some()) {
+    let mut other = crate::session::StoreSession::open(config, target, true)?;
+    if let Some(taken) = ids.iter().find(|i| other.store.get_item(i).is_some()) {
         return Err(error::invalid(format!("{} already exists in {}.", taken, target.display())));
     }
     for i in &ids {
@@ -461,15 +456,9 @@ pub fn mv_to_store(
         if i == id {
             item.set_parent(None);
         }
-        other.add(item);
+        other.store.add(item);
     }
-    if let Some(session) = config.session() {
-        other.add_session(&session);
-    }
-    let changed = other.save()?;
-    if !config.disable_git && git::is_store_repo(target) {
-        git::commit(target, &changed, message)?;
-    }
+    other.finish(message)?;
     for i in ids.iter().rev() {
         store.remove(i)?;
     }
@@ -1047,7 +1036,7 @@ pub fn sync(
     cont: bool,
     abort: bool,
 ) -> Result<Report, Box<dyn Error>> {
-    if config.disable_git || !git::is_store_repo(root) {
+    if !config.git_store(root) {
         return Err(error::invalid(format!("{} is not a git store, see `cake help init`.", root.display())));
     }
     if abort {
@@ -1083,7 +1072,7 @@ pub fn config(config: &Config, store: Option<&Path>, message: &str) -> Result<Re
     };
     let file = root.join("config.hjson");
     edit_file(config, &file, Some(crate::config::STORE_TEMPLATE))?;
-    if !config.disable_git && git::is_store_repo(root) {
+    if config.git_store(root) {
         git::commit(root, &[file], message)?;
     }
     Ok(Report::None)

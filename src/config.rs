@@ -272,6 +272,12 @@ impl Config {
         Ok(Some(input.to_string()))
     }
 
+    /// a store whose changes are committed: git not disabled, the store
+    /// the root of a git working tree
+    pub fn git_store(&self, root: &std::path::Path) -> bool {
+        !self.disable_git && crate::git::is_store_repo(root)
+    }
+
     /// AI agent running cake, from `agent_env`
     pub fn agent(&self) -> Option<String> {
         first_env(&self.agent_env).map(|a| a.split('_').next().unwrap().to_string())

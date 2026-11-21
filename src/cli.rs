@@ -603,11 +603,6 @@ impl Commands {
         })
     }
 
-    /// writes and sync take the store lock exclusively
-    pub fn locks_exclusive(&self) -> bool {
-        self.writes() || matches!(self, Commands::Sync { .. })
-    }
-
     /// true for commands that change items
     pub fn writes(&self) -> bool {
         matches!(
