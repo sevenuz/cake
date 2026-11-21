@@ -201,23 +201,13 @@ impl Selector {
         } else {
             r = self.get_and(store, along.as_ref());
         }
-        // the ItemView is not used, only the path to collect recursivly ids
         if recursive {
-            let mut path1 = vec![];
-            let mut path2 = vec![];
-            for id in &r {
-                if self.rparents {
-                    let items = vec![id.to_owned()];
-                    store.recursive_execute(&items, &mut path1, 0, MAX_DEPTH, true);
-                }
-                if self.rchildren {
-                    let items = vec![id.to_owned()];
-                    store.recursive_execute(&items, &mut path2, 0, MAX_DEPTH, false);
-                }
-            }
-            for i in path1.iter().chain(path2.iter()) {
-                if !r.contains(i) {
-                    r.push(i.to_string());
+            let up = r.iter().filter(|_| self.rparents).flat_map(|id| store.ancestors(id).take(MAX_DEPTH - 1));
+            let down = r.iter().filter(|_| self.rchildren).flat_map(|id| store.descendants(id));
+            let more: Vec<String> = up.chain(down).map(|i| i.id().clone()).collect();
+            for i in more {
+                if !r.contains(&i) {
+                    r.push(i);
                 }
             }
         }
@@ -460,6 +450,21 @@ mod tests {
         let mut s = filtered(None, None, false, false);
         s.childless = true;
         assert_eq!(sorted(s.get(&store, false)), vec!["c", "q"]);
+    }
+
+    #[test]
+    fn recursive_adds_ancestors_and_descendants() {
+        let mut store = store_with(vec![tagged("a", &[]), tagged("x", &[])]);
+        store.add(Item::new("b".into(), vec![], Some("a".into()), vec![])).unwrap();
+        store.add(Item::new("c".into(), vec![], Some("b".into()), vec![])).unwrap();
+        let get = |r: u8| {
+            let s = Selector::new(&Some("b".into()), &None, &None, &None, &None, &None, &false, &false, &r, &false);
+            sorted(s.unwrap().get(&store, true))
+        };
+        assert_eq!(get(0), vec!["b"]);
+        assert_eq!(get(1), vec!["b", "c"], "-r: children");
+        assert_eq!(get(2), vec!["a", "b"], "-rr: parents");
+        assert_eq!(get(3), vec!["a", "b", "c"], "-rrr: both");
     }
 
     #[test]

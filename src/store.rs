@@ -54,22 +54,6 @@ pub mod inner {
         let _ = WEIGHTS.set(w);
     }
 
-    #[derive(Copy, Clone)]
-    pub enum RecState {
-        Normal,
-        Reappearence,
-    }
-
-    /// collected by recursive_execute, used for the visited path
-    #[allow(dead_code)]
-    #[derive(Copy, Clone)]
-    pub struct ItemView<'a> {
-        pub item: &'a Item,
-        pub depth: usize,
-        pub state: RecState,
-        pub has_children: bool,
-    }
-
     pub struct Store {
         root: PathBuf,
         items: HashMap<String, Item>,
@@ -869,64 +853,25 @@ pub mod inner {
             &self.items
         }
 
-        /// generates an ItemView for every element in items, executing children recursively
-        /// ids are collected in path
-        /// @up to recursivly go through parents
-        pub fn recursive_execute<'a>(
-            &'a self,
-            items: &[String],
-            path: &mut Vec<String>,
-            depth: usize,
-            max_depth: usize,
-            up: bool, // recursive for parents
-        ) -> Vec<ItemView<'a>> {
-            let mut res: Vec<ItemView<'a>> = vec![];
-            if depth == max_depth {
-                return res;
-            }
-            for s in items.iter() {
-                if let Some(_item) = self.items.get(s) {
-                    if !path.contains(s) {
-                        path.push(s.to_string());
-                        let mut res1 = vec![];
-                        let mut res2 = vec![];
-                        if up {
-                            res1 = self.recursive_execute(
-                                _item.parent().map(str::to_owned).as_slice(),
-                                path,
-                                depth + 1,
-                                max_depth,
-                                up,
-                            );
-                        }
-                        res.append(&mut res1);
-                        res.push(ItemView {
-                            item: _item,
-                            depth,
-                            state: RecState::Normal,
-                            has_children: !_item.children().is_empty(),
-                        });
-                        if !up {
-                            res2 = self.recursive_execute(
-                                _item.children(),
-                                path,
-                                depth + 1,
-                                max_depth,
-                                up,
-                            );
-                        }
-                        res.append(&mut res2);
-                    } else {
-                        res.push(ItemView {
-                            item: _item,
-                            depth,
-                            state: RecState::Reappearence,
-                            has_children: !_item.children().is_empty(),
-                        });
+        /// the items below `id`, depth first, at most MAX_DEPTH levels
+        /// counting `id`; an item met again (a cycle) is left out
+        pub fn descendants(&self, id: &str) -> Vec<&Item> {
+            fn walk<'a>(store: &'a Store, id: &str, depth: usize, seen: &mut HashSet<&'a str>, out: &mut Vec<&'a Item>) {
+                if depth == MAX_DEPTH {
+                    return;
+                }
+                let Some(item) = store.items.get(id) else { return };
+                for c in item.children() {
+                    if let Some(child) = store.items.get(c).filter(|c| seen.insert(c.id())) {
+                        out.push(child);
+                        walk(store, c, depth + 1, seen, out);
                     }
                 }
             }
-            res
+            let mut out = vec![];
+            let mut seen: HashSet<&str> = self.items.get(id).map(|i| i.id().as_str()).into_iter().collect();
+            walk(self, id, 1, &mut seen, &mut out);
+            out
         }
     }
 
@@ -1187,7 +1132,7 @@ pub mod inner {
         }
 
         #[test]
-        fn recursive_execute_terminates_on_a_cycle() {
+        fn descendants_terminate_on_a_cycle() {
             let dir = tempfile::tempdir().unwrap();
             let mut store = Store::new(dir.path()).unwrap();
             store.add(item("a", Some("b"), vec![])).unwrap();
@@ -1195,28 +1140,22 @@ pub mod inner {
             store.save().unwrap();
             let store = Store::new(dir.path()).unwrap();
 
-            let mut path = vec![];
-            let views = store.recursive_execute(&["a".to_string()], &mut path, 0, MAX_DEPTH, false);
-
-            assert!(views.len() >= 2);
-            assert!(matches!(views.last().unwrap().state, RecState::Reappearence));
+            let below: Vec<&String> = store.descendants("a").iter().map(|i| i.id()).collect();
+            assert_eq!(below, ["b"]);
         }
 
         #[test]
-        fn recursive_execute_stops_at_max_depth() {
+        fn descendants_stop_at_max_depth() {
             let mut store = empty_store();
             let n = MAX_DEPTH + 5;
             for i in 0..=n {
                 let parent = if i > 0 { Some((i - 1).to_string()) } else { None };
-                store
-                    .add(Item::new(i.to_string(), vec![], parent, vec![]))
-                    .unwrap();
+                store.add(Item::new(i.to_string(), vec![], parent, vec![])).unwrap();
             }
 
-            let mut path = vec![];
-            let views = store.recursive_execute(&["0".to_string()], &mut path, 0, MAX_DEPTH, false);
-
-            assert_eq!(views.len(), MAX_DEPTH);
+            let below = store.descendants("0");
+            assert_eq!(below.len(), MAX_DEPTH - 1);
+            assert_eq!(below[0].id(), "1", "depth first from the top");
         }
 
         #[test]
