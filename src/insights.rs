@@ -92,7 +92,7 @@ fn spans(srcs: &[Src], user: &str) -> Vec<(i64, i64, bool)> {
         for i in s.store.get().values().filter(|i| users(i, user)) {
             v.extend(i.intervals().into_iter().map(|(a, b)| (a, b, true)));
         }
-        v.extend(s.log.iter().filter(|l| l.who == user).filter_map(|l| l.span()).map(|(a, b)| (a, b, true)));
+        v.extend(s.log.iter().filter(|l| l.who == user).map(|l| (l.start, l.end, true)));
         let ids: Vec<&str> = s.store.get().keys().map(String::as_str).collect();
         v.extend(stats::agent_spans(s.store, &ids, s.log, user).into_iter().map(|(_, a, b)| (a, b, false)));
     }
@@ -152,7 +152,7 @@ pub fn rhythm(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<
     out.push(Line::default());
     out.push(head("your time in this period"));
     let kind = |k: &str| -> i64 {
-        let v: Vec<(i64, i64)> = srcs.iter().flat_map(|s| s.log.iter()).filter(|l| l.who == user && l.kind == k).filter_map(|l| l.span()).collect();
+        let v: Vec<(i64, i64)> = srcs.iter().flat_map(|s| s.log.iter()).filter(|l| l.who == user && l.kind == k).map(|l| (l.start, l.end)).collect();
         merged(&v).iter().map(|(s, e)| (e.min(&to) - s.max(&from)).max(0)).sum()
     };
     out.push(kv(look, "chatting with agents", hm(kind("chat"))));

@@ -5,7 +5,6 @@
 //! form or dashboard open), or what a harness adapter reports, e.g. `chat`
 //! or `agent`; `item` is set while a task's timer ran meanwhile.
 
-use crate::util;
 use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
@@ -17,9 +16,11 @@ pub const GAP: i64 = 15 * 60;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Line {
-    /// RFC 3339
-    pub start: String,
-    pub end: String,
+    /// unix seconds, RFC 3339 in the file
+    #[serde(with = "rfc3339")]
+    pub start: i64,
+    #[serde(with = "rfc3339")]
+    pub end: i64,
     pub who: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,18 +32,27 @@ pub struct Line {
 impl Line {
     pub fn new(start: i64, end: i64, who: &str, kind: &str) -> Line {
         Line {
-            start: util::format_timestamp(start),
-            end: util::format_timestamp(end),
+            start,
+            end,
             who: who.to_string(),
             kind: kind.to_string(),
             session: None,
             item: None,
         }
     }
+}
 
-    /// (start, end) as unix seconds, None if unreadable
-    pub fn span(&self) -> Option<(i64, i64)> {
-        Some((util::parse_timestamp(&self.start).ok()?, util::parse_timestamp(&self.end).ok()?))
+/// unix seconds as RFC 3339 text
+mod rfc3339 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(t: &i64, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&crate::util::format_timestamp(*t))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+        let s = String::deserialize(d)?;
+        crate::util::parse_timestamp(&s).map_err(|e| serde::de::Error::custom(e.message))
     }
 }
 
@@ -75,8 +85,7 @@ pub fn file(root: &Path, at: i64) -> PathBuf {
 pub fn append(root: &Path, lines: &[Line]) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let mut files: Vec<PathBuf> = vec![];
     for line in lines {
-        let Some((start, _)) = line.span() else { continue };
-        let path = file(root, start);
+        let path = file(root, line.start);
         std::fs::create_dir_all(path.parent().unwrap())?;
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
         writeln!(f, "{}", serde_json::to_string(line)?)?;
@@ -87,7 +96,8 @@ pub fn append(root: &Path, lines: &[Line]) -> Result<Vec<PathBuf>, Box<dyn Error
     Ok(files)
 }
 
-/// every line of every machine that overlaps [from, to]
+/// every line of every machine that overlaps [from, to], by start;
+/// unreadable lines are left out
 pub fn read(root: &Path, from: i64, to: i64) -> Vec<Line> {
     let Ok(entries) = std::fs::read_dir(dir(root)) else { return vec![] };
     let mut out = vec![];
@@ -99,12 +109,12 @@ pub fn read(root: &Path, from: i64, to: i64) -> Vec<Line> {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         for l in text.lines() {
             let Ok(line) = serde_json::from_str::<Line>(l) else { continue };
-            if line.span().is_some_and(|(s, e)| s <= to && e >= from) {
+            if line.start <= to && line.end >= from {
                 out.push(line);
             }
         }
     }
-    out.sort_by(|a, b| a.start.cmp(&b.start));
+    out.sort_by_key(|l| l.start);
     out
 }
 
@@ -131,6 +141,7 @@ pub fn stretches(times: &[i64], after: Option<i64>) -> Vec<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util;
 
     #[test]
     fn stretches_join_close_moments_and_continue_after_the_last() {
@@ -154,5 +165,22 @@ mod tests {
         assert!(files[0].file_name().unwrap().to_string_lossy().starts_with("2026-11-"));
         assert_eq!(read(dir.path(), start + 1800, start + 1900), vec![l]);
         assert_eq!(read(dir.path(), start, start + 8000).len(), 2);
+        let text = std::fs::read_to_string(&files[0]).unwrap();
+        assert!(text.contains(&format!("\"start\":\"{}\"", util::format_timestamp(start))), "{}", text);
+    }
+
+    #[test]
+    fn read_sorts_by_time_across_offsets_and_drops_bad_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("log")).unwrap();
+        // 09:30 in Berlin is before 09:00 in London as text, after it in time
+        let lines = [
+            r#"{"start":"2026-11-15T09:30:00+01:00","end":"2026-11-15T09:40:00+01:00","who":"a","kind":"chat"}"#,
+            r#"{"start":"2026-11-15T09:00:00+00:00","end":"2026-11-15T09:10:00+00:00","who":"b","kind":"chat"}"#,
+            r#"{"start":"yesterday","end":"2026-11-15T09:10:00+00:00","who":"c","kind":"chat"}"#,
+        ];
+        std::fs::write(dir.path().join("log/2026-11-x.jsonl"), lines.join("\n")).unwrap();
+        let who: Vec<String> = read(dir.path(), 0, i64::MAX).into_iter().map(|l| l.who).collect();
+        assert_eq!(who, ["a", "b"]);
     }
 }

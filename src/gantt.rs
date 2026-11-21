@@ -68,8 +68,8 @@ pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
     let mut waited = vec![];
     for (n, s) in srcs.iter().enumerate() {
         for l in s.log.iter().filter(|l| l.who == user) {
-            if let Some((a, b)) = l.span().filter(|(a, b)| overlaps(*a, *b, from, to)) {
-                you.push(Bar { start: a, end: b, store: n, fill: if l.kind == "cake" { Fill::Light } else { Fill::Solid } });
+            if overlaps(l.start, l.end, from, to) {
+                you.push(Bar { start: l.start, end: l.end, store: n, fill: if l.kind == "cake" { Fill::Light } else { Fill::Solid } });
             }
         }
         for i in s.store.get().values().filter(|i| i.assignee().is_some_and(|a| a == user)) {
@@ -107,8 +107,8 @@ pub fn items(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
             }
         }
         for l in s.log.iter().filter(|l| l.who == user) {
-            if let (Some(id), Some((a, b))) = (&l.item, l.span().filter(|(a, b)| overlaps(*a, *b, from, to))) {
-                by_item.entry(id.clone()).or_default().push(Bar { start: a, end: b, store: n, fill: Fill::Light });
+            if let (Some(id), true) = (&l.item, overlaps(l.start, l.end, from, to)) {
+                by_item.entry(id.clone()).or_default().push(Bar { start: l.start, end: l.end, store: n, fill: Fill::Light });
             }
         }
         out.extend(by_item.into_iter().map(|(name, bars)| Lane { name, bars, stacked: false }));

@@ -338,9 +338,7 @@ pub fn agent_spans(store: &Store, ids: &[&str], log: &[Line], user: &str) -> Vec
         by.entry(key).or_default().extend(i.intervals());
     }
     for l in log.iter().filter(|l| l.who != user) {
-        if let Some((a, b)) = l.span() {
-            by.entry(l.session.clone().unwrap_or_else(|| l.who.clone())).or_default().push((a, b));
-        }
+        by.entry(l.session.clone().unwrap_or_else(|| l.who.clone())).or_default().push((l.start, l.end));
     }
     let mut out = vec![];
     for (k, mut v) in by {
@@ -392,7 +390,7 @@ pub fn of_store(store: &Store, log: &[Line], user: &str, period: Period, now: i6
     let (from, starts) = period.range(now);
     let all: Vec<&str> = store.get().keys().map(String::as_str).collect();
     let mine: Vec<(i64, i64, Option<String>)> =
-        log.iter().filter(|l| l.who == user).filter_map(|l| l.span().map(|(s, e)| (s, e, l.item.clone()))).collect();
+        log.iter().filter(|l| l.who == user).map(|l| (l.start, l.end, l.item.clone())).collect();
     let spans = |pick: &dyn Fn(&Option<String>) -> bool| -> Vec<(i64, i64)> { mine.iter().filter(|(_, _, i)| pick(i)).map(|(s, e, _)| (*s, *e)).collect() };
     let theirs: Vec<Line> = log.iter().filter(|l| l.who != user).cloned().collect();
     let theirs_of = |pick: &dyn Fn(&Option<String>) -> bool| -> Vec<Line> { theirs.iter().filter(|l| pick(&l.item)).cloned().collect() };
@@ -490,14 +488,14 @@ pub fn workday_start(mut spans: Vec<(i64, i64)>, now: i64) -> i64 {
 /// every span of activity in `store`: timers and session log lines
 pub fn activity(store: &Store, log: &[Line]) -> Vec<(i64, i64)> {
     let mut v: Vec<(i64, i64)> = store.get().values().flat_map(|i| i.intervals()).collect();
-    v.extend(log.iter().filter_map(|l| l.span()));
+    v.extend(log.iter().map(|l| (l.start, l.end)));
     v
 }
 
 /// the numbers of all of `store` in [from, to]
 pub fn window(store: &Store, log: &[Line], user: &str, from: i64, to: i64) -> Numbers {
     let all: Vec<&str> = store.get().keys().map(String::as_str).collect();
-    let mine: Vec<(i64, i64)> = log.iter().filter(|l| l.who == user).filter_map(|l| l.span()).collect();
+    let mine: Vec<(i64, i64)> = log.iter().filter(|l| l.who == user).map(|l| (l.start, l.end)).collect();
     let theirs: Vec<Line> = log.iter().filter(|l| l.who != user).cloned().collect();
     numbers(store, &all, &mine, &theirs, user, from, to)
 }
