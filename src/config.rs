@@ -26,6 +26,7 @@ pub struct Config {
     pub form_width: u16,
     pub tree_depth: usize,
     pub sort_who: String,
+    pub agent_commands: Vec<String>,
     pub keys: BTreeMap<String, String>,
     pub score: crate::store::ScoreWeights,
     pub stats: crate::stats::StatsConfig,
@@ -49,6 +50,7 @@ impl Default for Config {
             form_width: 100,
             tree_depth: 2,
             sort_who: "me".to_string(),
+            agent_commands: vec![],
             keys: BTreeMap::new(),
             score: Default::default(),
             stats: Default::default(),
@@ -104,6 +106,9 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   // who a task from the inbox module gets: "me", "ai" (any agent), a
   // name, "-" nobody
   sort_who: "me"
+  // commands that put agents to work, offered by the form when only
+  // agents have something to do, e.g. ["triage", "work"] for such aliases
+  agent_commands: []
   // form keys, vim notation, several per action; defaults:
   //   down "j <down>", up "k <up>", top "gg <home>", bottom "G <end>",
   //   half_down "<c-d> <pagedown>", half_up "<c-u> <pageup>",

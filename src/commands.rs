@@ -719,7 +719,7 @@ pub struct ListOptions {
     pub global: bool,
 }
 
-pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options: ListOptions) -> Result<Report, Box<dyn Error>> {
+pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options: ListOptions, policy: &crate::agent::Policy) -> Result<Report, Box<dyn Error>> {
     if let Some(a) = selector.along.as_ref().filter(|a| !a.is_empty() && store.get_item(a).is_none()) {
         return Err(error::coded("not_found", format!("{} is no item id.", a)));
     }
@@ -730,14 +730,7 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
         default_parent(store)
     };
     if selector.ready {
-        // an agent sees its own tasks and those for any agent, and
-        // none while the reviews are full
-        if let Some(agent) = config.agent() {
-            if selector.assignee.is_empty() {
-                selector.assignee = vec![agent, "ai".into()];
-            }
-        }
-        if let Some(msg) = config.agent().and(reviews_full(store, &Config::store(store.root())?)) {
+        if let Some(msg) = policy.ready_selector(&mut selector, store)? {
             say!("{}", msg);
             return Ok(Report::Brief(vec![]));
         }

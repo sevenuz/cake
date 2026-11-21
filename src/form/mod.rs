@@ -862,7 +862,7 @@ pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>
         }
         hint.push("Nothing waits for you.".to_string());
         if others > 0 {
-            let mut how = vec!["tell Claude 'go' in a session".to_string()];
+            let mut how = vec!["ask an agent".to_string()];
             let cmds: Vec<String> = o.agent_commands.iter().map(|c| format!("`cake {}`", c)).collect();
             if !cmds.is_empty() {
                 how.push(format!("run {}", cmds.join(" / ")));

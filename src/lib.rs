@@ -1,3 +1,4 @@
+mod agent;
 mod alias;
 mod cli;
 mod commands;
@@ -71,8 +72,9 @@ fn commit_message(args: &[String], agent: Option<String>) -> String {
 pub fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().collect();
     let config = bootstrap(&args)?;
-    let cli = parse(&args, &config)?;
-    let ctx = Ctx { root: store_root(&cli, &args)?, config: &config, args: &args, global: cli.global, store_flag: cli.store.is_some() };
+    let policy = agent::Policy::new(&config);
+    let cli = parse(&args, &config, &policy)?;
+    let ctx = Ctx { root: store_root(&cli, &args)?, config: &config, policy: &policy, args: &args, global: cli.global, store_flag: cli.store.is_some() };
     if route_interactive(&cli, &ctx)? {
         return Ok(());
     }
@@ -101,6 +103,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 struct Ctx<'a> {
     root: PathBuf,
     config: &'a Config,
+    policy: &'a agent::Policy,
     args: &'a [String],
     /// -g
     global: bool,
@@ -133,10 +136,9 @@ fn bootstrap(args: &[String]) -> Result<Config, Box<dyn Error>> {
 }
 
 /// aliases (a `!` alias runs and exits here), then clap
-fn parse(args: &[String], config: &Config) -> Result<Cli, Box<dyn Error>> {
+fn parse(args: &[String], config: &Config, policy: &agent::Policy) -> Result<Cli, Box<dyn Error>> {
     let mut aliases = config.aliases(&alias::guess_root(args)?)?;
-    // agents and the form get the documented built-ins
-    if config.agent().is_some() || std::env::var_os(form::PLAIN_ENV).is_some() {
+    if policy.builtin_only() {
         alias::without_builtins(&mut aliases);
     }
     if let Some((line, rest)) = alias::shell(args, &aliases) {
@@ -187,9 +189,7 @@ fn route_interactive(cli: &Cli, ctx: &Ctx) -> Result<bool, Box<dyn Error>> {
             // named modules end with the last one; the configured run ends
             // in the ALL tree
             let (modules, last_tab) = if modules.is_empty() { (config.form.clone(), true) } else { (modules.clone(), false) };
-            let aliases = config.aliases(root)?;
-            let agent_commands = ["triage", "work"].iter().filter(|c| aliases.contains_key(**c)).map(|c| c.to_string()).collect();
-            let options = form::Options { modules, all: cli.global, width: config.form_width, keys: config.keys.clone(), tree_depth: config.tree_depth, sort_who: config.sort_who.clone(), agent_commands, last_tab, at: at.clone() };
+            let options = form::Options { modules, all: cli.global, width: config.form_width, keys: config.keys.clone(), tree_depth: config.tree_depth, sort_who: config.sort_who.clone(), agent_commands: config.agent_commands.clone(), last_tab, at: at.clone() };
             form::run(root, &config.user(root), options)?
         }
         _ => return Ok(false),
@@ -293,11 +293,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         }
         Some(Commands::Remove { selector: s }) => commands::remove(store, selector(s)?)?,
         Some(Commands::Start { selector: s }) => {
-            if config.agent().is_some() {
-                if let Some(msg) = commands::reviews_full(store, &Config::store(root)?) {
-                    return Err(error::coded("waiting_for_review", msg));
-                }
-            }
+            ctx.policy.check_start(store)?;
             commands::start(store, selector(s)?)?
         }
         Some(Commands::Stop { selector: s }) => commands::stop(config, store, selector(s)?)?,
@@ -325,7 +321,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         }
         Some(Commands::List { selector: s, long, all, archive, wide }) => {
             let options = commands::ListOptions { long: *long, all: *all || *archive, wide: *wide, global: ctx.global };
-            commands::list(config, store, selector(s)?, options)?
+            commands::list(config, store, selector(s)?, options, ctx.policy)?
         }
         Some(Commands::Status {}) => commands::status(config, store)?,
         Some(Commands::Stats { period, all }) => commands::stats(config, store, period, *all)?,

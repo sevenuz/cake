@@ -45,6 +45,8 @@ adapter scripts, their settings, and config lines for cake.
      // the full agent run; it edits code, so it needs the project's tools
      work: "!claude -p 'Run the agent run of the cake skill for this store for at most 1h, until nothing is ready or the reviews are full, then a short summary.' --max-turns 80 --allowedTools 'Bash(cake *)' 'Bash(cargo *)' 'Bash(git *)' Read Edit Write"
    }
+   // the form offers them when only agents have something to do
+   agent_commands: ["triage", "work"]
    ```
 
 4. Stats on tokens and their footprint: `stats.example.hjson` into the
