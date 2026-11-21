@@ -49,36 +49,37 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
                 continue;
             }
         }
-        if !workflow {
-        } else if has("ask") && open {
-            what.push(format!("question: task for {}", user));
-            next.set_status(Status::Task);
-            next.set_assignee(Some(user.to_string()));
-            if next.owner().is_none() {
-                next.set_owner(Some(user.to_string()));
-            }
-        } else if has("review") && open {
-            what.push("status review".into());
-            next.set_status(Status::Review);
-            if next.owner().is_none() {
-                next.set_owner(Some(user.to_string()));
-            }
-        } else if open {
-            let who = if has("ai") { "ai".to_string() } else { item.by().cloned().unwrap_or_else(|| user.to_string()) };
-            if item.assignee().is_none() {
-                what.push(format!("assignee {}", who));
-                next.set_assignee(Some(who));
-            }
-            if item.owner().is_none() {
-                what.push(format!("owner {}", user));
-                next.set_owner(Some(user.to_string()));
-            }
-        } else if item.status().is_none() {
-            let unapproved_plan = !mine && item.content().contains("done when") && !has("doc");
-            let old_inbox = mine && item.parent().is_none() && !has("triaged") && item.children().is_empty();
-            if unapproved_plan || old_inbox {
-                what.push(if old_inbox { "inbox (not triaged yet)".into() } else { "inbox (plan not approved yet)".into() });
-                next.set_status(Status::Inbox);
+        if workflow {
+            if has("ask") && open {
+                what.push(format!("question: task for {}", user));
+                next.set_status(Status::Task);
+                next.set_assignee(Some(user.to_string()));
+                if next.owner().is_none() {
+                    next.set_owner(Some(user.to_string()));
+                }
+            } else if has("review") && open {
+                what.push("status review".into());
+                next.set_status(Status::Review);
+                if next.owner().is_none() {
+                    next.set_owner(Some(user.to_string()));
+                }
+            } else if open {
+                let who = if has("ai") { "ai".to_string() } else { item.by().cloned().unwrap_or_else(|| user.to_string()) };
+                if item.assignee().is_none() {
+                    what.push(format!("assignee {}", who));
+                    next.set_assignee(Some(who));
+                }
+                if item.owner().is_none() {
+                    what.push(format!("owner {}", user));
+                    next.set_owner(Some(user.to_string()));
+                }
+            } else if item.status().is_none() {
+                let unapproved_plan = !mine && item.content().contains("done when") && !has("doc");
+                let old_inbox = mine && item.parent().is_none() && !has("triaged") && item.children().is_empty();
+                if unapproved_plan || old_inbox {
+                    what.push(if old_inbox { "inbox (not triaged yet)".into() } else { "inbox (plan not approved yet)".into() });
+                    next.set_status(Status::Inbox);
+                }
             }
         }
         // tokens per model (the old `usage` key) become the free fields an
