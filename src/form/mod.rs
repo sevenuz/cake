@@ -251,6 +251,55 @@ enum Leave {
     Quit,
 }
 
+impl Leave {
+    /// how a module left after one more store left with `then`: done in
+    /// one store is done, empty keeps what was, a move ends the module
+    fn merge(self, then: Leave) -> Leave {
+        match then {
+            Leave::Done => Leave::Done,
+            Leave::Empty => self,
+            other => other,
+        }
+    }
+
+    /// the user moved: h, l or quit
+    fn moved(self) -> bool {
+        matches!(self, Leave::Next | Leave::Prev | Leave::Quit)
+    }
+}
+
+/// where the form goes after a module left
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// to module `n`, `back`: travelling backwards
+    Go { n: usize, back: bool },
+    /// the whole tree as the last tab, instead of closing by accident
+    LastTab,
+    /// the form closes
+    End,
+}
+
+/// the step after module `n` of `len` left with `leave`; `back`: the
+/// user travelled backwards; `last_tab`: the run ends in the tree
+fn next_step(n: usize, len: usize, leave: Leave, back: bool, last_tab: bool) -> Step {
+    let last = n + 1 == len;
+    match leave {
+        Leave::Quit => Step::End,
+        Leave::Next | Leave::Done if last && !last_tab => Step::End,
+        Leave::Next | Leave::Done | Leave::Empty if last => Step::LastTab,
+        Leave::Prev => Step::Go { n: n.saturating_sub(1), back: true },
+        Leave::Next => Step::Go { n: n + 1, back: false },
+        // nothing here: keep the direction of travel
+        Leave::Empty if back && n > 0 => Step::Go { n: n - 1, back: true },
+        Leave::Empty | Leave::Done => Step::Go { n: n + 1, back: false },
+    }
+}
+
+/// "inbox 2, answer 1": the modules with something decided
+fn summary(modules: &[Module], counts: &[usize]) -> Vec<String> {
+    modules.iter().zip(counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m.name(), c)).collect()
+}
+
 /// when the form last ran in a store (for news), in the local state dir
 fn last_run_file(root: &Path) -> Option<PathBuf> {
     let base = directories::BaseDirs::new()?;
@@ -336,8 +385,7 @@ fn dump(ui: &mut Ui, here: &Cake, store: &str, hint: &[String]) -> Result<usize,
     loop {
         // the same layout as the tree modules: added items as the tree,
         // the box below takes the text
-        let mut tree = vec![Line::from(Span::styled(format!("{} · {}", Module::Dump.title(), store), bold()
-.fg(step_color(ui.run.step))))];
+        let mut tree = vec![Line::from(Span::styled(format!("{} · {}", Module::Dump.title(), store), bold().fg(step_color(ui.run.step))))];
         tree.extend(hint.iter().map(|h| Line::from(Span::styled(h.clone(), dim()))));
         for (_, a) in &ui.run.dumped {
             tree.push(Line::from(vec![
@@ -387,6 +435,24 @@ pub struct Options {
     pub last_tab: bool,
     /// the row the tree starts on (`cake form all --at <id>`)
     pub at: Option<String>,
+}
+
+/// one module in every store of the run, `root` first: (items decided,
+/// how it left); dump goes to `root`
+fn run_module(ui: &mut Ui, m: Module, root: &Path, user: &str, stores: &[(String, PathBuf)], since: &[i64], hint: &[String]) -> Result<(usize, Leave), Box<dyn Error>> {
+    if m == Module::Dump {
+        return Ok((dump(ui, &Cake { root }, &stores[0].0, hint)?, Leave::Done));
+    }
+    let (mut count, mut leave) = (0, Leave::Empty);
+    for ((name, sroot), since) in stores.iter().zip(since) {
+        let (c, l) = list::run(ui, &Cake { root: sroot }, sroot, m, user, name, *since)?;
+        count += c;
+        leave = leave.merge(l);
+        if l.moved() {
+            break;
+        }
+    }
+    Ok((count, leave))
 }
 
 /// runs the modules on `root` (with `all`: every known store); dump goes
@@ -449,40 +515,12 @@ pub fn run(root: &Path, user: &str, o: Options) -> Result<(), Box<dyn Error>> {
             last_tab(&mut ui, root, user, &stores[0].0)?;
             return Ok(());
         }
-        let mut n = 0usize;
-        let mut back = false;
-        let mut walked = false;
+        let (mut n, mut back, mut walked) = (0usize, false, false);
         while n < modules.len() {
             let m = modules[n];
             ui.run.step = n;
-            let leave = match m {
-                Module::Dump => {
-                    counts[n] += dump(&mut ui, &Cake { root }, &stores[0].0, &hint)?;
-                    Leave::Done
-                }
-                _ => {
-                    let mut leave = Leave::Empty;
-                    for ((name, sroot), since) in stores.iter().zip(&since) {
-                        let cake = Cake { root: sroot };
-                        let (c, l) = list::run(&mut ui, &cake, sroot, m, user, name, *since)?;
-                        counts[n] += c;
-                        match l {
-                            Leave::Done | Leave::Empty => {
-                                if l == Leave::Done {
-                                    leave = Leave::Done;
-                                } else if leave != Leave::Done {
-                                    leave = Leave::Empty;
-                                }
-                            }
-                            other => {
-                                leave = other;
-                                break;
-                            }
-                        }
-                    }
-                    leave
-                }
-            };
+            let (c, leave) = run_module(&mut ui, m, root, user, &stores, &since, &hint)?;
+            counts[n] += c;
             // an empty module is passed when the flow gets there by itself,
             // but shows when the user walks there with h/l
             let leave = if leave == Leave::Empty && walked {
@@ -490,44 +528,29 @@ pub fn run(root: &Path, user: &str, o: Options) -> Result<(), Box<dyn Error>> {
             } else {
                 leave
             };
-            // after the last module: the whole tree as the last tab, instead
-            // of closing by accident
-            if n + 1 == modules.len() && !o.last_tab && matches!(leave, Leave::Next | Leave::Done) {
-                return Ok(());
-            }
-            let leave = if n + 1 == modules.len() && matches!(leave, Leave::Next | Leave::Done | Leave::Empty) {
-                let summary: Vec<String> = modules.iter().zip(&counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m.name(), c)).collect();
-                ui.run.summary = if summary.is_empty() { "nothing decided".to_string() } else { format!("decided: {}", summary.join(", ")) };
+            let mut step = next_step(n, modules.len(), leave, back, o.last_tab);
+            if step == Step::LastTab {
+                let decided = summary(&modules, &counts);
+                ui.run.summary = if decided.is_empty() { "nothing decided".to_string() } else { format!("decided: {}", decided.join(", ")) };
                 match last_tab(&mut ui, root, user, &stores[0].0)? {
-                    Leave::Prev => Leave::Prev,
-                    Leave::Quit => Leave::Quit,
-                    _ => continue,
+                    // the last module again
+                    l if !l.moved() || l == Leave::Next => continue,
+                    l => {
+                        walked = l == Leave::Prev;
+                        step = next_step(n, modules.len(), l, back, o.last_tab);
+                    }
                 }
             } else {
-                leave
-            };
-            walked = matches!(leave, Leave::Prev | Leave::Next);
-            match leave {
-                Leave::Quit => return Ok(()),
-                Leave::Prev => {
-                    back = true;
-                    n = n.saturating_sub(1);
-                }
-                Leave::Next => {
-                    back = false;
-                    n += 1;
-                }
-                // nothing here: keep the direction of travel
-                Leave::Empty if back && n > 0 => n -= 1,
-                Leave::Empty | Leave::Done => {
-                    back = false;
-                    n += 1;
-                }
+                walked = matches!(leave, Leave::Prev | Leave::Next);
+            }
+            match step {
+                Step::Go { n: to, back: b } => (n, back) = (to, b),
+                Step::End | Step::LastTab => return Ok(()),
             }
         }
         Ok(())
     })();
-    let summary: Vec<String> = modules.iter().zip(&counts).filter(|(_, c)| **c > 0).map(|(m, c)| format!("{} {}", m.name(), c)).collect();
+    let summary = summary(&modules, &counts);
     let summary = if summary.is_empty() { "nothing waiting".to_string() } else { summary.join(", ") };
     ratatui::restore();
     // time with the form open goes to the session log of this store
@@ -577,5 +600,38 @@ mod screens {
             let screen = Screen { help: keymap.help(), ..Default::default() };
             dump("help", width, &screen, 2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stores_merge_into_how_a_module_left() {
+        assert!(Leave::Empty.merge(Leave::Done) == Leave::Done);
+        assert!(Leave::Done.merge(Leave::Empty) == Leave::Done, "done in one store is done");
+        assert!(Leave::Empty.merge(Leave::Empty) == Leave::Empty);
+        assert!(Leave::Done.merge(Leave::Prev) == Leave::Prev && Leave::Prev.moved());
+    }
+
+    #[test]
+    fn steps_follow_the_direction_of_travel() {
+        let go = |n, back| Step::Go { n, back };
+        assert_eq!(next_step(1, 4, Leave::Done, false, true), go(2, false));
+        assert_eq!(next_step(1, 4, Leave::Prev, false, true), go(0, true));
+        assert_eq!(next_step(2, 4, Leave::Empty, true, true), go(1, true), "an empty module is passed backwards");
+        assert_eq!(next_step(0, 4, Leave::Empty, true, true), go(1, false), "at the first one: forward again");
+        assert_eq!(next_step(0, 4, Leave::Prev, false, true), go(0, true));
+        assert_eq!(next_step(3, 4, Leave::Next, false, true), Step::LastTab);
+        assert_eq!(next_step(3, 4, Leave::Empty, false, true), Step::LastTab);
+        assert_eq!(next_step(3, 4, Leave::Done, false, false), Step::End, "named modules end with the last one");
+        assert_eq!(next_step(3, 4, Leave::Empty, false, false), Step::LastTab);
+        assert_eq!(next_step(1, 4, Leave::Quit, false, true), Step::End);
+    }
+
+    #[test]
+    fn the_summary_names_modules_with_decisions() {
+        assert_eq!(summary(&[Module::Inbox, Module::Answer, Module::Mine], &[2, 0, 1]), ["inbox 2", "mine 1"]);
     }
 }
