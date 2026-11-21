@@ -9,7 +9,12 @@ CAKE = sys.argv[1]
 TMP = tempfile.mkdtemp(prefix="cake-form-")
 ENV = dict(os.environ, XDG_CONFIG_HOME=f"{TMP}/config", XDG_DATA_HOME=f"{TMP}/data",
            XDG_STATE_HOME=f"{TMP}/state", CAKE_AUTHOR="jul", CAKE_STYLE="unicode")
-ENV.pop("AI_AGENT", None)
+# nothing from the developer: no agent, no session, git identity jul
+for k in ("AI_AGENT", "CAKE_SESSION", "CLAUDE_CODE_SESSION_ID", "CAKE_STORE", "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"):
+    ENV.pop(k, None)
+with open(f"{TMP}/gitconfig", "w") as f:
+    f.write("[user]\n\tname = jul\n\temail = jul@example.com\n")
+ENV.update(GIT_CONFIG_GLOBAL=f"{TMP}/gitconfig", GIT_CONFIG_NOSYSTEM="1")
 STORE = f"{TMP}/p"
 os.makedirs(STORE)
 # tasks sorted from the inbox go to ai here (the default is me)
@@ -136,8 +141,9 @@ def tmux_screen(keys, args=()):
         return None
     args = args or ("form",)
     name = f"cake-test-{os.getpid()}"
-    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in ENV.items() if k.startswith(("XDG_", "CAKE_")))
-    subprocess.run(["tmux", "new-session", "-d", "-s", name, "-x", "100", "-y", "30", "-c", STORE, f"env {env} {CAKE} {' '.join(args)}"], check=True)
+    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in ENV.items() if k.startswith(("XDG_", "CAKE_", "GIT_CONFIG")))
+    unset = "-u AI_AGENT -u CAKE_SESSION -u CLAUDE_CODE_SESSION_ID -u CAKE_STORE"
+    subprocess.run(["tmux", "new-session", "-d", "-s", name, "-x", "100", "-y", "30", "-c", STORE, f"env {unset} {env} {CAKE} {' '.join(args)}"], check=True)
     time.sleep(1.5)
     for k in keys:
         subprocess.run(["tmux", "send-keys", "-t", name, "-l", k])
@@ -214,7 +220,6 @@ if named is not None:
 
 # review: : sets fields of the item under review
 cake("add", "rv", "--task", "--assignee", "claude-code", "-m", "# to review", agent=True)
-cake("edit", "rv", "--owner", "jul")
 cake("review", "rv", agent=True)
 form([":", "prio 2\r", ":q\r"], args=("form", "review"))
 # q on the last tab quits (form() fails if the form hangs)
@@ -225,7 +230,6 @@ form([":", "tag doc,x\r", ":", "tag ~x\r", ":q\r"], args=("form", "review"))
 check("review: :tag adds and removes tags", item("rv")["tags"] == ["doc"])
 cake("done", "rv")
 cake("add", "tk", "--task", "--assignee", "claude-code", "-m", "# talk about me", agent=True)
-cake("edit", "tk", "--owner", "jul")
 cake("review", "tk", "-m", "changed: stuff; commits: abc", agent=True)
 form(["i", "the naming feels off\r", "q"], args=("form", "review"))
 tk = item("tk")
