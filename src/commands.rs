@@ -737,44 +737,6 @@ fn line(item: &Item, short: &str, color: bool) -> String {
     format!("{} {}{}", marker, text, theme::fg(&tags, t.dim))
 }
 
-/// The rule and goal notes that apply to `id`, top first: rule notes at
-/// the top level, then along the path down to `id` each goal note on it and
-/// the rule notes filed directly under each step (a note under X holds for
-/// X and everything below). Without `id`: the top-level rules and goals.
-pub fn rules(config: &Config, store: &Store, id: Option<&str>) -> Result<Report, Box<dyn Error>> {
-    let note = |i: &Item, tag: &str| i.status().is_none() && i.tags().iter().any(|t| t == tag);
-    let mut path = vec![];
-    let mut cur = id.map(String::from);
-    while let Some(c) = cur.filter(|_| path.len() < 64) {
-        let item = store.get_item(&c).ok_or_else(|| error::coded("not_found", format!("{} is no item id.", c)))?;
-        cur = item.parents().first().cloned();
-        path.push(item);
-    }
-    path.reverse();
-    let mut top: Vec<&Item> = store.get().values().filter(|i| i.parents().is_empty()).collect();
-    top.sort_by_key(|i| i.id().clone());
-    let mut out: Vec<&Item> = top.iter().copied().filter(|i| note(i, "rule") || (id.is_none() && note(i, "goal"))).collect();
-    for step in &path {
-        if note(step, "goal") || note(step, "rule") {
-            out.push(step);
-        }
-        let mut under: Vec<&Item> = step.children().iter().filter_map(|c| store.get_item(c)).filter(|c| note(c, "rule")).collect();
-        under.sort_by_key(|i| i.id().clone());
-        out.extend(under);
-    }
-    let mut seen = HashSet::new();
-    out.retain(|i| seen.insert(i.id().clone()));
-    if !out::json() {
-        if out.is_empty() {
-            println!("no rule or goal notes apply");
-        } else {
-            let text: Vec<String> = out.iter().map(|i| format!("{} {}", i.id(), i.content().trim_end())).collect();
-            view::print(config, text.join("\n\n") + "\n")?;
-        }
-    }
-    Ok(Report::Items(out.iter().map(|i| i.id().clone()).collect()))
-}
-
 /// shows an item by id, or any markdown file by path
 pub fn show<F>(debug: F, config: &Config, store: &Store, target: &str) -> Result<Report, Box<dyn Error>>
 where

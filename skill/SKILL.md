@@ -146,10 +146,12 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
 1. `cake sync --json` (only in a routine or when asked).
 2. Read rules: `cake rules <id> --json` before working on an item (the
    rule and goal notes on its way up), `cake rules --json` for the whole
-   store. They override defaults here. (`-t rule,goal` means both tags.)
-3. Answers and comments: `cake ls -l --assignee <you>,ai --status task
-   --json`. A new `comment (…)` line in `## Log` (older items: at the end
-   of the body) is a change request; a `blocked_by` item that is now
+   store. They override defaults here. (`-t rule,goal` means both tags,
+   `-t rule/goal` either.)
+3. Answers and comments: `cake ls --new-for <you> -A --json` lists what
+   someone else changed since your last change; `cake show <id> --diff
+   --json` shows exactly what. A new `comment (…)` line in `## Log` is a
+   change request; a `blocked_by` item that is now
    `done` carries the user's answer there. Rework accordingly and rewrite
    the state above the log. Items tagged `discuss` (assigned to the user,
    a `discuss (…): <doubts>` log line) were sent back from review as not
@@ -248,7 +250,8 @@ cake edit <task> --blocked-by <question> --json
 cake ls --json [selectors]              # tree: matches with children; -l adds bodies
 cake ready --json                       # = ls --ready: ready tasks (agents: yours and ai)
 cake show <id> --json                   # one item with body
-cake rules [<id>] --json                # rule and goal notes that apply to it
+cake show <id> --diff [WHO|DATE] --json # + "diff": git diff since WHO's last change (default: you) or DATE
+cake rules [<id>] --json                # alias: rule and goal notes that apply to it
 cake add [ID] --json [--task|--note] [-p ID] [--assignee WHO] [-t TAGS] [--blocked-by IDS] [--prio N] [--due D] [--deadline D] [--est 2h] -m TEXT
 cake set <status> <ids> [-m TEXT] [--commit H1,H2] --json   # inbox note task doing review done dropped; -m appends
 # aliases: done, drop, do (task), note, review: `cake review <id> -m "changed …"`
@@ -269,7 +272,10 @@ cake archive [--older 3m] [-n] --json   # -n: only list; closed subtrees → ite
 
 Ids: any unique prefix (≥ 2 chars); several ids space or comma separated.
 Selectors (and; `--or`): `-s TEXT`,
-`--status inbox,note,task,doing,review,done,dropped`, `-t tag,~not`,
+`--status inbox,note,task,doing,review,done,dropped`, `-t tag,~not,a/b`
+(a/b: either), `--along ID` (top level, the path down to ID and the
+children on it; only the matches), `--new-for WHO` (someone else changed
+it after WHO's last change),
 `--where key=value`, `--has key` (free fields),
 `-p PARENT`, `--assignee WHO`, `--mine`, `--by NAME`, `--ready`,
 `--blocked`, `--childless`, `-A` (with done/dropped), `--archive` (also
@@ -297,6 +303,8 @@ script's docstring.
   `deadline`, `priority`, `running`, `by`, `assignee`, `owner`. Use `-l` or
   `show` for the rest: `body`, `created`, `closed`, `sessions`, `time`,
   `tracked_seconds`, `fields` (free and derived), `path`.
+- `--fields id,status,…` keeps only these keys per item (id always); use
+  it, not a script, to cut long output.
 - List short to choose, then read what you work on: `cake show <id>` before
   editing, answering, implementing or reviewing. Every listed item costs
   tokens; prefer narrow selectors.

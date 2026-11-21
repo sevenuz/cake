@@ -28,6 +28,11 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     Ok(String::from_utf8(out.stdout)?.trim().to_string())
 }
 
+/// git's stdout in `dir` (trimmed), an error with its stderr on failure
+pub fn output(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    git(dir, args)
+}
+
 /// runs git in `dir`, true on exit code 0, false otherwise
 fn git_ok(dir: &Path, args: &[&str]) -> Result<bool, Box<dyn Error>> {
     Ok(run(dir, args)?.status.success())

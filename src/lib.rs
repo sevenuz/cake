@@ -10,6 +10,7 @@ mod markdown;
 mod migrate;
 mod form;
 mod gantt;
+mod history;
 mod insights;
 mod out;
 mod selector;
@@ -58,6 +59,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
+    /// with --json: only these keys per item (id always), e.g. status,tags
+    #[arg(long, global = true, value_name = "KEYS")]
+    pub fields: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -81,9 +86,20 @@ pub struct SelectorArgs {
     #[arg(short, long, value_name = "IDS")]
     parents: Option<String>,
 
-    /// items with these tags, ~tag excludes
+    /// items with these tags, ~tag excludes, a/b either of them
     #[arg(short, long)]
     tags: Option<String>,
+
+    /// the top level, every item from the top down to ID and the direct
+    /// children of each (rules and goals that apply to ID); no ID: the top
+    /// level. Lists only the matches, without their children.
+    #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "")]
+    along: Option<String>,
+
+    /// items someone else changed after WHO last changed them (git history
+    /// of the store): me, ai (any agent), a person or an agent
+    #[arg(long, value_name = "WHO")]
+    new_for: Option<String>,
 
     /// created more than this long ago, e.g. 2d, 1w3h
     #[arg(short, long, value_name = "DURATION")]
@@ -188,10 +204,15 @@ impl SelectorArgs {
         }
         resolve_opt(store, &mut self.ids)?;
         resolve_opt(store, &mut self.children)?;
+        resolve_opt(store, &mut self.along)?;
         resolve_opt(store, &mut self.parents)
     }
 
-    fn selector(&self, ids: &Option<String>) -> Result<Selector, Box<dyn Error>> {
+    fn selector(&self, ids: &Option<String>, root: &Path, config: &Config) -> Result<Selector, Box<dyn Error>> {
+        let only = match &self.new_for {
+            Some(w) => Some(history::new_for(&history::changes(root, None)?, &history::Who::parse(config, root, w))),
+            None => None,
+        };
         Selector::new(
             ids,
             &self.children,
@@ -207,6 +228,8 @@ impl SelectorArgs {
         .with_filters(&self.search, &self.status, self.ready, self.blocked, &self.by)
         .map(|mut s| {
             s.childless = self.childless;
+            s.along = self.along.clone();
+            s.only = only;
             s.assignee = self.assignee.iter().flat_map(|a| a.split(',')).map(String::from).filter(|a| !a.is_empty()).collect();
             s.has = self.has_fields.clone();
             s.where_ = self.where_fields.iter().map(|kv| kv.split_once('=').map_or((kv.clone(), String::new()), |(k, v)| (k.trim().into(), v.trim().into()))).collect();
@@ -369,16 +392,14 @@ pub enum Commands {
         #[arg(short, long, value_name = "TEXT")]
         comment: Option<String>,
     },
-    /// the rule and goal notes that apply to an item (none: the whole
-    /// store's top level); agents read them before working on it
-    Rules {
-        /// item id
-        id: Option<String>,
-    },
     /// show an item, or any markdown file
     Show {
         /// item id or file path
         target: String,
+        /// the item's git diff since WHO last changed it (me, ai, a name;
+        /// default: you) or since a date (2026-11-20, today)
+        #[arg(long, value_name = "WHO|DATE", num_args = 0..=1, default_missing_value = "")]
+        diff: Option<String>,
     },
     /// list items as a tree; done and dropped only with -a, --status or ids
     #[command(visible_alias("ls"))]
@@ -562,13 +583,12 @@ impl Commands {
                     one(p)?;
                 }
             }
-            Commands::Show { target }
+            Commands::Show { target, .. }
                 if store.resolve(target).map_or(false, |t| store.get_item(&t).is_some() || store.is_archived(&t)) =>
             {
                 one(target)?
             }
             Commands::Rename { id, .. } => one(id)?,
-            Commands::Rules { id: Some(id) } => one(id)?,
             Commands::Mv { id, parent, .. } => {
                 one(id)?;
                 if let Some(p) = parent.as_mut().filter(|p| *p != "-") {
@@ -642,7 +662,7 @@ const BRIEF: &[&str] = &[
 ];
 
 fn print_report(store: &Store, report: commands::Report) {
-    let json = match report {
+    let mut json = match report {
         commands::Report::None => serde_json::json!({ "v": 1 }),
         commands::Report::Items(ids) => serde_json::json!({
             "v": 1,
@@ -667,6 +687,7 @@ fn print_report(store: &Store, report: commands::Report) {
         }
         commands::Report::Value(v) => serde_json::json!({ "v": 1, "value": v }),
     };
+    out::trim_items(&mut json);
     println!("{}", json);
 }
 
@@ -791,6 +812,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         Err(e) => e.exit(),
     };
     out::set_json(cli.json);
+    if let Some(f) = &cli.fields {
+        out::set_fields(f);
+    }
     if let Some(c) = cli.command.as_mut() {
         c.normalize();
     }
@@ -1068,7 +1092,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             commands::Report::Items(ids.clone())
         }
         Some(Commands::Remove { selector }) => {
-            commands::remove(debug, &mut &mut store, selector.selector(&selector.ids)?)?
+            commands::remove(debug, &mut &mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Start { selector }) => {
             if config.agent().is_some() {
@@ -1076,10 +1100,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     return Err(error::coded("waiting_for_review", msg));
                 }
             }
-            commands::start(debug, &mut &mut store, selector.selector(&selector.ids)?)?
+            commands::start(debug, &mut &mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Stop { selector }) => {
-            commands::stop(debug, &config, &mut store, selector.selector(&selector.ids)?)?
+            commands::stop(debug, &config, &mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Mv { id, parent: Some(parent), .. }) => commands::mv(debug, &mut store, id, parent)?,
         Some(Commands::Mv { id, to_store: Some(target), .. }) => commands::mv_to_store(
@@ -1100,7 +1124,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         Some(Commands::Archive { older, dry_run }) => commands::archive(debug, &mut store, older, *dry_run)?,
         Some(Commands::Set { to, selector, .. }) => {
-            let selector = selector.selector(&selector.ids)?;
+            let selector = selector.selector(&selector.ids, &root, &config)?;
             let name = if to == "drop" { "dropped" } else { to.as_str() };
             match Status::parse(name).map_err(error::invalid)? {
                 None => commands::to_note(&mut store, selector)?,
@@ -1114,9 +1138,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         Some(Commands::List { selector, long, all, archive, wide }) => {
             let all = &(*all || *archive);
-            let mut selector = selector.selector(&selector.ids)?;
+            let mut selector = selector.selector(&selector.ids, &root, &config)?;
+            if let Some(a) = selector.along.as_ref().filter(|a| !a.is_empty() && store.get_item(a).is_none()) {
+                return Err(error::coded("not_found", format!("{} is no item id.", a)));
+            }
             // a dir linked to a goal sees that goal's subtree
-            let scope = if *wide || cli.global || !selector.ids.is_empty() || !selector.parents.is_empty() {
+            let scope = if *wide || cli.global || !selector.ids.is_empty() || !selector.parents.is_empty() || selector.along.is_some() {
                 None
             } else {
                 default_parent(&root, &store)
@@ -1134,15 +1161,42 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     print_report(&store, commands::Report::Brief(vec![]));
                     return Ok(());
                 }
-            } else {
+            } else if selector.along.is_none() && selector.only.is_none() {
                 selector.rchildren = true;
             }
             commands::list(debug, &config, &mut store, selector, *long, *all, scope.as_deref())?
         }
         Some(Commands::Status {}) => commands::status(&config, &store)?,
         Some(Commands::Stats { period, all }) => commands::stats(&config, &store, period, *all)?,
-        Some(Commands::Show { target }) => commands::show(debug, &config, &store, target)?,
-        Some(Commands::Rules { id }) => commands::rules(&config, &store, id.as_deref())?,
+        Some(Commands::Show { target, diff: None }) => commands::show(debug, &config, &store, target)?,
+        Some(Commands::Show { target, diff: Some(since) }) => {
+            if store.get_item(target).is_none() {
+                return Err(error::coded("not_found", format!("{} is no item id.", target)));
+            }
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let since = if since.is_empty() {
+                history::Since::Who(history::Who::caller(&config, &root))
+            } else if let Ok(day) = util::parse_date(since) {
+                if day > today {
+                    return Err(error::invalid(format!("--diff {}: {} lies in the future", since, day)));
+                }
+                history::Since::Date(day)
+            } else {
+                history::Since::Who(history::Who::parse(&config, &root, since))
+            };
+            let path = store.item_json(target).and_then(|j| j["path"].as_str().map(String::from)).unwrap_or_default();
+            let rel = Path::new(&path).strip_prefix(&root).map(|p| p.to_string_lossy().to_string()).unwrap_or(path);
+            if !git::is_store_repo(&root) {
+                return Err(error::invalid("--diff needs the store's git history; this store has none."));
+            }
+            let diff = history::diff(&root, &rel, &since)?;
+            say!("{}", if diff.is_empty() { "no change since then" } else { diff.as_str() });
+            let mut item = store.item_json(target).unwrap_or_default();
+            if let Some(m) = item.as_object_mut() {
+                m.insert("diff".into(), diff.into());
+            }
+            commands::Report::Value(serde_json::json!({ "items": [item] }))
+        }
         Some(Commands::Init { parent }) => commands::init(debug, &config, cli.global, cli.store.is_some().then_some(root.as_path()), parent.as_deref(), &store)?,
         Some(Commands::Config {}) => commands::config(debug, &config)?,
         Some(Commands::Sync { .. }) => unreachable!("handled before loading the store"),

@@ -200,6 +200,8 @@ impl Config {
             ("inbox", "ls --status inbox"),
             ("check", "ls --status review"),
             ("ready", "ls --ready"),
+            // the rule and goal notes that apply to an item: rules [ID]
+            ("rules", "ls -l --status note -t rule/goal --along"),
             ("done", "set done"),
             ("drop", "set dropped"),
             ("do", "set task"),

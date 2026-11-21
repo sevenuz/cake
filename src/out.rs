@@ -45,3 +45,20 @@ pub fn debug(line: &str) {
         }
     }
 }
+
+static FIELDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// `--fields a,b`: only these keys per item in the JSON (id always)
+pub fn set_fields(keys: &str) {
+    let _ = FIELDS.set(keys.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect());
+}
+
+/// drops the keys `--fields` does not name from every item of `doc`
+pub fn trim_items(doc: &mut serde_json::Value) {
+    let Some(keys) = FIELDS.get() else { return };
+    if let Some(items) = doc.get_mut("items").and_then(|i| i.as_array_mut()) {
+        for item in items.iter_mut().filter_map(|i| i.as_object_mut()) {
+            item.retain(|k, _| k == "id" || keys.iter().any(|f| f == k));
+        }
+    }
+}

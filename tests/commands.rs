@@ -1042,8 +1042,68 @@ fn rules_lists_the_rule_and_goal_notes_on_the_way_up() {
     env.cake_ok(&d, &["add", "cite", "--note", "-t", "rule", "-p", "paper", "-m", "# cite every system"]);
     env.cake_ok(&d, &["add", "elsewhere", "--note", "-t", "rule", "-p", "other", "-m", "# not for the paper"]);
     env.cake_ok(&d, &["add", "fix", "--task", "-p", "paper", "-m", "# fix a claim"]);
-    assert_eq!(json_ids(&env, &d, &["rules", "fix"]), ["all", "paper", "cite"]);
-    assert_eq!(json_ids(&env, &d, &["rules"]), ["all", "other", "paper"], "without an id: the top level");
+    // the top level, the path down to fix and the children of each: other is
+    // a top-level goal, elsewhere sits off the path
+    let mut ids = json_ids(&env, &d, &["rules", "fix"]);
+    ids.sort();
+    assert_eq!(ids, ["all", "cite", "other", "paper"]);
+    let mut ids = json_ids(&env, &d, &["ls", "-t", "rule/goal", "--along", "fix"]);
+    ids.sort();
+    assert_eq!(ids, ["all", "cite", "other", "paper"], "matches only, no children");
+    assert_eq!(json_ids(&env, &d, &["ls", "-t", "rule/goal", "-p", "other"]), ["elsewhere"], "either tag");
+    let mut ids = json_ids(&env, &d, &["rules"]);
+    ids.sort();
+    assert_eq!(ids, ["all", "other", "paper"], "without an id: the top level");
     assert!(env.cake_ok(&d, &["rules", "fi"]).contains("cite every system"), "a prefix, plain text");
     assert!(env.cake_err(&d, &["rules", "nope"]).contains("nope"));
+}
+
+#[test]
+fn fields_trim_the_json_to_the_named_keys() {
+    let env = Env::new();
+    let d = env.plain_store();
+    env.cake_ok(&d, &["add", "one", "--task", "-t", "x", "-m", "# one"]);
+    let v = json_value(&env, &d, &["ls", "--fields", "status,tags"]);
+    let item = v["items"][0].as_object().unwrap();
+    let mut keys: Vec<&str> = item.keys().map(|k| k.as_str()).collect();
+    keys.sort();
+    assert_eq!(keys, ["id", "status", "tags"]);
+}
+
+#[test]
+fn new_for_and_diff_come_from_the_store_history() {
+    let env = Env::new();
+    let d = env.repo("a");
+    env.cake_ok(&d, &["init"]);
+    let agent = [("AI_AGENT", "bot")];
+    let ok = |args: &[&str], envs: &[(&str, &str)]| {
+        let out = env.cake_env(&d, args, envs);
+        assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    ok(&["add", "mine", "--task", "-m", "# mine"], &agent);
+    ok(&["add", "quiet", "--task", "-m", "# quiet"], &agent);
+    ok(&["add", "users", "--task", "-m", "# users"], &[]);
+    ok(&["edit", "mine", "--comment", "please rename"], &[]);
+    let ids = |who: &str| -> Vec<String> {
+        let v: serde_json::Value = serde_json::from_str(&ok(&["ls", "--new-for", who, "--json"], &[])).unwrap();
+        let mut ids: Vec<String> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids("bot"), ["mine"], "the user commented after the agent's change");
+    assert_eq!(ids("ai"), ["mine"]);
+    assert!(ids("me").is_empty(), "the user changed nothing after the user");
+    ok(&["edit", "users", "--prio", "2"], &agent);
+    assert_eq!(ids("me"), ["users"]);
+    // the agent's diff since its last change shows the comment
+    let v: serde_json::Value = serde_json::from_str(&ok(&["show", "mine", "--diff", "--json"], &agent)).unwrap();
+    let diff = v["items"][0]["diff"].as_str().unwrap();
+    assert!(diff.contains("+") && diff.contains("please rename"), "{}", diff);
+    let v: serde_json::Value = serde_json::from_str(&ok(&["show", "quiet", "--diff", "--json"], &agent)).unwrap();
+    assert_eq!(v["items"][0]["diff"], "", "nothing since the agent's change");
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let v: serde_json::Value = serde_json::from_str(&ok(&["show", "quiet", "--diff", &today, "--json"], &[])).unwrap();
+    assert!(v["items"][0]["diff"].as_str().unwrap().contains("+# quiet"), "since the start of today: the whole new file");
+    assert!(env.cake_err(&d, &["show", "quiet", "--diff", "+3d"]).contains("future"));
 }

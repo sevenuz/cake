@@ -2,6 +2,7 @@ use crate::error;
 use crate::item::Status;
 use crate::store::{Store, MAX_DEPTH};
 use crate::util;
+use std::collections::HashSet;
 use std::error::Error;
 
 // default filter
@@ -11,7 +12,14 @@ pub struct Selector {
     pub children: Vec<String>,
     pub parents: Vec<String>,
     pub tags: Vec<String>,
+    /// `-t rule/goal`: each group needs one of its tags
+    pub any_tags: Vec<Vec<String>>,
     pub exclude_tags: Vec<String>,
+    /// `--along ID`: the top level, every item from the top down to ID and
+    /// the direct children of each; "" only the top level
+    pub along: Option<String>,
+    /// only these ids, e.g. from `--new-for` (the store's history)
+    pub only: Option<HashSet<String>>,
     pub before: Option<i64>, // time in seconds relative to now
     pub after: Option<i64>,  // time in seconds relative to now
     pub started: bool,
@@ -46,12 +54,21 @@ impl Selector {
         recursive: &u8,
         or: &bool,
     ) -> Result<Selector, Box<dyn Error>> {
+        let exclude_tags = util::split_comma_exclude_tags(tags.to_owned().unwrap_or("".to_string()));
+        let (any_tags, tags): (Vec<String>, Vec<String>) =
+            util::split_comma_tags(tags.to_owned().unwrap_or("".to_string())).into_iter().partition(|t| t.contains('/'));
         Ok(Selector {
             ids: util::split_comma_cleanup(ids.to_owned().unwrap_or("".to_string())),
             children: util::split_comma_cleanup(children.to_owned().unwrap_or("".to_string())),
             parents: util::split_comma_cleanup(parents.to_owned().unwrap_or("".to_string())),
-            tags: util::split_comma_tags(tags.to_owned().unwrap_or("".to_string())),
-            exclude_tags: util::split_comma_exclude_tags(tags.to_owned().unwrap_or("".to_string())),
+            tags,
+            any_tags: any_tags
+                .iter()
+                .map(|g| g.split('/').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+                .collect(),
+            along: None,
+            only: None,
+            exclude_tags,
             before: util::parse_time(&before.to_owned().unwrap_or("".to_string()))?,
             after: util::parse_time(&after.to_owned().unwrap_or("".to_string()))?,
             started: *started,
@@ -98,6 +115,9 @@ impl Selector {
             && self.children.is_empty()
             && self.parents.is_empty()
             && self.tags.is_empty()
+            && self.any_tags.is_empty()
+            && self.along.is_none()
+            && self.only.is_none()
             && self.before.is_none()
             && self.after.is_none()
             && !self.started
@@ -141,6 +161,16 @@ impl Selector {
         list("children", &self.children);
         list("parents", &self.parents);
         list("tags", &self.tags);
+        let any: Vec<String> = self.any_tags.iter().map(|g| g.join("/")).collect();
+        list("any-tags", &any);
+        let along: Vec<String> = self.along.iter().map(|a| if a.is_empty() { "(top level)".into() } else { a.clone() }).collect();
+        list("along", &along);
+        let mut only: Vec<String> = self.only.iter().flatten().cloned().collect();
+        only.sort();
+        if self.only.as_ref().is_some_and(|o| o.is_empty()) {
+            only.push("(nothing)".into());
+        }
+        list("new-for", &only);
         list("not-tags", &self.exclude_tags);
         list("assignee", &self.assignee);
         list("has", &self.has);
@@ -164,11 +194,12 @@ impl Selector {
 
     pub fn get(&self, store: &Store, recursive: bool) -> Vec<String> {
         crate::out::debug(&format!("selector: {}", self.describe()));
+        let along = self.along.as_deref().map(|id| along(store, id));
         let mut r;
         if self.or {
-            r = self.get_or(store);
+            r = self.get_or(store, along.as_ref());
         } else {
-            r = self.get_and(store);
+            r = self.get_and(store, along.as_ref());
         }
         // the ItemView is not used, only the path to collect recursivly ids
         if recursive {
@@ -196,7 +227,7 @@ impl Selector {
             .collect::<Vec<String>>()
     }
 
-    fn get_or(&self, store: &Store) -> Vec<String> {
+    fn get_or(&self, store: &Store, along: Option<&HashSet<String>>) -> Vec<String> {
         let keys = store.get().keys().cloned().collect::<Vec<String>>();
         let keys = keys
             .iter()
@@ -207,6 +238,9 @@ impl Selector {
                     || util::contains_element(item.children(), &self.children)
                     || util::contains_element(item.parents(), &self.parents)
                     || util::contains_element(item.tags(), &self.tags)
+                    || self.any_tags.iter().any(|g| util::contains_element(item.tags(), g))
+                    || along.is_some_and(|a| a.contains(key.as_str()))
+                    || self.only.as_ref().is_some_and(|o| o.contains(key.as_str()))
                     || self.before.is_some() && item.timestamp() < self.before.unwrap()
                     || self.after.is_some() && item.timestamp() > self.after.unwrap()
                     || item.is_started() && self.started
@@ -226,7 +260,7 @@ impl Selector {
         keys
     }
 
-    fn get_and(&self, store: &Store) -> Vec<String> {
+    fn get_and(&self, store: &Store, along: Option<&HashSet<String>>) -> Vec<String> {
         let keys = store.get().keys().cloned().collect::<Vec<String>>();
         let keys = keys
             .iter()
@@ -237,6 +271,9 @@ impl Selector {
                         || util::is_subset(&self.children, item.children()))
                     && (self.parents.is_empty() || util::is_subset(&self.parents, item.parents()))
                     && (self.tags.is_empty() || util::is_subset(&self.tags, item.tags()))
+                    && self.any_tags.iter().all(|g| util::contains_element(item.tags(), g))
+                    && along.is_none_or(|a| a.contains(key.as_str()))
+                    && self.only.as_ref().is_none_or(|o| o.contains(key.as_str()))
                     && (self.before.is_none() || item.timestamp() < self.before.unwrap())
                     && (self.after.is_none() || item.timestamp() > self.after.unwrap())
                     && (!self.started || item.is_started())
@@ -255,6 +292,22 @@ impl Selector {
             .collect::<Vec<_>>();
         keys
     }
+}
+
+/// `--along`: the top level, the path from the top down to `id` and the
+/// direct children of every item on it
+fn along(store: &Store, id: &str) -> HashSet<String> {
+    let mut set: HashSet<String> = store.get().values().filter(|i| i.parents().is_empty()).map(|i| i.id().clone()).collect();
+    let mut cur = (!id.is_empty()).then(|| id.to_string());
+    let mut path = HashSet::new();
+    // a parent loop ends the walk where it comes back
+    while let Some(c) = cur.filter(|c| path.insert(c.clone())) {
+        let Some(item) = store.get_item(&c) else { break };
+        set.insert(c.clone());
+        set.extend(item.children().iter().cloned());
+        cur = item.parents().first().cloned();
+    }
+    set
 }
 
 /// the free field `key` is `value` (compared as text), or a list holding it
