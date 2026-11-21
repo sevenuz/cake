@@ -13,18 +13,30 @@
 //! (strings and assignments allowed); a missing field counts as 0.
 
 use evalexpr::{
-    build_operator_tree, Context, ContextWithMutableVariables, DefaultNumericTypes, HashMapContext, Value as Ev,
+    build_operator_tree, Context, ContextWithMutableVariables, DefaultNumericTypes, EvalexprResult, HashMapContext,
+    Value as Ev,
 };
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
 use std::collections::BTreeMap;
 
+/// the type of a free field; another name fails when the config is read
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldType {
+    Number,
+    List,
+    Date,
+    Duration,
+    Text,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct FieldDef {
-    /// number, list, date, duration or text (the default)
+    /// without one a value is a number or bool if it reads as one, else text
     #[serde(rename = "type")]
-    pub kind: Option<String>,
+    pub kind: Option<FieldType>,
     /// a formula; the field is computed, never stored
     pub derive: Option<String>,
 }
@@ -37,30 +49,49 @@ pub fn typed(defs: &Defs, key: &str, raw: &str) -> Result<Value, String> {
     if def.is_some_and(|d| d.derive.is_some()) {
         return Err(format!("'{}' is derived (store config fields), not set", key));
     }
-    Ok(match def.and_then(|d| d.kind.as_deref()) {
-        Some("number") => match crate::item::field_value(raw) {
+    Ok(match def.and_then(|d| d.kind) {
+        Some(FieldType::Number) => match crate::item::field_value(raw) {
             v @ Value::Number(_) => v,
             _ => return Err(format!("'{}' is a number, not '{}'", key, raw)),
         },
-        Some("date") => Value::String(crate::util::parse_date(raw).map_err(|e| format!("'{}': {}", key, e))?),
-        Some("duration") => {
+        Some(FieldType::Date) => Value::String(crate::util::parse_date(raw).map_err(|e| format!("'{}': {}", key, e))?),
+        Some(FieldType::Duration) => {
             let s = crate::util::parse_duration(raw).map_err(|_| format!("'{}' is a duration like 2h30m", key))?;
             Value::String(crate::util::timestamp_to_hms(s))
         }
-        Some("text") => Value::String(raw.to_string()),
-        Some("list") => crate::item::field_value(raw),
-        Some(other) => return Err(format!("'{}' has the unknown type '{}' (number, list, date, duration, text)", key, other)),
-        None => crate::item::field_value(raw),
+        Some(FieldType::Text) => Value::String(raw.to_string()),
+        Some(FieldType::List) | None => crate::item::field_value(raw),
     })
 }
 
 /// true if `key` holds a list: by its type, else by its current value
 pub fn is_list(defs: &Defs, key: &str, current: Option<&Value>) -> bool {
-    match defs.get(key).and_then(|d| d.kind.as_deref()) {
-        Some("list") => true,
-        Some(_) => false,
+    match defs.get(key).and_then(|d| d.kind) {
+        Some(t) => t == FieldType::List,
         None => matches!(current, Some(Value::Sequence(_))),
     }
+}
+
+/// a scalar as text (strings, numbers, bools), None for lists, maps and null
+pub fn text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// evaluates `formula` in `ctx`; variables it uses that are not set are
+/// set to 0 first
+fn eval(formula: &str, ctx: &mut HashMapContext<DefaultNumericTypes>) -> EvalexprResult<Ev<DefaultNumericTypes>> {
+    let tree = build_operator_tree::<DefaultNumericTypes>(formula)?;
+    let missing: Vec<String> =
+        tree.iter_variable_identifiers().filter(|v| ctx.get_value(v).is_none()).map(String::from).collect();
+    for v in missing {
+        let _ = ctx.set_value(v, Ev::Int(0));
+    }
+    tree.eval_with_context_mut(ctx)
 }
 
 fn to_ev(v: &Value) -> Option<Ev<DefaultNumericTypes>> {
@@ -106,15 +137,7 @@ pub fn derive(defs: &Defs, fields: &Mapping) -> (BTreeMap<String, serde_json::Va
         let mut next = BTreeMap::new();
         errors.clear();
         for (key, formula) in &derived {
-            let result = build_operator_tree::<DefaultNumericTypes>(formula).and_then(|tree| {
-                let missing: Vec<String> =
-                    tree.iter_variable_identifiers().filter(|v| ctx.get_value(v).is_none()).map(String::from).collect();
-                for v in missing {
-                    let _ = ctx.set_value(v, Ev::Int(0));
-                }
-                tree.eval_with_context_mut(&mut ctx)
-            });
-            match result {
+            match eval(formula, &mut ctx) {
                 Ok(v) => {
                     let _ = ctx.set_value((*key).clone(), v.clone());
                     next.insert((*key).clone(), v);
@@ -167,18 +190,7 @@ pub fn eval_all(named: &[(String, String)], vars: &serde_json::Map<String, serde
     }
     let mut out = vec![];
     for (name, formula) in named {
-        let v = build_operator_tree::<DefaultNumericTypes>(formula)
-            .and_then(|tree| {
-                let missing: Vec<String> =
-                    tree.iter_variable_identifiers().filter(|v| ctx.get_value(v).is_none()).map(String::from).collect();
-                for v in missing {
-                    let _ = ctx.set_value(v, Ev::Int(0));
-                }
-                tree.eval_with_context_mut(&mut ctx)
-            })
-            .ok()
-            .and_then(|v| number(&v))
-            .unwrap_or(0.0);
+        let v = eval(formula, &mut ctx).ok().and_then(|v| number(&v)).unwrap_or(0.0);
         let _ = ctx.set_value(name.clone(), Ev::Float(v));
         out.push(v);
     }
@@ -227,5 +239,11 @@ mod tests {
         assert!(typed(&d, "due2", "2026-12-01").is_ok());
         assert!(typed(&d, "w", "1").is_err());
         assert_eq!(typed(&d, "free", "true").unwrap(), Value::Bool(true));
+    }
+
+    #[test]
+    fn an_unknown_type_fails_when_read() {
+        assert!(deser_hjson::from_str::<Defs>(r#"{ n: { type: "numbr" } }"#).is_err());
+        assert!(is_list(&defs(r#"{ l: { type: "list" } }"#), "l", None));
     }
 }

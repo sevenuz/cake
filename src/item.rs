@@ -148,10 +148,7 @@ fn list(v: &[String], f: fn(&str) -> String) -> String {
 fn take_str(m: &mut Mapping, key: &str) -> Result<Option<String>, ParseError> {
     match m.shift_remove(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s)),
-        Some(Value::Number(n)) => Ok(Some(n.to_string())),
-        Some(Value::Bool(b)) => Ok(Some(b.to_string())),
-        Some(_) => Err(err(format!("'{}' must be a string", key))),
+        Some(v) => crate::fields::text(&v).map(Some).ok_or_else(|| err(format!("'{}' must be a string", key))),
     }
 }
 

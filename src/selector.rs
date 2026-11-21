@@ -290,12 +290,7 @@ fn along(store: &Store, id: &str) -> HashSet<String> {
 /// the free field `key` is `value` (compared as text), or a list holding it
 fn field_is(item: &Item, key: &str, value: &str) -> bool {
     use serde_yaml_ng::Value;
-    let text = |v: &Value| match v {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        _ => String::new(),
-    };
+    let text = |v: &Value| crate::fields::text(v).unwrap_or_default();
     match item.field(key) {
         Some(Value::Sequence(l)) => l.iter().any(|x| text(x) == value),
         Some(v) => text(v) == value,
