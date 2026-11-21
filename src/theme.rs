@@ -75,7 +75,7 @@ impl Default for Raw {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub heading: Color,
     pub bold: Color,
@@ -108,45 +108,38 @@ pub fn init() -> Result<(), Box<dyn Error>> {
             Raw::default()
         }
     };
-    let theme = Theme {
-        heading: parse("heading", &raw.heading)?,
-        bold: parse("bold", &raw.bold)?,
-        code: parse("code", &raw.code)?,
-        quote: parse("quote", &raw.quote)?,
-        dim: parse("dim", &raw.dim)?,
-        running: parse("running", &raw.running)?,
-        doing: parse("doing", &raw.doing)?,
-        question: parse("question", &raw.question)?,
-        hint: parse("hint", &raw.hint)?,
-        mine: parse("mine", &raw.mine)?,
-        tag: parse("tag", &raw.tag)?,
-        ok: parse("ok", &raw.ok)?,
-        error: parse("error", &raw.error)?,
-    };
-    let _ = THEME.set(theme);
+    let _ = THEME.set(Theme::try_from(&raw)?);
     Ok(())
 }
 
-pub fn t() -> Theme {
-    *THEME.get_or_init(|| {
-        let raw = Raw::default();
-        Theme {
-            heading: parse("", &raw.heading).unwrap(),
-            bold: parse("", &raw.bold).unwrap(),
-            code: parse("", &raw.code).unwrap(),
-            quote: parse("", &raw.quote).unwrap(),
-            dim: parse("", &raw.dim).unwrap(),
-            running: parse("", &raw.running).unwrap(),
-            doing: parse("", &raw.doing).unwrap(),
-            question: parse("", &raw.question).unwrap(),
-            hint: parse("", &raw.hint).unwrap(),
-            mine: parse("", &raw.mine).unwrap(),
-            tag: parse("", &raw.tag).unwrap(),
-            ok: parse("", &raw.ok).unwrap(),
-            error: parse("", &raw.error).unwrap(),
-        }
-    })
+/// the colors of the file, the first bad one named
+impl TryFrom<&Raw> for Theme {
+    type Error = Box<dyn Error>;
+
+    fn try_from(raw: &Raw) -> Result<Theme, Box<dyn Error>> {
+        Ok(Theme {
+            heading: parse("heading", &raw.heading)?,
+            bold: parse("bold", &raw.bold)?,
+            code: parse("code", &raw.code)?,
+            quote: parse("quote", &raw.quote)?,
+            dim: parse("dim", &raw.dim)?,
+            running: parse("running", &raw.running)?,
+            doing: parse("doing", &raw.doing)?,
+            question: parse("question", &raw.question)?,
+            hint: parse("hint", &raw.hint)?,
+            mine: parse("mine", &raw.mine)?,
+            tag: parse("tag", &raw.tag)?,
+            ok: parse("ok", &raw.ok)?,
+            error: parse("error", &raw.error)?,
+        })
+    }
 }
+
+/// the theme of `init`, the defaults without it (tests)
+pub fn t() -> Theme {
+    *THEME.get_or_init(|| Theme::try_from(&Raw::default()).expect("the default colors parse"))
+}
+
 
 fn term(c: Color) -> Term {
     match c {
@@ -209,7 +202,7 @@ mod tests {
     #[test]
     fn default_theme_parses_and_bad_colors_are_named() {
         let raw: Raw = deser_hjson::from_str(DEFAULT).unwrap();
-        assert_eq!(raw.error, Raw::default().error, "DEFAULT and Default agree");
+        assert_eq!(Theme::try_from(&raw).unwrap(), Theme::try_from(&Raw::default()).unwrap(), "DEFAULT and Default agree");
         assert_eq!(parse("heading", &raw.heading).unwrap(), Color::Rgb(0xb8, 0xbb, 0x26));
         assert_eq!(parse("dim", "darkgray").unwrap(), Color::DarkGray);
         assert_eq!(parse("dim", "42").unwrap(), Color::Indexed(42));
