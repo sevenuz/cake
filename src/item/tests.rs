@@ -128,3 +128,54 @@ fn title_and_json_fields() {
     let note = Item::new("n".into(), vec![], None, vec![]);
     assert!(note.to_json()["status"].is_null());
 }
+
+#[test]
+fn written_header_bytes_stay_the_same() {
+    let item = Item::from_markdown(
+        "---\nid: k3f9a2\nstatus: review\ntags: [cake, \"two words\", -dash]\nparent: \"[[p0x7qe]]\"\nblocked_by: [\"[[m2k8zz]]\", \"[[a b]]\"]\n\
+         created: 2026-10-22T09:12:00+02:00\nby: jul\ncommits: [abc123]\nsessions: [s-1, \"s 2\"]\n\
+         closed: 2026-10-23T18:00:00+02:00\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\n\
+         priority: 2\nestimate: 2h30m\ntime:\n  - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00\n\
+         custom: kept\nlist: [1, two]\nnested: {a: 1}\n---\n# Title\n\nbody\n",
+        "x",
+        0,
+    )
+    .unwrap();
+    let t = |s: &str| crate::util::format_timestamp(crate::util::parse_timestamp(s).unwrap());
+    let want = format!(
+        "---\nid: k3f9a2\nstatus: review\ntags: [cake, \"two words\", \"-dash\"]\nparent: \"[[p0x7qe]]\"\n\
+         blocked_by: [\"[[m2k8zz]]\", \"[[a b]]\"]\ncreated: {}\nby: jul\ncommits: [abc123]\nsessions: [s-1, \"s 2\"]\n\
+         closed: {}\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\npriority: 2\n\
+         estimate: 2h30m\ntime:\n  - {}/{}\ncustom: kept\nlist:\n- 1\n- two\nnested:\n  a: 1\n---\n# Title\n\nbody\n",
+        t("2026-10-22T09:12:00+02:00"),
+        t("2026-10-23T18:00:00+02:00"),
+        t("2026-10-22T09:15:00+02:00"),
+        t("2026-10-22T10:40:00+02:00"),
+    );
+    assert_eq!(item.to_markdown(), want);
+    let note = Item::from_markdown("---\nid: n\ncreated: 2026-10-22T09:12:00+02:00\n---\n", "x", 0).unwrap();
+    assert_eq!(note.to_markdown(), format!("---\nid: n\ncreated: {}\n---\n", t("2026-10-22T09:12:00+02:00")));
+}
+
+#[test]
+fn header_values_are_read_leniently() {
+    let item = Item::from_markdown(
+        "---\nid: 123\nby: true\nowner: 7\ntags: \"a, b ,c\"\nsessions: [1, x]\ncommits: abc, def\n\
+         blocked_by: \"[[x]], y\"\ndue: 2026-10-30\nparent: \"[[p]]\"\nestimate: 90\n---\n",
+        "stem",
+        5,
+    )
+    .unwrap();
+    assert_eq!(item.id(), "123");
+    assert_eq!(item.by().map(String::as_str), Some("true"));
+    assert_eq!(item.owner().map(String::as_str), Some("7"));
+    assert_eq!(item.tags(), &["a", "b", "c"]);
+    assert_eq!(item.sessions(), &["1", "x"]);
+    assert_eq!(item.commits(), &["abc", "def"]);
+    assert_eq!(item.blocked_by(), &["x", "y"]);
+    assert_eq!(item.parent(), Some("p"));
+    assert_eq!(item.timestamp(), 5, "no created: the fallback");
+    assert!(Item::from_markdown("---\npriority: high\n---\n", "x", 0).is_err());
+    assert!(Item::from_markdown("---\ntags: {a: 1}\n---\n", "x", 0).is_err());
+    assert!(Item::from_markdown("---\nid: [a]\n---\n", "x", 0).is_err());
+}
