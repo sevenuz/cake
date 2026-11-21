@@ -62,3 +62,53 @@ pub fn trim_items(doc: &mut serde_json::Value) {
         }
     }
 }
+
+/// prints an error from `run`: json on stdout with `--json`, else text on stderr
+pub fn print_error(e: &(dyn std::error::Error + 'static)) {
+    if json() {
+        let json = serde_json::json!({
+            "v": 1,
+            "error": { "code": crate::error::code(e), "message": e.to_string() },
+        });
+        println!("{}", json);
+    } else {
+        use ratatui::crossterm::style::Stylize;
+        eprintln!("That wasn't working o.0 \n {}", e.to_string().red().italic());
+    }
+}
+
+/// fields of ls/ready --json without -l
+const BRIEF: &[&str] = &[
+    "id", "title", "status", "tags", "parent", "children", "blocked_by", "blocks", "ready", "score", "due",
+    "deadline", "priority", "estimate", "running", "by", "assignee", "owner",
+];
+
+pub fn print_report(store: &crate::store::Store, report: crate::commands::Report) {
+    let mut json = match report {
+        crate::commands::Report::None => serde_json::json!({ "v": 1 }),
+        crate::commands::Report::Items(ids) => serde_json::json!({
+            "v": 1,
+            "items": ids.iter().filter_map(|id| store.item_json(id)).collect::<Vec<_>>(),
+        }),
+        // ls and ready: what an agent needs to choose, -l or show for the rest
+        crate::commands::Report::Brief(ids) => serde_json::json!({
+            "v": 1,
+            "items": ids
+                .iter()
+                .filter_map(|id| store.item_json(id))
+                .map(|mut i| {
+                    i.as_object_mut().unwrap().retain(|k, _| BRIEF.contains(&k.as_str()));
+                    i
+                })
+                .collect::<Vec<_>>(),
+        }),
+        crate::commands::Report::Removed(ids) => serde_json::json!({ "v": 1, "removed": ids }),
+        crate::commands::Report::Value(serde_json::Value::Object(mut m)) => {
+            m.insert("v".into(), 1.into());
+            serde_json::Value::Object(m)
+        }
+        crate::commands::Report::Value(v) => serde_json::json!({ "v": 1, "value": v }),
+    };
+    trim_items(&mut json);
+    println!("{}", json);
+}
