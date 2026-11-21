@@ -83,31 +83,39 @@ const BRIEF: &[&str] = &[
     "deadline", "priority", "estimate", "running", "by", "assignee", "owner",
 ];
 
-pub fn print_report(store: &crate::store::Store, report: crate::commands::Report) {
+/// prints the JSON document of `report`; items come from `store` (sync
+/// reports none and loads no store)
+pub fn report(report: crate::commands::Report, store: Option<&crate::store::Store>) {
+    use crate::commands::Report;
+    let item = |id: &String| store.and_then(|s| s.item_json(id));
     let mut json = match report {
-        crate::commands::Report::None => serde_json::json!({ "v": 1 }),
-        crate::commands::Report::Items(ids) => serde_json::json!({
-            "v": 1,
-            "items": ids.iter().filter_map(|id| store.item_json(id)).collect::<Vec<_>>(),
-        }),
+        Report::None => serde_json::json!({ "v": 1 }),
+        Report::Items(ids) => serde_json::json!({ "v": 1, "items": ids.iter().filter_map(item).collect::<Vec<_>>() }),
+        Report::ItemWith(id, extra) => {
+            let mut i = item(&id).unwrap_or_default();
+            if let Some(m) = i.as_object_mut() {
+                m.extend(extra);
+            }
+            serde_json::json!({ "v": 1, "items": [i] })
+        }
         // ls and ready: what an agent needs to choose, -l or show for the rest
-        crate::commands::Report::Brief(ids) => serde_json::json!({
+        Report::Brief(ids) => serde_json::json!({
             "v": 1,
             "items": ids
                 .iter()
-                .filter_map(|id| store.item_json(id))
+                .filter_map(item)
                 .map(|mut i| {
                     i.as_object_mut().unwrap().retain(|k, _| BRIEF.contains(&k.as_str()));
                     i
                 })
                 .collect::<Vec<_>>(),
         }),
-        crate::commands::Report::Removed(ids) => serde_json::json!({ "v": 1, "removed": ids }),
-        crate::commands::Report::Value(serde_json::Value::Object(mut m)) => {
+        Report::Removed(ids) => serde_json::json!({ "v": 1, "removed": ids }),
+        Report::Value(serde_json::Value::Object(mut m)) => {
             m.insert("v".into(), 1.into());
             serde_json::Value::Object(m)
         }
-        crate::commands::Report::Value(v) => serde_json::json!({ "v": 1, "value": v }),
+        Report::Value(v) => serde_json::json!({ "v": 1, "value": v }),
     };
     trim_items(&mut json);
     println!("{}", json);

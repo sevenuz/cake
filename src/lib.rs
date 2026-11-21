@@ -82,21 +82,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
     let inputs = read_inputs(&cli, &ctx)?;
     let mut command = cli.command;
-    // before loading: conflicted items may not parse
-    if let Some(Commands::Sync { publish, cont, abort }) = &command {
-        let _lock = util::lock(&ctx.root, true)?;
-        let report = commands::sync(&config, &ctx.root, publish, *cont, *abort)?;
-        if out::json() {
-            out::print_report(&Store::new_except(&ctx.root, &[])?, report);
+    let (report, store) = match &mut command {
+        // before loading: conflicted items may not parse
+        Some(Commands::Sync { publish, cont, abort }) => {
+            let _lock = util::lock(&ctx.root, true)?;
+            (commands::sync(&config, &ctx.root, publish, *cont, *abort)?, None)
         }
-        return Ok(());
-    }
-    let mut session = StoreSession::open(&config, &ctx.root, command.as_ref().is_some_and(Commands::writes))?;
-    resolve_ids(&mut session.store, command.as_mut())?;
-    let report = dispatch(&ctx, &mut session.store, command.as_ref(), inputs)?;
-    let store = session.finish(&ctx.commit_message())?;
+        command => {
+            let mut session = StoreSession::open(&config, &ctx.root, command.as_ref().is_some_and(|c| c.writes()))?;
+            resolve_ids(&mut session.store, command.as_mut())?;
+            let report = dispatch(&ctx, &mut session.store, command.as_ref(), inputs)?;
+            (report, Some(session.finish(&ctx.commit_message())?))
+        }
+    };
     if out::json() {
-        out::print_report(&store, report);
+        out::report(report, store.as_ref());
     }
     Ok(())
 }

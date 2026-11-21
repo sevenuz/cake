@@ -46,6 +46,8 @@ pub enum Report {
     Items(Vec<String>),
     /// like Items, without body
     Brief(Vec<String>),
+    /// one item with more keys, e.g. its diff
+    ItemWith(String, serde_json::Map<String, serde_json::Value>),
     /// ids of removed items
     Removed(Vec<String>),
     Value(serde_json::Value),
@@ -886,11 +888,8 @@ pub fn show_diff(config: &Config, store: &Store, target: &str, since: &str) -> R
     }
     let diff = history::diff(root, &rel, &since)?;
     say!("{}", if diff.is_empty() { "no change since then" } else { diff.as_str() });
-    let mut item = store.item_json(target).unwrap_or_default();
-    if let Some(m) = item.as_object_mut() {
-        m.insert("diff".into(), diff.into());
-    }
-    Ok(Report::Value(serde_json::json!({ "items": [item] })))
+    let extra = serde_json::Map::from_iter([("diff".to_string(), diff.into())]);
+    Ok(Report::ItemWith(target.to_string(), extra))
 }
 
 /// Creates the store `.cake` of the current dir, or with `global` of the
