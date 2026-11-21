@@ -6,46 +6,78 @@ use clap::CommandFactory;
 use std::collections::BTreeMap;
 use std::env::current_dir;
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-/// store root before parsing, from --store, -g, CAKE_STORE or the current dir
-pub fn guess_root(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
-    let mut it = args.iter().skip(1);
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--store" => return Ok(util::store_dir(&it.next().map(PathBuf::from).unwrap_or_default())),
-            "-g" | "--global" => return util::global_store(),
-            _ if a.starts_with("--store=") => return Ok(util::store_dir(Path::new(&a[8..]))),
-            _ if !a.starts_with('-') => break,
-            _ => (),
+/// the global flags, read before clap parses: output flags for errors and
+/// debug lines that come first, the store for its aliases, and where the
+/// command is
+#[derive(Debug, Default, PartialEq)]
+pub struct Pre {
+    pub json: bool,
+    pub debug: bool,
+    pub store: Option<PathBuf>,
+    pub global: bool,
+    /// index of the command (or alias) in the arguments
+    pub cmd: Option<usize>,
+}
+
+/// global options that take a value as the next argument
+const VALUE_FLAGS: &[&str] = &["--store", "--fields"];
+
+impl Pre {
+    pub fn parse(args: &[String]) -> Pre {
+        let mut pre = Pre { json: args.iter().any(|a| a == "--json"), ..Pre::default() };
+        let mut i = 1;
+        while i < args.len() {
+            let a = args[i].as_str();
+            match a {
+                "--debug" => pre.debug = true,
+                "--global" => pre.global = true,
+                "--store" => pre.store = args.get(i + 1).map(PathBuf::from),
+                _ if a.starts_with("--store=") => pre.store = Some(PathBuf::from(&a["--store=".len()..])),
+                // -d, -dd, -g, -gd
+                _ if a.len() > 1 && a.starts_with('-') && !a.starts_with("--") && a[1..].chars().all(|c| c == 'd' || c == 'g') => {
+                    pre.debug |= a.contains('d');
+                    pre.global |= a.contains('g');
+                }
+                _ if !a.starts_with('-') => {
+                    pre.cmd = Some(i);
+                    break;
+                }
+                _ => (),
+            }
+            i += if VALUE_FLAGS.contains(&a) { 2 } else { 1 };
         }
+        pre
     }
-    match std::env::var("CAKE_STORE") {
-        Ok(s) if !s.is_empty() => Ok(util::store_dir(Path::new(&s))),
-        _ => Ok(util::find_store_how(&current_dir()?)?.0),
+
+    /// the store: --store, CAKE_STORE, -g, else found from the current dir;
+    /// and how it was found (for `-d`)
+    pub fn root(&self) -> Result<(PathBuf, String), Box<dyn Error>> {
+        if let Some(p) = &self.store {
+            return Ok((util::store_dir(p), "from --store".into()));
+        }
+        match std::env::var("CAKE_STORE") {
+            Ok(s) if !s.is_empty() => Ok((util::store_dir(s.as_ref()), "from CAKE_STORE".into())),
+            _ if self.global => Ok((util::global_store()?, "global (-g)".into())),
+            _ => util::find_store_how(&current_dir()?),
+        }
     }
 }
 
 /// an alias starting with `!` is a shell command (like git): its line
 /// and the remaining arguments, run with sh in the current directory
-pub fn shell(args: &[String], aliases: &BTreeMap<String, String>) -> Option<(String, Vec<String>)> {
-    let mut i = 1;
-    while i < args.len() && args[i].starts_with('-') {
-        i += if args[i] == "--store" { 2 } else { 1 };
-    }
-    let line = aliases.get(args.get(i)?)?.strip_prefix('!')?;
+pub fn shell(args: &[String], pre: &Pre, aliases: &BTreeMap<String, String>) -> Option<(String, Vec<String>)> {
+    let i = pre.cmd?;
+    let line = aliases.get(&args[i])?.strip_prefix('!')?;
     out::debug(&format!("alias {} = !{} → sh -c '{} \"$@\"' {}", args[i], line, line.trim(), args[i + 1..].join(" ")));
     Some((line.trim().to_string(), args[i + 1..].to_vec()))
 }
 
 /// replaces an alias in the command position with its command line, once,
 /// so an alias may override a built-in command: ls = "ls --status task"
-pub fn expand(args: &[String], aliases: &BTreeMap<String, String>) -> Result<Vec<String>, Box<dyn Error>> {
-    let mut i = 1;
-    while i < args.len() && args[i].starts_with('-') {
-        i += if args[i] == "--store" { 2 } else { 1 };
-    }
-    let Some(line) = args.get(i).and_then(|a| aliases.get(a)) else {
+pub fn expand(args: &[String], pre: &Pre, aliases: &BTreeMap<String, String>) -> Result<Vec<String>, Box<dyn Error>> {
+    let Some((i, line)) = pre.cmd.and_then(|i| Some((i, aliases.get(&args[i])?))) else {
         return Ok(args.to_vec());
     };
     let words = shlex::split(line).ok_or_else(|| error::invalid(format!("alias {}: bad quoting", args[i])))?;
@@ -86,16 +118,37 @@ mod tests {
         let aliases: BTreeMap<String, String> =
             [("review".to_string(), "ls -t review -s 'two words'".to_string())].into();
         assert_eq!(
-            expand(&s(&["cake", "--json", "--store", "x", "review", "-p", "a"]), &aliases).unwrap(),
+            expand_args(&s(&["cake", "--json", "--store", "x", "review", "-p", "a"]), &aliases),
             s(&["cake", "--json", "--store", "x", "ls", "-t", "review", "-s", "two words", "-p", "a"])
         );
-        assert_eq!(expand(&s(&["cake", "ls", "review"]), &aliases).unwrap(), s(&["cake", "ls", "review"]));
+        assert_eq!(expand_args(&s(&["cake", "ls", "review"]), &aliases), s(&["cake", "ls", "review"]));
         let own_ls: BTreeMap<String, String> = [("ls".to_string(), "ls --status task".to_string())].into();
         assert_eq!(
-            expand(&s(&["cake", "ls", "-t", "x"]), &own_ls).unwrap(),
+            expand_args(&s(&["cake", "ls", "-t", "x"]), &own_ls),
             s(&["cake", "ls", "--status", "task", "-t", "x"]),
             "an alias may override a built-in, expanded once"
         );
+    }
+
+    fn expand_args(args: &[String], aliases: &BTreeMap<String, String>) -> Vec<String> {
+        expand(args, &Pre::parse(args), aliases).unwrap()
+    }
+
+    #[test]
+    fn values_of_global_options_are_no_command() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let aliases: BTreeMap<String, String> = [("ready".to_string(), "ls --ready".to_string())].into();
+        assert_eq!(
+            expand_args(&s(&["cake", "--fields", "status", "ready"]), &aliases),
+            s(&["cake", "--fields", "status", "ls", "--ready"])
+        );
+        assert_eq!(
+            expand_args(&s(&["cake", "--fields=status", "-d", "--store=x", "ready", "-t", "a"]), &aliases),
+            s(&["cake", "--fields=status", "-d", "--store=x", "ls", "--ready", "-t", "a"])
+        );
+        let pre = Pre::parse(&s(&["cake", "-gd", "--fields", "ready", "--json", "x"]));
+        assert_eq!(pre, Pre { json: true, debug: true, store: None, global: true, cmd: Some(5) });
+        assert_eq!(Pre::parse(&s(&["cake", "--store", "dir", "ls"])).store, Some(PathBuf::from("dir")));
     }
 
     #[test]
@@ -104,9 +157,9 @@ mod tests {
         let aliases: BTreeMap<String, String> =
             [("triage".to_string(), "!claude -p 'x'".to_string()), ("rev".to_string(), "ls".to_string())].into();
         assert_eq!(
-            shell(&s(&["cake", "-g", "triage", "a", "b"]), &aliases),
+            shell(&s(&["cake", "-g", "triage", "a", "b"]), &Pre::parse(&s(&["cake", "-g", "triage", "a", "b"])), &aliases),
             Some(("claude -p 'x'".to_string(), s(&["a", "b"])))
         );
-        assert_eq!(shell(&s(&["cake", "rev"]), &aliases), None);
+        assert_eq!(shell(&s(&["cake", "rev"]), &Pre::parse(&s(&["cake", "rev"])), &aliases), None);
     }
 }

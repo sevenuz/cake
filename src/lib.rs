@@ -32,7 +32,6 @@ use clap::CommandFactory;
 use cli::{Cli, Commands, LogAction};
 use config::Config;
 use item::Status;
-use std::env::current_dir;
 use std::error::Error;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -71,10 +70,12 @@ fn commit_message(args: &[String], agent: Option<String>) -> String {
 /// dashboard or form, or one command under the store lock
 pub fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().collect();
-    let config = bootstrap(&args)?;
+    let pre = alias::Pre::parse(&args);
+    let config = bootstrap(&args, &pre)?;
     let policy = agent::Policy::new(&config);
-    let cli = parse(&args, &config, &policy)?;
-    let ctx = Ctx { root: store_root(&cli, &args)?, config: &config, policy: &policy, args: &args, global: cli.global, store_flag: cli.store.is_some() };
+    let (root, how) = pre.root()?;
+    let cli = parse(&args, &pre, &config, &policy, &root)?;
+    let ctx = Ctx { root: open_root(root, &how)?, config: &config, policy: &policy, args: &args, global: cli.global, store_flag: cli.store.is_some() };
     if route_interactive(&cli, &ctx)? {
         return Ok(());
     }
@@ -122,9 +123,9 @@ struct Inputs {
 
 /// output flags before parsing (errors and debug lines come first), the
 /// config and what is set up from it
-fn bootstrap(args: &[String]) -> Result<Config, Box<dyn Error>> {
-    out::set_json(args.iter().any(|a| a == "--json"));
-    out::set_debug(args.iter().any(|a| a == "--debug" || (a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c == 'd'))));
+fn bootstrap(args: &[String], pre: &alias::Pre) -> Result<Config, Box<dyn Error>> {
+    out::set_json(pre.json);
+    out::set_debug(pre.debug);
     out::debug(&format!("args: {:?}", args));
     let config = Config::new()?;
     out::debug(&format!("config: {}", util::config_file()?.display()));
@@ -135,29 +136,21 @@ fn bootstrap(args: &[String]) -> Result<Config, Box<dyn Error>> {
     Ok(config)
 }
 
-/// aliases (a `!` alias runs and exits here), then clap
-fn parse(args: &[String], config: &Config, policy: &agent::Policy) -> Result<Cli, Box<dyn Error>> {
-    let mut aliases = config.aliases(&alias::guess_root(args)?)?;
+/// aliases of `root` (a `!` alias runs and exits here), then clap
+fn parse(args: &[String], pre: &alias::Pre, config: &Config, policy: &agent::Policy, root: &Path) -> Result<Cli, Box<dyn Error>> {
+    let mut aliases = config.aliases(root)?;
     if policy.builtin_only() {
         alias::without_builtins(&mut aliases);
     }
-    if let Some((line, rest)) = alias::shell(args, &aliases) {
+    if let Some((line, rest)) = alias::shell(args, pre, &aliases) {
         alias::run_shell(&line, &rest)?;
     }
-    cli::parse(args, &aliases)
+    cli::parse(args, pre, &aliases)
 }
 
-/// the store of this call: --store, CAKE_STORE, -g or found from the
-/// current dir; moved to the current layout and listed in stores.json
-fn store_root(cli: &Cli, args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
-    let from_env = std::env::var_os("CAKE_STORE").is_some_and(|s| !s.is_empty())
-        && !args.iter().any(|a| a == "--store" || a.starts_with("--store="));
-    let (root, how) = match &cli.store {
-        Some(p) if from_env => (util::store_dir(p), "from CAKE_STORE".to_string()),
-        Some(p) => (util::store_dir(p), "from --store".to_string()),
-        None if cli.global => (util::global_store()?, "global (-g)".to_string()),
-        None => util::find_store_how(&current_dir()?)?,
-    };
+/// the store of this call, moved to the current layout and listed in
+/// stores.json
+fn open_root(root: PathBuf, how: &str) -> Result<PathBuf, Box<dyn Error>> {
     util::upgrade_layout(&root)?;
     out::debug(&format!("store: {} ({})", root.display(), how));
     let store_config = root.join("config.hjson");

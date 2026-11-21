@@ -758,6 +758,7 @@ fn aliases_from_defaults_user_and_store_config() {
     assert_eq!(ids(&["mine"]), vec!["c"], "store config wins");
 
     assert!(env.cake_ok(&d, &["--help"]).contains("mine     ls -s child"));
+    assert_eq!(ids(&["--fields", "status", "mine"]), vec!["c"], "a global option's value is no command");
     std::fs::write(d.join(".cake/config.hjson"), "{ aliases: { ls: \"ls -s child\" } }").unwrap();
     assert_eq!(ids(&["ls"]), vec!["c"], "built-in overridden");
 }

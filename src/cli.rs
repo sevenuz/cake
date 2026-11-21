@@ -628,11 +628,11 @@ impl Commands {
 
 /// parses `args` with the aliases expanded, the aliases listed in the help;
 /// a usage error with `--json` is a JSON error, else clap prints it and exits
-pub fn parse(args: &[String], aliases: &BTreeMap<String, String>) -> Result<Cli, Box<dyn Error>> {
+pub fn parse(args: &[String], pre: &alias::Pre, aliases: &BTreeMap<String, String>) -> Result<Cli, Box<dyn Error>> {
     let alias_help: String = aliases.iter().map(|(k, v)| format!("  {:<8} {}\n", k, v)).collect();
     let parsed = Cli::command()
         .after_help(format!("Aliases (config, store .cake/config.hjson):\n{}", alias_help))
-        .try_get_matches_from(alias::expand(args, aliases)?)
+        .try_get_matches_from(alias::expand(args, pre, aliases)?)
         .and_then(|m| <Cli as clap::FromArgMatches>::from_arg_matches(&m));
     let mut cli = match parsed {
         Ok(cli) => cli,
