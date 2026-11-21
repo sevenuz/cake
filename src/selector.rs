@@ -1,11 +1,11 @@
 use crate::error;
-use crate::item::Status;
+use crate::item::{Item, Status};
 use crate::store::{Store, MAX_DEPTH};
 use crate::util;
 use std::collections::HashSet;
 use std::error::Error;
 
-// default filter
+/// which items a command acts on
 #[derive(Debug)]
 pub struct Selector {
     pub ids: Vec<String>,
@@ -26,7 +26,7 @@ pub struct Selector {
     pub stopped: bool,
     pub rparents: bool,  // recursive for parents
     pub rchildren: bool, // recursive for children
-    or: bool,            // use or concatination of selectors
+    or: bool,            // use or concatenation of selectors
     pub search: Option<String>, // lowercase substring of the content
     pub status: Vec<Option<Status>>, // None selects notes
     pub ready: bool,
@@ -111,42 +111,41 @@ impl Selector {
 
     /// check if selector is empty, except exclude_tags
     pub fn is_empty(&self) -> bool {
-        self.ids.is_empty()
-            && self.children.is_empty()
-            && self.parents.is_empty()
-            && self.tags.is_empty()
-            && self.any_tags.is_empty()
-            && self.along.is_none()
-            && self.only.is_none()
-            && self.before.is_none()
-            && self.after.is_none()
-            && !self.started
-            && !self.stopped
-            && self.search.is_none()
-            && self.status.is_empty()
-            && !self.ready
-            && !self.blocked
-            && self.by.is_none()
-            && self.assignee.is_empty()
-            && !self.childless
-            && self.has.is_empty()
-            && self.where_.is_empty()
+        self.criteria().is_empty()
     }
 
-    fn matches_search(&self, content: &str) -> bool {
-        self.search
-            .as_ref()
-            .is_some_and(|s| content.to_lowercase().contains(s))
+    /// the criteria that are set; exclude_tags are no criterion, `keeps`
+    /// applies them
+    fn criteria(&self) -> Vec<Criterion<'_>> {
+        use Criterion::*;
+        let list = |l: &[String]| !l.is_empty();
+        [
+            list(&self.ids).then_some(Ids(&self.ids)),
+            list(&self.children).then_some(Children(&self.children)),
+            list(&self.parents).then_some(Parents(&self.parents)),
+            list(&self.tags).then_some(Tags(&self.tags)),
+            self.before.map(Before),
+            self.after.map(After),
+            self.started.then_some(Started),
+            self.stopped.then_some(Stopped),
+            self.search.as_deref().map(Search),
+            (!self.status.is_empty()).then_some(Status(&self.status)),
+            self.ready.then_some(Ready),
+            self.blocked.then_some(Blocked),
+            self.by.as_deref().map(By),
+            list(&self.assignee).then_some(Assignee(&self.assignee)),
+            self.childless.then_some(Childless),
+            list(&self.has).then_some(Has(&self.has)),
+            (!self.where_.is_empty()).then_some(Where(&self.where_)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
-    fn matches_status(&self, status: Option<Status>) -> bool {
-        self.status.contains(&status)
-    }
-
-    /// checks if item should be excluded
-    pub fn exclude(&self, key: &str, store: &Store) -> bool {
-        let item = store.get_item(key).unwrap();
-        !util::contains_element(item.tags(), &self.exclude_tags)
+    /// false for an item with an excluded tag
+    pub fn keeps(&self, key: &str, store: &Store) -> bool {
+        store.get_item(key).is_some_and(|i| !util::contains_element(i.tags(), &self.exclude_tags))
     }
 
     /// the set parts, one line (for `-d`)
@@ -193,14 +192,17 @@ impl Selector {
     }
 
     pub fn get(&self, store: &Store, recursive: bool) -> Vec<String> {
-        crate::out::debug(&format!("selector: {}", self.describe()));
-        let along = self.along.as_deref().map(|id| along(store, id));
-        let mut r;
-        if self.or {
-            r = self.get_or(store, along.as_ref());
-        } else {
-            r = self.get_and(store, along.as_ref());
-        }
+        let criteria = self.criteria();
+        // or: any criterion (all items without one), else all of them
+        let mut r: Vec<String> = store
+            .get()
+            .iter()
+            .filter(|(id, item)| match self.or {
+                true => criteria.is_empty() || criteria.iter().any(|c| c.matches(id, item, store, false)),
+                false => criteria.iter().all(|c| c.matches(id, item, store, true)),
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
         if recursive {
             let up = r.iter().filter(|_| self.rparents).flat_map(|id| store.ancestors(id).take(MAX_DEPTH - 1));
             let down = r.iter().filter(|_| self.rchildren).flat_map(|id| store.descendants(id));
@@ -211,76 +213,61 @@ impl Selector {
                 }
             }
         }
-        r.iter()
-            .filter(|key| self.exclude(key, store))
-            .map(|s| s.to_owned())
-            .collect::<Vec<String>>()
+        r.retain(|key| self.keeps(key, store));
+        r
     }
+}
 
-    fn get_or(&self, store: &Store, along: Option<&HashSet<String>>) -> Vec<String> {
-        let keys = store.get().keys().cloned().collect::<Vec<String>>();
-        let keys = keys
-            .iter()
-            .filter(|key| {
-                let item = store.get_item(key).unwrap();
-                self.is_empty()
-                    || self.ids.contains(key)
-                    || util::contains_element(item.children(), &self.children)
-                    || item.parent().is_some_and(|p| self.parents.iter().any(|x| x == p))
-                    || util::contains_element(item.tags(), &self.tags)
-                    || self.any_tags.iter().any(|g| util::contains_element(item.tags(), g))
-                    || along.is_some_and(|a| a.contains(key.as_str()))
-                    || self.only.as_ref().is_some_and(|o| o.contains(key.as_str()))
-                    || self.before.is_some() && item.timestamp() < self.before.unwrap()
-                    || self.after.is_some() && item.timestamp() > self.after.unwrap()
-                    || item.is_started() && self.started
-                    || item.is_stopped() && self.stopped
-                    || self.matches_search(item.content())
-                    || self.matches_status(item.status())
-                    || self.ready && store.is_ready(key)
-                    || self.blocked && store.is_blocked(key)
-                    || self.by.is_some() && item.by() == self.by.as_ref()
-                    || item.assignee().is_some_and(|a| self.assignee.contains(a))
-                    || self.childless && item.children().is_empty()
-                    || self.has.iter().any(|k| item.field(k).is_some())
-                    || self.where_.iter().any(|(k, v)| field_is(item, k, v))
-            })
-            .map(|s| s.to_owned())
-            .collect::<Vec<String>>();
-        keys
-    }
+/// one set criterion of a selector
+enum Criterion<'a> {
+    Ids(&'a [String]),
+    Children(&'a [String]),
+    Parents(&'a [String]),
+    Tags(&'a [String]),
+    Before(i64),
+    After(i64),
+    Started,
+    Stopped,
+    /// lowercase
+    Search(&'a str),
+    Status(&'a [Option<Status>]),
+    Ready,
+    Blocked,
+    By(&'a str),
+    Assignee(&'a [String]),
+    Childless,
+    Has(&'a [String]),
+    Where(&'a [(String, String)]),
+}
 
-    fn get_and(&self, store: &Store, along: Option<&HashSet<String>>) -> Vec<String> {
-        let keys = store.get().keys().cloned().collect::<Vec<String>>();
-        let keys = keys
-            .iter()
-            .filter(|key| {
-                let item = store.get_item(key).unwrap();
-                (self.ids.is_empty() || self.ids.contains(key))
-                    && (self.children.is_empty()
-                        || util::is_subset(&self.children, item.children()))
-                    && (self.parents.is_empty() || self.parents.iter().all(|x| item.parent() == Some(x.as_str())))
-                    && (self.tags.is_empty() || util::is_subset(&self.tags, item.tags()))
-                    && self.any_tags.iter().all(|g| util::contains_element(item.tags(), g))
-                    && along.is_none_or(|a| a.contains(key.as_str()))
-                    && self.only.as_ref().is_none_or(|o| o.contains(key.as_str()))
-                    && (self.before.is_none() || item.timestamp() < self.before.unwrap())
-                    && (self.after.is_none() || item.timestamp() > self.after.unwrap())
-                    && (!self.started || item.is_started())
-                    && (!self.stopped || item.is_stopped())
-                    && (self.search.is_none() || self.matches_search(item.content()))
-                    && (self.status.is_empty() || self.matches_status(item.status()))
-                    && (!self.ready || store.is_ready(key))
-                    && (!self.blocked || store.is_blocked(key))
-                    && (self.by.is_none() || item.by() == self.by.as_ref())
-                    && (self.assignee.is_empty() || item.assignee().is_some_and(|a| self.assignee.contains(a)))
-                    && (!self.childless || item.children().is_empty())
-                    && self.has.iter().all(|k| item.field(k).is_some())
-                    && self.where_.iter().all(|(k, v)| field_is(item, k, v))
-            })
-            .map(|s| s.to_owned())
-            .collect::<Vec<_>>();
-        keys
+impl Criterion<'_> {
+    /// `all`: a list criterion needs every listed value (and), else one (or)
+    fn matches(&self, id: &str, item: &Item, store: &Store, all: bool) -> bool {
+        fn listed<T>(want: &[T], all: bool, has: impl Fn(&T) -> bool) -> bool {
+            if all { want.iter().all(has) } else { want.iter().any(has) }
+        }
+        let among = |want: &[String], have: &[String]| {
+            if all { util::is_subset(want, have) } else { util::contains_element(have, want) }
+        };
+        match self {
+            Criterion::Ids(ids) => ids.iter().any(|i| i == id),
+            Criterion::Children(c) => among(c, item.children()),
+            Criterion::Parents(p) => listed(p, all, |p| item.parent() == Some(p.as_str())),
+            Criterion::Tags(t) => among(t, item.tags()),
+            Criterion::Before(t) => item.timestamp() < *t,
+            Criterion::After(t) => item.timestamp() > *t,
+            Criterion::Started => item.is_started(),
+            Criterion::Stopped => item.is_stopped(),
+            Criterion::Search(s) => item.content().to_lowercase().contains(s),
+            Criterion::Status(s) => s.contains(&item.status()),
+            Criterion::Ready => store.is_ready(id),
+            Criterion::Blocked => store.is_blocked(id),
+            Criterion::By(by) => item.by().is_some_and(|b| b == by),
+            Criterion::Assignee(a) => item.assignee().is_some_and(|x| a.contains(x)),
+            Criterion::Childless => item.children().is_empty(),
+            Criterion::Has(keys) => listed(keys, all, |k| item.field(k).is_some()),
+            Criterion::Where(w) => listed(w, all, |(k, v)| field_is(item, k, v)),
+        }
     }
 }
 
@@ -301,7 +288,7 @@ fn along(store: &Store, id: &str) -> HashSet<String> {
 }
 
 /// the free field `key` is `value` (compared as text), or a list holding it
-fn field_is(item: &crate::item::Item, key: &str, value: &str) -> bool {
+fn field_is(item: &Item, key: &str, value: &str) -> bool {
     use serde_yaml_ng::Value;
     let text = |v: &Value| match v {
         Value::String(s) => s.clone(),
@@ -319,7 +306,6 @@ fn field_is(item: &crate::item::Item, key: &str, value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::Item;
 
     fn store_with(items: Vec<Item>) -> Store {
         let mut store =
@@ -465,6 +451,25 @@ mod tests {
         assert_eq!(get(1), vec!["b", "c"], "-r: children");
         assert_eq!(get(2), vec!["a", "b"], "-rr: parents");
         assert_eq!(get(3), vec!["a", "b", "c"], "-rrr: both");
+    }
+
+    #[test]
+    fn has_needs_every_field_with_and_one_with_or() {
+        let mut a = tagged("a", &[]);
+        a.set_field("x", 1.into()).unwrap();
+        a.set_field("y", 1.into()).unwrap();
+        let mut b = tagged("b", &[]);
+        b.set_field("x", 1.into()).unwrap();
+        let store = store_with(vec![a, b, tagged("c", &[])]);
+        let has = |or: bool| {
+            let mut s = Selector::new(&None, &None, &None, &None, &None, &None, &false, &false, &0, &or).unwrap();
+            s.has = vec!["x".into(), "y".into()];
+            sorted(s.get(&store, false))
+        };
+        assert_eq!(has(false), vec!["a"]);
+        assert_eq!(has(true), vec!["a", "b"]);
+        let none = Selector::new(&None, &None, &None, &None, &None, &None, &false, &false, &0, &true).unwrap();
+        assert_eq!(sorted(none.get(&store, false)), vec!["a", "b", "c"], "or without criteria: all");
     }
 
     #[test]
