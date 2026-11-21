@@ -332,16 +332,24 @@ pub fn fun(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Lin
         Span::styled(format!("  you {} · agents {}", you, them), look.dim),
     ]));
     out.push(Line::default());
-    out.push(head("the cake"));
+    out.push(head("total"));
     let total_time = n.you + n.agents;
-    out.push(kv(look, "baking time", hm(total_time)));
-    out.push(kv(look, "slices eaten", format!("{} done", n.done)));
+    out.push(kv(look, "time tracked", format!("{} (you and agents)", hm(total_time))));
+    out.push(kv(look, "done", format!("{} items", n.done)));
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn totals_use_plain_labels() {
+        let look = Look { dim: Style::default(), you: Color::Reset, agents: Color::Reset };
+        let text: String = fun(&[], "jul", 0, 1, &look).iter().map(|l| l.to_string() + "\n").collect();
+        assert!(text.contains("time tracked") && text.contains("0 items"), "{}", text);
+        assert!(!text.contains("baking") && !text.contains("slices"));
+    }
 
     #[test]
     fn hours_land_in_their_weekday_and_hour() {
