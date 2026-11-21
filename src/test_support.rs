@@ -6,11 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
-/// Isolates a test from the developer's real cwd and XDG config/data dirs,
-/// restoring both on drop. `directories::ProjectDirs`/`BaseDirs` (used by
-/// `util::config_path`/`default_save_file`) honor `XDG_CONFIG_HOME`/
-/// `XDG_DATA_HOME` on Linux, so pointing those at a tempdir keeps tests from
-/// touching the real `~/.config`/`~/.local/share`.
+/// Isolates a test from the real cwd and XDG config/data dirs (the
+/// `directories` crate honors XDG_* on Linux), restoring both on drop.
 ///
 /// cwd and env vars are process-global, so any test using this must be
 /// annotated `#[serial]` to avoid racing other sandboxed tests.

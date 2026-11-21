@@ -16,10 +16,8 @@ tokens_out, tokens_cache_read, tokens_cache_write; the items' session ids
 are recorded by cake itself (config session_env).
 
 State (offsets, pending tokens, where stretches ended) lives in
-$XDG_STATE_HOME/cake-hooks/claude-code/. Settings:
-
-  "hooks": {"Stop": [{"hooks": [{"type": "command",
-    "command": "python3 ~/.claude/skills/cake/hooks/claude-code.py >/dev/null 2>&1 || true"}]}]}
+$XDG_STATE_HOME/cake-hooks/claude-code/. Setup: see README.md next to this
+script.
 """
 
 import json

@@ -20,8 +20,9 @@ adapter scripts, their settings, and config lines for cake.
    ```
 
    - `claude-code.py` (Stop): tokens per item and the session log.
-   - `claude-code-guard.py`: loads the skill at session start in a dir
-     with a store; refuses Edit/Write of files in `.cake/`.
+   - `claude-code-guard.py`: at session start in a dir with a store, tells
+     the agent to load the skill and hands it a short brief of the store;
+     refuses Edit/Write of files in `.cake/`.
 
 2. In your cake config (`cake config`): Claude Code sets `AI_AGENT`
    (already in `agent_env`) and `CLAUDE_CODE_SESSION_ID`, which cake only

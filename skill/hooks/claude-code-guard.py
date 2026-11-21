@@ -10,14 +10,7 @@
 Shell commands that write into .cake (sed -i, >) are not caught; the skill
 forbids them.
 
-Settings:
-
-  "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command",
-      "command": "python3 ~/.claude/skills/cake/hooks/claude-code-guard.py"}]}],
-    "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit", "hooks": [{"type": "command",
-      "command": "python3 ~/.claude/skills/cake/hooks/claude-code-guard.py"}]}]
-  }
+Setup: see README.md next to this script.
 """
 
 import json

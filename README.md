@@ -1,7 +1,7 @@
 # cake
 
 A minimal todo list organization tool, written in rust to learn it.
-It tries to stay out of your way. Files are saved in json or markdown format.
+Items are markdown files with a YAML header, in a git-synced store.
 
 ## Install
 
@@ -14,11 +14,8 @@ The link points at the build output, so later `cargo build --release`
 runs update the installed binary. To copy instead: `cargo install --path .`
 (installs to `~/.cargo/bin`).
 
-## Features I want
+## Features
 
-- hierachical todos
-- filter and search options for listing todos
-- time tracking for todos
-- readable markdown serialization
-- user wide and project based todo files
-- stats (https://github.com/fdehau/tui-rs)
+A tree of items (notes, tasks, goals), an inbox → task → review → done
+flow, timers and a session log, stats, a dashboard and a guided form, and
+git sync per store (in a project or personal).
