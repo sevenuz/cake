@@ -48,7 +48,7 @@ impl Default for Config {
             form: crate::form::MODULES.iter().map(|m| m.to_string()).collect(),
             form_width: 100,
             tree_depth: 2,
-            sort_who: "ai".to_string(),
+            sort_who: "me".to_string(),
             keys: BTreeMap::new(),
             score: Default::default(),
             stats: Default::default(),
@@ -70,32 +70,29 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   // branch of a project store (a worktree in .cake) and the remote it syncs with
   git_branch: cake/main
   git_remote_name: origin
-  // env vars naming the agent running cake (value cut at the first _) and
-  // holding its session id; first set one wins
+  // env vars naming an agent that runs cake (value cut at the first _) and
+  // holding its session id; first set one wins. Agent harnesses add theirs
+  // (see the skill's hooks/README.md).
   agent_env: ["AI_AGENT"]
-  session_env: ["CAKE_SESSION", "CLAUDE_CODE_SESSION_ID"]
+  session_env: ["CAKE_SESSION"]
   // cake status: mine, others, ready, today, week (you and agents), streak
   // (days in a row with time or a done item), review, tag:<name>
   status: ["mine", "others", "ready", "today", "week", "streak", "review"]
-  // own commands, may override built-ins for you (not for agents):
-  // check: "ls --status review", ls: "ls --mine".
-  // A line starting with ! is a shell command, like in git, e.g. for
-  // Claude Code (run them yourself, `cake triage`, or from cron):
-  //   triage: plans only, the AI may use nothing but cake:
-  //     "!claude -p 'Triage this cake store with the cake skill: for tasks assigned to ai without subtasks, split them into subtasks or ask questions; apply answers and comments; garden the tree (file top-level items under goals, ask about overlaps); do not implement anything; end with a short summary.' --max-turns 40 --allowedTools 'Bash(cake *)'"
-  //   work: the full agent run; it edits code, so it needs Read, Edit,
-  //   Write and the build tools of the project, e.g.
-  //     "!claude -p 'Run the agent run of the cake skill for this store until nothing is ready or the reviews are full, then a short summary.' --max-turns 80 --allowedTools 'Bash(cake *)' 'Bash(cargo *)' 'Bash(git *)' Read Edit Write"
-  //   The prompt comes right after -p: --allowedTools takes several values
-  //   and would swallow it. --max-turns is the emergency stop; the normal
-  //   brake is max_review in the store config.
+  // own commands, may override built-ins for you (not for agents); the
+  // rest of the line is appended. A line starting with ! is a shell
+  // command, like in git, getting the rest as "$@". Example:
+  //   aliases: {
+  //     mine: "ls --mine --status task,doing"
+  //     week: "ls -A --after 1w"
+  //     standup: "!git -C .cake log --since=yesterday --format='%ar %s'"
+  //   }
   aliases: {}
   // characters: auto (ascii without a UTF-8 locale), unicode, ascii;
   // env CAKE_STYLE wins. Colors: theme.hjson, off with NO_COLOR.
   style: auto
   // lines from which cake show opens a pager, -1 never
   scrollview_threshold: 30
-  // modules of `cake` in order: news (what agents did), inbox (inbox and
+  // modules of `cake` in order: news (what others did), inbox (inbox and
   // tasks without assignee), answer (questions for you), review (your
   // finished work), mine (your tasks),
   // dump (type ideas into the inbox); `cake form review` runs one
@@ -104,8 +101,9 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   form_width: 100
   // parents the form shows above an item, deeper ones as "… ›"
   tree_depth: 2
-  // who a task from the inbox module gets: "ai", "me", a name, "-" nobody
-  sort_who: "ai"
+  // who a task from the inbox module gets: "me", "ai" (any agent), a
+  // name, "-" nobody
+  sort_who: "me"
   // form keys, vim notation, several per action; defaults:
   //   down "j <down>", up "k <up>", top "gg <home>", bottom "G <end>",
   //   half_down "<c-d> <pagedown>", half_up "<c-u> <pageup>",
@@ -157,7 +155,7 @@ fn default_agent_env() -> Vec<String> {
 }
 
 fn default_session_env() -> Vec<String> {
-    vec!["CAKE_SESSION".to_string(), "CLAUDE_CODE_SESSION_ID".to_string()]
+    vec!["CAKE_SESSION".to_string()]
 }
 
 fn default_style() -> String {
@@ -171,6 +169,24 @@ fn default_status() -> Vec<String> {
 fn first_env(vars: &[String]) -> Option<String> {
     vars.iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
 }
+
+/// what `cake config --store` writes into a store without a config
+pub const STORE_TEMPLATE: &str = r##"// config of this store (hjson), committed and shared by everyone using it.
+// Remove a line to get its default back.
+{
+  // aliases for this store, as in your own config; they win over yours
+  aliases: {}
+  // humans and agents who may be assigned (besides me and ai); empty: anyone
+  people: []
+  agents: []
+  // while this many items wait in review, agents get no new work (cake
+  // ready is empty, cake start fails); -1 off
+  max_review: 8
+  // free header fields: types (number, list, date, duration, text) and
+  // derived ones, e.g. { tokens_in: { type: "number" }, wh: { derive: "tokens_in * 0.00025" } }
+  fields: {}
+}
+"##;
 
 /// committed per store in .cake/config.hjson, shared by everyone using the store
 #[derive(Deserialize)]
@@ -316,6 +332,21 @@ mod tests {
             v
         };
         assert_eq!(json(&parsed), json(&Config::default()));
+    }
+
+    #[test]
+    fn store_template_parses_to_the_defaults() {
+        let parsed: StoreConfig = deser_hjson::from_str(STORE_TEMPLATE).unwrap();
+        let d = StoreConfig::default();
+        assert_eq!(parsed.max_review, d.max_review);
+        assert!(parsed.aliases.is_empty() && parsed.people.is_empty() && parsed.agents.is_empty());
+    }
+
+    #[test]
+    fn the_default_config_names_no_agent_harness() {
+        let t = TEMPLATE.to_lowercase();
+        assert!(!t.contains("claude"), "harness specifics go into the skill");
+        assert!(t.contains("aliases: {") && t.contains("standup"), "an alias example");
     }
 
     #[test]

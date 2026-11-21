@@ -255,8 +255,7 @@ pub enum LogAction {
         /// what kind of activity, e.g. chat, agent, cake
         #[arg(long, default_value = "chat")]
         kind: String,
-        #[arg(long)]
-        agent: Option<String>,
+        /// an id grouping the spans of one session, e.g. a chat
         #[arg(long)]
         session: Option<String>,
         /// the item whose timer ran meanwhile
@@ -539,8 +538,13 @@ pub enum Commands {
         #[arg(long)]
         parent: Option<String>,
     },
-    /// open the config file in the editor
-    Config {},
+    /// open your config file in the editor
+    Config {
+        /// `store`: the store's config (.cake/config.hjson, committed)
+        /// instead; written from a commented template when missing
+        #[arg(value_parser = ["store"])]
+        which: Option<String>,
+    },
 }
 
 impl Commands {
@@ -1198,18 +1202,31 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             commands::Report::Value(serde_json::json!({ "items": [item] }))
         }
         Some(Commands::Init { parent }) => commands::init(debug, &config, cli.global, cli.store.is_some().then_some(root.as_path()), parent.as_deref(), &store)?,
-        Some(Commands::Config {}) => commands::config(debug, &config)?,
+        Some(Commands::Config { which: None }) => commands::config(debug, &config)?,
+        Some(Commands::Config { which: Some(_) }) => {
+            if out::json() {
+                return Err(error::invalid("cake config opens an editor, it has no --json output."));
+            }
+            let file = root.join("config.hjson");
+            if !file.is_file() {
+                std::fs::write(&file, config::STORE_TEMPLATE)?;
+            }
+            commands::edit_file(&config, &file)?;
+            if !config.disable_git && git::is_store_repo(&root) {
+                git::commit(&root, &[file], &commit_message(&args[1..], config.agent()))?;
+            }
+            commands::Report::None
+        }
         Some(Commands::Sync { .. }) => unreachable!("handled before loading the store"),
         Some(Commands::Form { .. }) => unreachable!("handled before the lock"),
         Some(Commands::Migrate { apply, only }) => crate::migrate::run(&mut store, &config.user(&root), *apply, only.as_deref())?,
-        Some(Commands::Log { action: LogAction::Add { start, end, who, kind, agent, session, item } }) => {
+        Some(Commands::Log { action: LogAction::Add { start, end, who, kind, session, item } }) => {
             let at = |t: &str| t.parse::<i64>().or_else(|_| util::parse_timestamp(t)).map_err(|_| error::invalid(format!("'{}' is no time (unix seconds or RFC 3339)", t)));
             let (s, e) = (at(start)?, at(end)?);
             if e < s {
                 return Err(error::invalid("--end is before --start"));
             }
             let mut l = log::Line::new(s, e, who.as_deref().unwrap_or(&config.user(&root)), kind);
-            l.agent = agent.clone();
             l.session = session.clone();
             l.item = item.clone();
             log::append(&root, &[l])?;

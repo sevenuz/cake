@@ -423,6 +423,11 @@ fn ascii_style_replaces_every_special_character() {
 fn claude_code_adapter_gives_tokens_and_logs_through_the_cli() {
     let env = Env::new();
     let d = env.plain_store();
+    // as skill/hooks/README.md says: cake reads Claude Code's session id once listed
+    let cfg = env.path("config").join("cake/config.hjson");
+    let text = std::fs::read_to_string(&cfg).unwrap().replace("session_env: [\"CAKE_SESSION\"]", "session_env: [\"CAKE_SESSION\", \"CLAUDE_CODE_SESSION_ID\"]");
+    assert!(text.contains("CLAUDE_CODE_SESSION_ID"));
+    std::fs::write(&cfg, text).unwrap();
     let s = [("AI_AGENT", "claude-code"), ("CLAUDE_CODE_SESSION_ID", "s1")];
     env.cake_env(&d, &["add", "work", "--todo", "-m", "# Work"], &s);
     env.cake_env(&d, &["start", "work"], &s);
@@ -1106,4 +1111,23 @@ fn new_for_and_diff_come_from_the_store_history() {
     let v: serde_json::Value = serde_json::from_str(&ok(&["show", "quiet", "--diff", &today, "--json"], &[])).unwrap();
     assert!(v["items"][0]["diff"].as_str().unwrap().contains("+# quiet"), "since the start of today: the whole new file");
     assert!(env.cake_err(&d, &["show", "quiet", "--diff", "+3d"]).contains("future"));
+}
+
+#[test]
+fn a_new_store_has_a_commented_config_and_cake_config_store_opens_it() {
+    let env = Env::new();
+    let d = env.repo("a");
+    env.cake_ok(&d, &["init"]);
+    let file = d.join(".cake/config.hjson");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("max_review: 8"), "written at init");
+    // an older store without one: `cake config store` writes the template
+    std::fs::remove_file(&file).unwrap();
+    let cfg = env.path("config").join("cake/config.hjson");
+    let text = std::fs::read_to_string(&cfg).unwrap();
+    let text = text.lines().map(|l| if l.trim_start().starts_with("editor:") { "  editor: true" } else { l }).collect::<Vec<_>>().join("\n");
+    std::fs::write(&cfg, text).unwrap();
+    env.cake_ok(&d, &["config", "store"]);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("-1 off"));
+    let out = env.cake(&d, &["config", "store", "--json"]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stdout).contains("editor"));
 }

@@ -893,7 +893,9 @@ fn create_store_files(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     fs::create_dir_all(root.join("items"))?;
     let gitignore = root.join(".gitignore");
     fs::write(&gitignore, util::STORE_GITIGNORE)?;
-    Ok(vec![gitignore])
+    let config = root.join("config.hjson");
+    fs::write(&config, crate::config::STORE_TEMPLATE)?;
+    Ok(vec![gitignore, config])
 }
 
 pub fn sync<F>(
@@ -945,10 +947,17 @@ where
         config.editor,
         util::config_file()?
     ));
-    Command::new(&config.editor)
-        .arg(util::config_file()?)
-        .status()?;
+    edit_file(config, &util::config_file()?)?;
     Ok(Report::None)
+}
+
+/// opens `file` in the configured editor; no --json (it is interactive)
+pub fn edit_file(config: &Config, file: &Path) -> Result<(), Box<dyn Error>> {
+    if out::json() {
+        return Err(error::invalid("cake config opens an editor, it has no --json output."));
+    }
+    Command::new(&config.editor).arg(file).status()?;
+    Ok(())
 }
 
 /// at most `n` characters of `s`

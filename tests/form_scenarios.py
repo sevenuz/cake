@@ -12,6 +12,10 @@ ENV = dict(os.environ, XDG_CONFIG_HOME=f"{TMP}/config", XDG_DATA_HOME=f"{TMP}/da
 ENV.pop("AI_AGENT", None)
 STORE = f"{TMP}/p"
 os.makedirs(STORE)
+# tasks sorted from the inbox go to ai here (the default is me)
+os.makedirs(f"{TMP}/config/cake", exist_ok=True)
+with open(f"{TMP}/config/cake/config.hjson", "w") as f:
+    f.write('{ sort_who: "ai" }\n')
 
 
 def cake(*args, agent=False):

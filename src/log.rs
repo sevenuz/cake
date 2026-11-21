@@ -1,9 +1,9 @@
 //! the session log: who was active in a store and when, also without a
 //! timer. One file per month and machine, `<store>/log/YYYY-MM-<host>.jsonl`,
 //! so two machines never write the same file and sync never conflicts.
-//! Lines are only appended. `kind` is `chat` (a Claude Code session, from
-//! the Stop hook) or `cake` (the form or dashboard open); `item` is set
-//! while the session had a task with a running timer.
+//! Lines are only appended. `kind` says what the activity was: `cake` (the
+//! form or dashboard open), or what a harness adapter reports, e.g. `chat`
+//! or `agent`; `item` is set while a task's timer ran meanwhile.
 
 use crate::util;
 use chrono::{Local, TimeZone};
@@ -23,8 +23,6 @@ pub struct Line {
     pub who: String,
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -37,7 +35,6 @@ impl Line {
             end: util::format_timestamp(end),
             who: who.to_string(),
             kind: kind.to_string(),
-            agent: None,
             session: None,
             item: None,
         }

@@ -202,7 +202,7 @@ def main():
     spans = stretches(times, ends.get(session))
     for s, e in spans:
         for a, b, iid in split(s, e, timers):
-            args = ["log", "add", "--start", str(a), "--end", str(b), "--kind", "chat", "--agent", AGENT, "--session", session]
+            args = ["log", "add", "--start", str(a), "--end", str(b), "--kind", "chat", "--session", session]
             cake(cwd, *args, *(["--item", iid] if iid else []))
     for s, e in turns:
         for a, b, iid in split(s, e, timers):

@@ -138,6 +138,9 @@ No depth limit; nest by meaning.
 - **Brake:** while `max_review` items (store config, default 8, -1 off)
   wait in review, `cake ready` gives you nothing and `cake start` fails
   with `waiting_for_review`. Stop and summarize.
+- **Time budget:** when the user gives one ("work 1h", "until 15:00"),
+  note the start time; before taking the next item, stop when the budget
+  is used up, never in the middle of an item. Summarize as at the end.
 
 ## Agent run
 
@@ -182,7 +185,7 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
    - open tasks of a plan that build on each other without `blocked_by`
      (the gantt path needs the order): ask "Does <a> wait for <b>?" in
      the summary; never set it on the user's items yourself.
-5. Loop until `cake ready --json` is empty:
+5. Loop until `cake ready --json` is empty or the time budget is used up:
    - take the highest `score`, `cake show <id> --json`;
    - a task without children that is too big → split: subtasks with
      `cake add --task -p <id> --assignee <you> --est 1h -m …` (they
@@ -284,11 +287,12 @@ archived items; `show` finds them by id anyway).
 ## Harness adapters
 
 `hooks/` next to this file: one script per agent harness (`claude-code.py`,
-a Stop hook). An adapter only calls cake: tokens per item as free fields
+a Stop hook); setup and config lines for each in `hooks/README.md`. An adapter only calls cake: tokens per item as free fields
 `tokens_in`, `tokens_out`, `tokens_cache_read`, `tokens_cache_write`
 (`cake edit <id> --add …`, only for items of its session whose timer ran),
 activity via `cake log add --start --end [--who] [--kind chat|agent]
-[--session] [--item]`. A new harness gets its own script with the same keys.
+[--session] [--item]` (chat: the user's time in the chat, agent: the
+agent's own working time, `--who <agent>`). A new harness gets its own script with the same keys.
 What stats make of them is config: `hooks/stats.example.hjson` (tokens,
 energy, CO2e, water) goes into the user's config. Guards per harness
 (`claude-code-guard.py`: at session start "load the cake skill" where a
