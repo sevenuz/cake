@@ -416,7 +416,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         leaves(p, &plans, &kids, &mut ls, 0);
         let spans: Vec<&Job> = ls.iter().flat_map(|l| [jobs.get(l), jobs.get(&format!("{}#review", l))]).flatten().collect();
         let (s, e) = (spans.iter().map(|j| j.start).min().unwrap_or(now), spans.iter().map(|j| j.end).max().unwrap_or(now));
-        jobs.insert(p.clone(), Job { id: p.clone(), step: Step::Plan, lane: String::new(), guess: false, start: s, end: e, before: None });
+        jobs.insert(p.to_string(), Job { id: p.to_string(), step: Step::Plan, lane: String::new(), guess: false, start: s, end: e, before: None });
     }
     jobs
 }
