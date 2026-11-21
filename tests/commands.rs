@@ -995,9 +995,9 @@ fn status_shows_the_week_and_the_streak() {
     let env = Env::new();
     let d = env.plain_store();
     let now = chrono::Local::now();
-    let at = |days: i64, h: i64| (now - chrono::Duration::days(days) - chrono::Duration::hours(h)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
-    // an hour of work today (ending an hour ago) and yesterday
-    let item = format!("---\nid: w\nstatus: task\ntime:\n  - {}/{}\n  - {}/{}\n---\n# Work\n", at(1, 2), at(1, 1), at(0, 2), at(0, 1));
+    let at = |days: i64, m: i64| (now - chrono::Duration::days(days) - chrono::Duration::minutes(m)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    // a minute of work today (also right after midnight) and yesterday
+    let item = format!("---\nid: w\nstatus: task\ntime:\n  - {}/{}\n  - {}/{}\n---\n# Work\n", at(1, 2), at(1, 1), at(0, 1), at(0, 0));
     std::fs::write(d.join(".cake/items/w.md"), item).unwrap();
     let out = env.cake_ok(&d, &["status"]);
     assert!(out.contains("streak 2 d") && out.contains("week "), "{}", out);
