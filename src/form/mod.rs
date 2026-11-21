@@ -10,6 +10,7 @@ mod tree;
 
 use keys::{Act, Buf, Keymap, Text as TextKey};
 
+use crate::tui::{bold, dim, exe};
 use crate::{error, markdown, style, theme};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -47,21 +48,6 @@ impl Cake<'_> {
     }
 }
 
-/// this binary; after a rebuild while the form runs, Linux names the old
-/// one `… (deleted)`, then the new file at that path (or cake on PATH)
-fn exe() -> std::path::PathBuf {
-    let exe = std::env::current_exe().unwrap_or_default();
-    if exe.is_file() {
-        return exe;
-    }
-    let path = exe.to_string_lossy();
-    let replaced = std::path::PathBuf::from(path.strip_suffix(" (deleted)").unwrap_or(&path));
-    if replaced.is_file() {
-        replaced
-    } else {
-        "cake".into()
-    }
-}
 
 fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("")
@@ -94,15 +80,6 @@ fn answer_text(body: &str, input: &str) -> String {
     input.to_string()
 }
 
-/// `s` padded to `w` columns, or cut with an ellipsis
-fn cut(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        return format!("{:<w$}", s, w = w);
-    }
-    let g = style::g();
-    let keep = w.saturating_sub(g.ellipsis.chars().count());
-    format!("{}{}", s.chars().take(keep).collect::<String>(), g.ellipsis)
-}
 
 fn find<'a>(all: &'a [Value], id: &str) -> Option<&'a Value> {
     all.iter().find(|i| str_of(i, "id") == id)
@@ -133,14 +110,6 @@ fn step_color(step: usize) -> Color {
     let t = theme::t();
     let colors = [t.hint, t.heading, t.question, t.ok, t.doing, t.code];
     colors[step % colors.len()]
-}
-
-fn dim() -> Style {
-    Style::default().fg(theme::t().dim)
-}
-
-fn bold() -> Style {
-    Style::default().add_modifier(Modifier::BOLD)
 }
 
 
@@ -828,13 +797,8 @@ pub fn run(root: &Path, user: &str, mut o: Options) -> Result<(), Box<dyn Error>
     if let Some(bad) = o.modules.iter().find(|m| !KNOWN.contains(&m.as_str())) {
         return Err(error::invalid(format!("unknown form module '{}', use {}", bad, KNOWN.join(", "))));
     }
-    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
-    let known = crate::stores::all()?;
-    let name = known.iter().find(|(_, s)| same(s, root)).map_or("this store".to_string(), |(n, _)| n.clone());
-    let mut stores: Vec<(String, PathBuf)> = vec![(name, root.to_path_buf())];
-    if o.all {
-        stores.extend(known.into_iter().filter(|(_, s)| !same(s, root)));
-    }
+    let stores = crate::stores::here_first(root, o.all);
+
     let since: Vec<i64> = stores.iter().map(|(_, r)| last_run(r)).collect();
     // count first: per module for the header, all for the progress bar
     let mut per_module = vec![0usize; o.modules.len()];

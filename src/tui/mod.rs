@@ -1,0 +1,101 @@
+//! what the dashboard and the form share: this binary for the `cake`
+//! calls they start, the terminal handed over to one, styles, text cuts,
+//! durations and one store's input for the views.
+
+use crate::log::Line as LogLine;
+use crate::store::Store;
+use crate::{style, theme};
+use ratatui::style::{Modifier, Style};
+use ratatui::widgets::{Block, BorderType, Padding};
+use ratatui::DefaultTerminal;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// this binary; after a rebuild while the dashboard or the form runs,
+/// Linux names the old one `… (deleted)`, then the new file at that path
+/// (or cake on PATH)
+pub fn exe() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    if exe.is_file() {
+        return exe;
+    }
+    let path = exe.to_string_lossy();
+    let replaced = PathBuf::from(path.strip_suffix(" (deleted)").unwrap_or(&path));
+    if replaced.is_file() {
+        replaced
+    } else {
+        "cake".into()
+    }
+}
+
+/// runs `cake --store <root> <args>` on the real terminal, then takes the
+/// terminal back; an error when it could not start
+pub fn suspend(term: &mut DefaultTerminal, root: &Path, args: &[&str]) -> std::io::Result<()> {
+    ratatui::restore();
+    let status = Command::new(exe()).arg("--store").arg(root).args(args).status();
+    *term = ratatui::init();
+    status.map(|_| ())
+}
+
+pub fn dim() -> Style {
+    Style::default().fg(theme::t().dim)
+}
+
+pub fn bold() -> Style {
+    Style::default().add_modifier(Modifier::BOLD)
+}
+
+/// a rounded dim box with `title`, one column of padding
+pub fn boxed(title: String) -> Block<'static> {
+    Block::bordered().border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1)).title(title)
+}
+
+/// `s` in at most `w` columns, cut with an ellipsis
+pub fn cut(s: &str, w: usize) -> String {
+    if s.chars().count() <= w {
+        return s.to_string();
+    }
+    let g = style::g();
+    let keep = w.saturating_sub(g.ellipsis.chars().count());
+    format!("{}{}", s.chars().take(keep).collect::<String>(), g.ellipsis)
+}
+
+/// `s` in exactly `w` columns: padded, or cut with an ellipsis
+pub fn pad(s: &str, w: usize) -> String {
+    format!("{:<w$}", cut(s, w), w = w)
+}
+
+/// seconds as hours and minutes, "5:20"
+pub fn hm(s: i64) -> String {
+    format!("{}:{:02}", s / 3600, s / 60 % 60)
+}
+
+/// the middle value (the upper one of an even count), None when empty
+pub fn median(mut v: Vec<i64>) -> Option<i64> {
+    v.sort();
+    v.get(v.len() / 2).copied()
+}
+
+/// one store's input to the gantt and stats views
+pub struct Src<'a> {
+    pub name: &'a str,
+    pub store: &'a Store,
+    pub log: &'a [LogLine],
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_fits_pad_fills() {
+        style::init("unicode");
+        assert_eq!(cut("abcdef", 4), "abc…");
+        assert_eq!(cut("ab", 4), "ab");
+        assert_eq!(pad("ab", 4), "ab  ");
+        assert_eq!(pad("abcdef", 4), "abc…");
+        assert_eq!(hm(5 * 3600 + 20 * 60), "5:20");
+        assert_eq!(median(vec![5, 1, 3]), Some(3));
+        assert_eq!(median(vec![]), None);
+    }
+}

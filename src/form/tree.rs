@@ -162,7 +162,7 @@ impl<'a> Tree<'a> {
             };
             let tags = if title.chars().count() + tags.chars().count() <= room { tags } else { String::new() };
             let room = room - tags.chars().count();
-            let title = if title.chars().count() > room { cut(&title, room) } else { title };
+            let title = crate::tui::cut(&title, room);
             // module items in the module's color, done ones green, parents
             // dim, revealed children dim and slanted
             let base = if open {

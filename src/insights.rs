@@ -2,19 +2,14 @@
 //! and fun. Pure: stores and log lines in, lines out.
 
 use crate::item::{Item, Status};
-use crate::log::Line as LogLine;
-use crate::stats;
+use crate::stats::{self, users};
 use crate::store::Store;
+use crate::tui::{hm, median, Src};
 use chrono::{Datelike, Local, TimeZone, Timelike};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use std::collections::BTreeMap;
 
-/// one store's input
-pub struct Src<'a> {
-    pub store: &'a Store,
-    pub log: &'a [LogLine],
-}
 
 pub struct Look {
     pub dim: Style,
@@ -22,9 +17,6 @@ pub struct Look {
     pub agents: Color,
 }
 
-fn hm(s: i64) -> String {
-    format!("{}:{:02}", s / 3600, s / 60 % 60)
-}
 
 fn days(s: i64) -> String {
     if s >= 86400 {
@@ -34,19 +26,11 @@ fn days(s: i64) -> String {
     }
 }
 
-fn median(mut v: Vec<i64>) -> Option<i64> {
-    v.sort();
-    v.get(v.len() / 2).copied().filter(|_| !v.is_empty())
-}
 
 fn local(t: i64) -> chrono::DateTime<Local> {
     Local.timestamp_opt(t, 0).single().unwrap_or_default()
 }
 
-/// the user's own task (else an agent's)
-fn users(i: &Item, user: &str) -> bool {
-    i.assignee().is_some_and(|a| a == user)
-}
 
 fn kv(look: &Look, k: &str, v: String) -> Line<'static> {
     Line::from(vec![Span::styled(format!("  {:<26}", k), look.dim), Span::raw(v)])
@@ -362,7 +346,6 @@ mod tests {
     fn overlaps_merge_and_count() {
         assert_eq!(merged(&[(0, 10), (5, 20), (30, 40)]), vec![(0, 20), (30, 40)]);
         assert_eq!(most_at_once(&[(0, 10), (5, 20), (6, 7), (30, 40)]), 3);
-        assert_eq!(median(vec![5, 1, 3]), Some(3));
-        assert_eq!(median(vec![]), None);
+
     }
 }

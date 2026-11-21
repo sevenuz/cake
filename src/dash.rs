@@ -8,15 +8,16 @@ use crate::config::{Config, StoreConfig};
 use crate::item::{Item, Status};
 use crate::stats::{self, Period};
 use crate::store::Store;
+use crate::tui::{self, boxed, cut, dim, hm, pad};
 use crate::{markdown, style, theme, util};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
 use std::time::Duration;
 
 /// ai queue lines per store
@@ -24,7 +25,8 @@ const QUEUE: usize = 5;
 /// own tasks in the focus list per store
 const OWN: usize = 3;
 
-struct Src {
+/// a known store as the dashboard read it
+struct Loaded {
     name: String,
     root: PathBuf,
     store: Store,
@@ -32,15 +34,11 @@ struct Src {
 }
 
 /// all known stores, `here` first (also when it is not registered)
-fn load(here: &Path) -> Result<Vec<Src>, Box<dyn Error>> {
-    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
-    let known = crate::stores::all().unwrap_or_default();
-    let name = known.iter().find(|(_, p)| same(p, here)).map_or("this store".to_string(), |(n, _)| n.clone());
-    let mut list = vec![(name, here.to_path_buf())];
-    list.extend(known.into_iter().filter(|(_, p)| !same(p, here)));
-    list.into_iter()
+fn load(here: &Path) -> Result<Vec<Loaded>, Box<dyn Error>> {
+    crate::stores::here_first(here, true)
+        .into_iter()
         .map(|(name, root)| {
-            Ok(Src { store: Store::new_except(&root, &[])?, config: Config::store(&root).unwrap_or_default(), name, root })
+            Ok(Loaded { store: Store::new_except(&root, &[])?, config: Config::store(&root).unwrap_or_default(), name, root })
         })
         .collect()
 }
@@ -71,36 +69,16 @@ impl Row {
     }
 }
 
-fn dim() -> Style {
-    Style::default().fg(theme::t().dim)
-}
-
-fn boxed(title: String) -> Block<'static> {
-    Block::bordered().border_type(BorderType::Rounded).border_style(dim()).padding(Padding::horizontal(1)).title(title)
-}
-
-fn hm(s: i64) -> String {
-    format!("{}:{:02}", s / 3600, s / 60 % 60)
-}
-
 /// the store prefix in the `all` tab
-fn prefix(srcs: &[Src], n: usize, all: bool) -> Vec<Span<'static>> {
+fn prefix(srcs: &[Loaded], n: usize, all: bool) -> Vec<Span<'static>> {
     if all {
-        vec![Span::styled(format!("{:<10} ", cut(&srcs[n].name, 10)), dim())]
+        vec![Span::styled(format!("{} ", pad(&srcs[n].name, 10)), dim())]
     } else {
         vec![]
     }
 }
 
-fn cut(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        s.chars().take(n.saturating_sub(1)).collect::<String>() + style::g().ellipsis
-    }
-}
-
-fn item_row(user: &str, srcs: &[Src], n: usize, all: bool, mark: &str, i: &Item, after: String, module: Option<&'static str>) -> Row {
+fn item_row(user: &str, srcs: &[Loaded], n: usize, all: bool, mark: &str, i: &Item, after: String, module: Option<&'static str>) -> Row {
     let mut spans = vec![Span::raw("  ")];
     spans.extend(prefix(srcs, n, all));
     spans.push(Span::raw(format!("{} {}", mark, i.title())));
@@ -118,7 +96,7 @@ fn item_row(user: &str, srcs: &[Src], n: usize, all: bool, mark: &str, i: &Item,
     Row { store: Some(n), id: Some(i.id().clone()), module, line: Line::from(spans) }
 }
 
-fn info_row(srcs: &[Src], n: usize, all: bool, text: String, module: Option<&'static str>) -> Row {
+fn info_row(srcs: &[Loaded], n: usize, all: bool, text: String, module: Option<&'static str>) -> Row {
     let mut spans = vec![Span::raw("  ")];
     spans.extend(prefix(srcs, n, all));
     spans.push(Span::raw(text));
@@ -126,7 +104,7 @@ fn info_row(srcs: &[Src], n: usize, all: bool, text: String, module: Option<&'st
 }
 
 /// the rows of tab `tab` (None: all stores)
-fn rows(srcs: &[Src], tab: Option<usize>, user: &str) -> Vec<Row> {
+fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> {
     let g = style::g();
     let now = util::timestamp();
     let all = tab.is_none();
@@ -234,7 +212,7 @@ fn rows(srcs: &[Src], tab: Option<usize>, user: &str) -> Vec<Row> {
 /// today across all stores: "5h20 · 1.2M tok · 0.4 kg CO2e"
 /// this work day across all stores (from the first activity after a
 /// pause of 5 h): "since 08:10 · 5:20 you · 1:10 agents · 1.2M tok · 40 g"
-fn totals(srcs: &[Src], user: &str) -> String {
+fn totals(srcs: &[Loaded], user: &str) -> String {
     let now = util::timestamp();
     let logs: Vec<Vec<crate::log::Line>> = srcs.iter().map(|s| crate::log::read(&s.root, now - 3 * 86400, now)).collect();
     let spans: Vec<(i64, i64)> = srcs.iter().zip(&logs).flat_map(|(s, l)| stats::activity(&s.store, l)).collect();
@@ -252,7 +230,7 @@ fn totals(srcs: &[Src], user: &str) -> String {
 }
 
 /// the card of the selected row: title, a meta line, the body
-fn card(srcs: &[Src], row: &Row, width: u16) -> (String, Vec<Line<'static>>) {
+fn card(srcs: &[Loaded], row: &Row, width: u16) -> (String, Vec<Line<'static>>) {
     let t = theme::t();
     let (Some(n), Some(id)) = (row.store, row.id.as_ref()) else {
         let hint = match row.module {
@@ -376,13 +354,13 @@ struct Overlay {
 impl Overlay {
     /// on a store's tab the overlay shows that store (its goals), on the all
     /// tab every store
-    fn new(kind: Kind, srcs: &[Src], user: &str, only: Option<usize>) -> Overlay {
+    fn new(kind: Kind, srcs: &[Loaded], user: &str, only: Option<usize>) -> Overlay {
         let mut o = Overlay { kind, period: Period::Day, measure: Measure::Time, zoom: only, sel: 0, only, stats: vec![], view: 0, plans: vec![], user: user.to_string(), logs: vec![], lanes: vec![], span: (0, 0) };
         o.refresh(srcs, user);
         o
     }
 
-    fn refresh(&mut self, srcs: &[Src], user: &str) {
+    fn refresh(&mut self, srcs: &[Loaded], user: &str) {
         let now = util::timestamp();
         let (from, _) = self.period.range(now);
         // the gantt looks back: the last 24 h or 7 days (today alone is
@@ -396,7 +374,7 @@ impl Overlay {
         self.stats = srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, user, self.period, now)).collect();
         // the gantt: the tab's store or all, from the first hour with work
         let picked: Vec<usize> = self.only.map_or((0..srcs.len()).collect(), |n| vec![n]);
-        let gsrcs: Vec<crate::gantt::Src> = picked.iter().map(|n| crate::gantt::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n] }).collect();
+        let gsrcs: Vec<tui::Src> = picked.iter().map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n] }).collect();
         self.plans = picked
             .iter()
             .flat_map(|n| {
@@ -435,7 +413,7 @@ impl Overlay {
     }
 
     /// (name, value) of the pie's slices, largest first
-    fn slices(&self, srcs: &[Src]) -> Vec<(String, f64)> {
+    fn slices(&self, srcs: &[Loaded]) -> Vec<(String, f64)> {
         let mut v: Vec<(String, f64)> = match self.zoom {
             None => srcs.iter().zip(&self.stats).map(|(s, st)| (s.name.clone(), self.measure.of(&st.numbers))).collect(),
             Some(n) => self.stats[n].goals.iter().map(|g| (if g.id.is_empty() { "other".into() } else { g.id.clone() }, self.measure.of(&g.numbers))).collect(),
@@ -464,7 +442,7 @@ struct Side {
 }
 
 impl Side {
-    fn new(only: Option<usize>, srcs: &[Src], user: &str) -> Side {
+    fn new(only: Option<usize>, srcs: &[Loaded], user: &str) -> Side {
         let mut pie = Overlay::new(Kind::Pie, srcs, user, only);
         pie.period = Period::Days7;
         let mut stores = Overlay::new(Kind::Gantt, srcs, user, only);
@@ -474,11 +452,11 @@ impl Side {
         side
     }
 
-    fn retab(&mut self, only: Option<usize>, srcs: &[Src], user: &str) {
+    fn retab(&mut self, only: Option<usize>, srcs: &[Loaded], user: &str) {
         *self = Side::new(only, srcs, user);
     }
 
-    fn refresh(&mut self, srcs: &[Src], user: &str) {
+    fn refresh(&mut self, srcs: &[Loaded], user: &str) {
         for o in [&mut self.pie, &mut self.who, &mut self.stores] {
             o.refresh(srcs, user);
         }
@@ -528,7 +506,7 @@ fn palette() -> Vec<ratatui::style::Color> {
     vec![t.hint, t.mine, t.ok, t.code, t.bold, t.tag, t.error, t.heading]
 }
 
-fn paint_pie(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
+fn paint_pie(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: &Overlay) {
     use ratatui::widgets::canvas::{Canvas, Points};
     let slices = o.slices(srcs);
     let total: f64 = slices.iter().map(|(_, v)| v).sum();
@@ -621,7 +599,7 @@ fn span_text(s: i64) -> String {
 /// one time axis, the critical path in the `mine` color; pure, so the
 /// view can be dumped in tests
 /// Each line with the item it selects (store, id); `sel` counts those rows.
-fn path_lines(srcs: &[Src], blocks: &[PathBlock], width: usize, now: i64, sel: Option<usize>) -> Vec<(Line<'static>, Option<(usize, String)>)> {
+fn path_lines(srcs: &[Loaded], blocks: &[PathBlock], width: usize, now: i64, sel: Option<usize>) -> Vec<(Line<'static>, Option<(usize, String)>)> {
     use crate::gantt::Step;
     let t = theme::t();
     if blocks.is_empty() {
@@ -733,7 +711,7 @@ fn path_selected(o: &Overlay) -> Option<(usize, String)> {
     o.plans.iter().flat_map(|b| b.plan.iter().map(move |p| (b.store, p.id.clone()))).nth(o.sel)
 }
 
-fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
+fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: &Overlay) {
     let scope = o.only.map_or("all stores".to_string(), |n| srcs[n].name.clone());
     let block = boxed(format!(" gantt · deadlines and dues · {} ", scope));
     // the selected row's card below, as in the items view
@@ -761,7 +739,7 @@ fn paint_path(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     }
 }
 
-fn paint_gantt(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
+fn paint_gantt(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: &Overlay) {
     use crate::gantt;
     if o.view == 3 {
         return paint_path(f, area, srcs, o);
@@ -792,7 +770,7 @@ fn paint_gantt(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     for (k, l) in visible.iter().enumerate().skip(top).take(room) {
         let here = o.view == 2 && k == o.sel;
         let name_style = if here { Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { dim() };
-        let mut spans = vec![Span::styled(format!("{:w$}", cut(&l.name, name_w), w = name_w), name_style), Span::raw("  ")];
+        let mut spans = vec![Span::styled(pad(&l.name, name_w), name_style), Span::raw("  ")];
         spans.extend(gantt::render(l, from, to, width, &colors, o.view == 1, style::ascii()).spans);
         lines.push(Line::from(spans));
     }
@@ -826,13 +804,14 @@ fn paint_gantt(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
 
 /// the stats sections (rhythm, flow, agents, fun) of the tab's store or
 /// all, each as (title, lines)
-fn section_lines(srcs: &[Src], o: &Overlay) -> Vec<Vec<Line<'static>>> {
+fn section_lines(srcs: &[Loaded], o: &Overlay) -> Vec<Vec<Line<'static>>> {
     use crate::insights;
     let t = theme::t();
     let picked: Vec<usize> = o.only.map_or((0..srcs.len()).collect(), |n| vec![n]);
-    let isrcs: Vec<insights::Src> = picked
+    let isrcs: Vec<tui::Src> = picked
         .iter()
-        .map(|n| insights::Src { store: &srcs[*n].store, log: o.logs.get(*n).map_or(&[][..], |l| &l[..]) })
+        .map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: o.logs.get(*n).map_or(&[][..], |l| &l[..]) })
+
         .collect();
     let look = insights::Look { dim: dim(), you: t.mine, agents: t.hint };
     let (from, to) = (o.stats.first().map_or(0, |s| s.from), util::timestamp());
@@ -846,7 +825,7 @@ fn section_lines(srcs: &[Src], o: &Overlay) -> Vec<Vec<Line<'static>>> {
 }
 
 /// the store lanes of the last 24 h, compact: axis and one line per store
-fn paint_strip(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
+fn paint_strip(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: &Overlay) {
     let (from, to) = o.span;
     let block = boxed(" last 24 h ".into());
     let inner = block.inner(area);
@@ -858,7 +837,7 @@ fn paint_strip(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
     let mut any = false;
     for l in o.lanes.iter().filter(|l| !l.bars.is_empty()) {
         any = true;
-        let mut spans = vec![Span::styled(format!("{:w$}  ", cut(&l.name, name_w), w = name_w), dim())];
+        let mut spans = vec![Span::styled(format!("{}  ", pad(&l.name, name_w)), dim())];
         spans.extend(crate::gantt::render(l, from, to, width, &colors, true, style::ascii()).spans);
         lines.push(Line::from(spans));
     }
@@ -871,7 +850,7 @@ fn paint_strip(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay) {
 
 /// the stats table; with `full` (the overlay) the sections follow on one
 /// page, in two columns when there is room, j/k scroll
-fn paint_stats(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay, full: bool) {
+fn paint_stats(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: &Overlay, full: bool) {
     let t = theme::t();
     let block = boxed(format!(" stats · {} ", o.period.name()));
     let inner = block.inner(area);
@@ -953,7 +932,7 @@ fn paint_stats(f: &mut ratatui::Frame, area: Rect, srcs: &[Src], o: &Overlay, fu
 const MEDIUM: u16 = 100;
 const WIDE: u16 = 120;
 
-fn paint(f: &mut ratatui::Frame, srcs: &[Src], v: &View, rows: &[Row], total: &str, side: &Side, user: &str) {
+fn paint(f: &mut ratatui::Frame, srcs: &[Loaded], v: &View, rows: &[Row], total: &str, side: &Side, user: &str) {
     let t = theme::t();
     let area = f.area();
     let col = Rect { x: area.x + 1, width: area.width.saturating_sub(2), ..area };
@@ -1054,17 +1033,12 @@ fn paint(f: &mut ratatui::Frame, srcs: &[Src], v: &View, rows: &[Row], total: &s
     f.render_widget(Paragraph::new(keys_line), keys);
 }
 
-fn exe() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cake"))
-}
-
-/// runs `cake --store <root> <args>` on the real terminal, then back
-fn suspend(term: &mut ratatui::DefaultTerminal, root: &Path, args: &[&str]) -> Result<(), Box<dyn Error>> {
-    ratatui::restore();
-    let status = Command::new(exe()).arg("--store").arg(root).args(args).status();
-    *term = ratatui::init();
-    status?;
-    Ok(())
+/// runs `cake --store <root> <args>` on the real terminal, then back; a
+/// note when it could not start
+fn suspend(term: &mut ratatui::DefaultTerminal, root: &Path, args: &[&str], note: &mut Option<String>) {
+    if let Err(e) = tui::suspend(term, root, args) {
+        *note = Some(format!("cake {}: {}", args.first().unwrap_or(&""), e));
+    }
 }
 
 fn selectable(rows: &[Row], from: usize, down: bool) -> usize {
@@ -1186,7 +1160,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         let picked = if o.view == 3 { path_selected(o) } else { o.lanes.get(o.sel).and_then(|l| l.bars.first().map(|b| (b.store, l.name.clone()))) };
                         if let Some((n, id)) = picked {
                             let args: Vec<&str> = if k.code == KeyCode::Enter { vec!["form", "all", "--at", &id] } else { vec!["edit", &id] };
-                            suspend(&mut term, &srcs[n].root.clone(), &args)?;
+                            suspend(&mut term, &srcs[n].root.clone(), &args, &mut v.note);
                             srcs = load(root)?;
                             if let Some(o) = v.overlay.as_mut() {
                                 o.refresh(&srcs, user);
@@ -1221,7 +1195,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 KeyCode::Char('k') | KeyCode::Up => v.sel = selectable(&rows, v.sel, false),
                 KeyCode::Enter => match rows.get(v.sel).and_then(|r| r.store.zip(r.module)) {
                     Some((n, m)) => {
-                        suspend(&mut term, &srcs[n].root.clone(), &["form", m])?;
+                        suspend(&mut term, &srcs[n].root.clone(), &["form", m], &mut v.note);
                         srcs = load(root)?;
                         total = totals(&srcs, user);
                     }
@@ -1229,7 +1203,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 },
                 KeyCode::Char('e') => match rows.get(v.sel).and_then(|r| r.store.zip(r.id.clone())) {
                     Some((n, id)) => {
-                        suspend(&mut term, &srcs[n].root.clone(), &["edit", &id])?;
+                        suspend(&mut term, &srcs[n].root.clone(), &["edit", &id], &mut v.note);
                         srcs = load(root)?;
                     }
                     None => v.note = Some("no item on this line".into()),
@@ -1237,7 +1211,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 KeyCode::Char('a') => {
                     // into the inbox of this tab's store (all: the nearest)
                     let n = tab.unwrap_or(0);
-                    suspend(&mut term, &srcs[n].root.clone(), &["add"])?;
+                    suspend(&mut term, &srcs[n].root.clone(), &["add"], &mut v.note);
                     srcs = load(root)?;
                 }
                 KeyCode::Char('p') => v.overlay = Some(Overlay::new(Kind::Pie, &srcs, user, tab)),
@@ -1252,7 +1226,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         // the new ideas right after, to sort and change
                         _ => &["form", "dump", "inbox"],
                     };
-                    suspend(&mut term, &srcs[n].root.clone(), args)?;
+                    suspend(&mut term, &srcs[n].root.clone(), args, &mut v.note);
                     srcs = load(root)?;
                     total = totals(&srcs, user);
                     side.refresh(&srcs, user);
@@ -1269,12 +1243,12 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
 
-    fn src(name: &str, items: Vec<Item>) -> Src {
+    fn src(name: &str, items: Vec<Item>) -> Loaded {
         let mut store = Store::new(Path::new("/definitely/does/not/exist/cake-dash-test")).unwrap();
         for i in items {
             store.add(i);
         }
-        Src { name: name.into(), root: PathBuf::from("/nonexistent"), store, config: StoreConfig::default() }
+        Loaded { name: name.into(), root: PathBuf::from("/nonexistent"), store, config: StoreConfig::default() }
     }
 
     fn task(id: &str, who: &str) -> Item {

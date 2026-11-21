@@ -839,10 +839,7 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Kind, user: &str,
             Act::Focus => st.in_box = !st.in_box,
             Act::Confirm if !st.in_box => st.in_box = true,
             Act::Editor => {
-                ratatui::restore();
-                let status = Command::new(exe()).arg("--store").arg(root).args(["edit", &st.cur_id]).status();
-                ui.term = ratatui::init();
-                if let Err(e) = status {
+                if let Err(e) = crate::tui::suspend(&mut ui.term, root, &["edit", &st.cur_id]) {
                     st.note = Some((format!("editor: {}", e), true));
                 }
             }

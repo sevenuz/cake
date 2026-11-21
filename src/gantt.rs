@@ -5,8 +5,9 @@
 //! styled lines go out.
 
 use crate::item::{Item, Status};
-use crate::log::Line as LogLine;
 use crate::store::Store;
+use crate::tui::{median, Src};
+
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
@@ -37,12 +38,6 @@ pub struct Lane {
     pub stacked: bool,
 }
 
-/// one store's input
-pub struct Src<'a> {
-    pub name: &'a str,
-    pub store: &'a Store,
-    pub log: &'a [LogLine],
-}
 
 fn overlaps(s: i64, e: i64, from: i64, to: i64) -> bool {
     s < to && e > from
@@ -254,10 +249,6 @@ struct Job {
     before: Option<String>,
 }
 
-fn median(mut v: Vec<i64>) -> Option<i64> {
-    v.sort();
-    v.get(v.len() / 2).copied()
-}
 
 /// the store-wide plan from `now`: the user (and unassigned tasks) one
 /// task at a time, other assignees (agents) in parallel, at most
@@ -531,6 +522,8 @@ pub fn targets(store: &Store) -> Vec<Target> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::log::Line as LogLine;
+
 
     fn store() -> Store {
         Store::new(std::path::Path::new("/definitely/does/not/exist/cake-gantt-test")).unwrap()

@@ -25,6 +25,7 @@ mod style;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod tui;
 mod util;
 mod view;
 

@@ -554,16 +554,14 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
     let now = util::timestamp();
     let user = config.user(store.root());
     let (from, _) = period.range(now);
-    let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
-    let known = crate::stores::all().unwrap_or_default();
-    let here = known.iter().find(|(_, p)| same(p, store.root())).map_or("this store".to_string(), |(n, _)| n.clone());
+    let mut listed = crate::stores::here_first(store.root(), all).into_iter();
+    let here = listed.next().map_or("this store".to_string(), |(n, _)| n);
     let mut rows: Vec<(String, stats::StoreStats)> = vec![(here, stats::of_store(store, &crate::log::read(store.root(), from, now), &user, period, now))];
-    if all {
-        for (name, path) in known.iter().filter(|(_, p)| !same(p, store.root())) {
-            let s = Store::new_except(path, &[])?;
-            rows.push((name.clone(), stats::of_store(&s, &crate::log::read(path, from, now), &user, period, now)));
-        }
+    for (name, path) in listed {
+        let s = Store::new_except(&path, &[])?;
+        rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &user, period, now)));
     }
+
     if !out::json() {
         let w = rows.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(5).max(5);
         println!("{} {}", period.name(), util::format_timestamp(from)[..10].to_string() + " – now");

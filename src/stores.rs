@@ -190,6 +190,19 @@ pub fn all() -> Result<Vec<(String, PathBuf)>, Box<dyn Error>> {
     Ok(out)
 }
 
+/// `here` first, named as registered ("this store" when it is not), then
+/// with `all` every other known store
+pub fn here_first(here: &Path, all: bool) -> Vec<(String, PathBuf)> {
+    let same = |a: &Path, b: &Path| std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
+    let known = self::all().unwrap_or_default();
+    let name = known.iter().find(|(_, p)| same(p, here)).map_or("this store".to_string(), |(n, _)| n.clone());
+    let mut list = vec![(name, here.to_path_buf())];
+    if all {
+        list.extend(known.into_iter().filter(|(_, p)| !same(p, here)));
+    }
+    list
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

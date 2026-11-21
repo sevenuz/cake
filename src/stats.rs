@@ -318,7 +318,7 @@ fn merge_key(i: &Item) -> Option<String> {
 }
 
 /// the user's own work: assigned to them (else an agent's)
-fn users(i: &Item, user: &str) -> bool {
+pub fn users(i: &Item, user: &str) -> bool {
     i.assignee().is_some_and(|a| a == user)
 }
 
