@@ -834,6 +834,12 @@ where
         create_store_files(&p)?
     };
     if let Some(tmp) = adopt {
+        // the adopted store's own config wins over the fresh template
+        let config = p.join("config.hjson");
+        if tmp.join("config.hjson").exists() && config.exists() {
+            fs::remove_file(&config)?;
+            files.retain(|f| f != &config);
+        }
         move_into(&tmp, &p, &mut files).map_err(|e| format!("{} (the rest is in {})", e, tmp.display()))?;
         fs::remove_dir_all(&tmp)?;
     }

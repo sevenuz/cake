@@ -103,7 +103,7 @@ fn global_store_is_a_cake_dir_like_every_store() {
     assert!(global.join("items/note.md").exists());
     assert!(!a.join(".cake/items/note.md").exists());
     assert_eq!(git(&global, &["log", "--format=%s"]), "cake -g add note -m # personal\ncake: init");
-    assert_eq!(git(&global, &["ls-files"]), ".gitignore\nitems/early.md\nitems/note.md");
+    assert_eq!(git(&global, &["ls-files"]), ".gitignore\nconfig.hjson\nitems/early.md\nitems/note.md");
     assert_eq!(git(&global, &["branch", "--show-current"]), "cake/main");
     assert!(!env.path("data/cake/.cake-adopt").exists());
     let list = fs::read_to_string(env.path("config/cake/stores.json")).unwrap_or_default();
@@ -120,7 +120,7 @@ fn init_adopts_a_plain_store_used_before_git() {
     git(&dir, &["init", "-q", "-b", "main"]);
     git(&dir, &["commit", "-q", "--allow-empty", "-m", "code"]);
     env.cake_ok(&dir, &["init"]);
-    assert_eq!(git(&dir.join(".cake"), &["ls-files"]), ".gitignore\nitems/x.md");
+    assert_eq!(git(&dir.join(".cake"), &["ls-files"]), ".gitignore\nconfig.hjson\nitems/x.md");
 }
 
 #[test]
