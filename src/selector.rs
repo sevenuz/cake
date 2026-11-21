@@ -54,13 +54,12 @@ impl Selector {
         recursive: &u8,
         or: &bool,
     ) -> Result<Selector, Box<dyn Error>> {
-        let exclude_tags = util::split_comma_exclude_tags(tags.to_owned().unwrap_or("".to_string()));
-        let (any_tags, tags): (Vec<String>, Vec<String>) =
-            util::split_comma_tags(tags.to_owned().unwrap_or("".to_string())).into_iter().partition(|t| t.contains('/'));
+        let (tags, exclude_tags) = util::split_marked(tags.as_deref().unwrap_or_default());
+        let (any_tags, tags): (Vec<String>, Vec<String>) = tags.into_iter().partition(|t| t.contains('/'));
         Ok(Selector {
-            ids: util::split_comma_cleanup(ids.to_owned().unwrap_or("".to_string())),
-            children: util::split_comma_cleanup(children.to_owned().unwrap_or("".to_string())),
-            parents: util::split_comma_cleanup(parents.to_owned().unwrap_or("".to_string())),
+            ids: util::split_list(ids.as_deref().unwrap_or_default()),
+            children: util::split_list(children.as_deref().unwrap_or_default()),
+            parents: util::split_list(parents.as_deref().unwrap_or_default()),
             tags,
             any_tags: any_tags
                 .iter()
@@ -69,8 +68,8 @@ impl Selector {
             along: None,
             only: None,
             exclude_tags,
-            before: util::parse_time(&before.to_owned().unwrap_or("".to_string()))?,
-            after: util::parse_time(&after.to_owned().unwrap_or("".to_string()))?,
+            before: util::parse_time(before.as_deref())?,
+            after: util::parse_time(after.as_deref())?,
             started: *started,
             stopped: *stopped,
             rparents: *recursive > 1, // -rr only parents, -rrr both
@@ -98,7 +97,7 @@ impl Selector {
         by: &Option<String>,
     ) -> Result<Selector, Box<dyn Error>> {
         self.search = search.as_ref().map(|s| s.to_lowercase());
-        self.status = util::split_comma_cleanup(status.to_owned().unwrap_or_default())
+        self.status = util::split_list(status.as_deref().unwrap_or_default())
             .iter()
             .map(|s| Status::parse(s))
             .collect::<Result<_, _>>()

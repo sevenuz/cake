@@ -163,7 +163,7 @@ fn take_list(m: &mut Mapping, key: &str) -> Result<Vec<String>, ParseError> {
                 _ => Err(err(format!("'{}' must be a list of strings", key))),
             })
             .collect(),
-        Some(Value::String(s)) => Ok(util::split_comma_cleanup(s)),
+        Some(Value::String(s)) => Ok(util::split_list(&s)),
         Some(_) => Err(err(format!("'{}' must be a list", key))),
     }
 }

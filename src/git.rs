@@ -16,7 +16,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
 }
 
 /// runs git in `dir`, returns trimmed stdout or an error with git's stderr
-fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+pub fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     let out = run(dir, args)?;
     if !out.status.success() {
         return Err(error::git(format!(
@@ -26,11 +26,6 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
         )));
     }
     Ok(String::from_utf8(out.stdout)?.trim().to_string())
-}
-
-/// git's stdout in `dir` (trimmed), an error with its stderr on failure
-pub fn output(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    git(dir, args)
 }
 
 /// runs git in `dir`, true on exit code 0, false otherwise
@@ -140,7 +135,6 @@ pub fn exclude(repo: &Path, pattern: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// creates a new repository in `dir` on branch `main`
 /// a new repo on main with an empty first commit, so worktrees can branch off
 pub fn init_repo(dir: &Path, message: &str) -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(dir)?;

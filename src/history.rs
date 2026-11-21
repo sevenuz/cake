@@ -81,7 +81,7 @@ pub fn changes(root: &Path, path: Option<&str>) -> Result<Vec<Change>, Box<dyn E
         args.push("--follow");
     }
     args.extend(["--", path.unwrap_or("items")]);
-    let out = git::output(root, &args)?;
+    let out = git::git(root, &args)?;
     Ok(out
         .split('\x1e')
         .filter(|r| !r.trim().is_empty())
@@ -158,9 +158,9 @@ pub fn diff(root: &Path, path: &str, since: &Since) -> Result<String, Box<dyn Er
     match base {
         Some(c) => {
             let old = c.files.first().map_or(path, |f| f.as_str());
-            git::output(root, &["diff", "-M", &c.hash, "--", old, path])
+            git::git(root, &["diff", "-M", &c.hash, "--", old, path])
         }
-        None => git::output(root, &["diff", EMPTY_TREE, "--", path]),
+        None => git::git(root, &["diff", EMPTY_TREE, "--", path]),
     }
 }
 

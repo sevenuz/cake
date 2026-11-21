@@ -501,7 +501,6 @@ pub fn status(config: &Config, store: &Store) -> Result<Report, Box<dyn Error>> 
             .filter(|(s, e)| e > s)
             .collect(),
     );
-    let hm = |s: i64| format!("{}h{:02}", s / 3600, s / 60 % 60);
     // week and streak need the stats of the week (session log too): only
     // computed when one of them is shown
     let week = std::cell::OnceCell::new();

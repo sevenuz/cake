@@ -50,7 +50,7 @@ static FIELDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 /// `--fields a,b`: only these keys per item in the JSON (id always)
 pub fn set_fields(keys: &str) {
-    let _ = FIELDS.set(keys.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect());
+    let _ = FIELDS.set(crate::util::split_list(keys));
 }
 
 /// drops the keys `--fields` does not name from every item of `doc`

@@ -199,7 +199,7 @@ impl SelectorArgs {
             self.by = Some(user.to_string());
         }
         if let Some(a) = &self.assignee {
-            let list: Vec<String> = a.split(',').map(|w| if w.trim() == "me" { user.to_string() } else { w.trim().to_string() }).collect();
+            let list: Vec<String> = util::split_list(a).into_iter().map(|w| if w == "me" { user.to_string() } else { w }).collect();
             self.assignee = Some(list.join(","));
         }
         resolve_opt(store, &mut self.ids)?;
@@ -230,7 +230,7 @@ impl SelectorArgs {
             s.childless = self.childless;
             s.along = self.along.clone();
             s.only = only;
-            s.assignee = self.assignee.iter().flat_map(|a| a.split(',')).map(String::from).filter(|a| !a.is_empty()).collect();
+            s.assignee = self.assignee.iter().flat_map(|a| util::split_list(a)).collect();
             s.has = self.has_fields.clone();
             s.where_ = self.where_fields.iter().map(|kv| kv.split_once('=').map_or((kv.clone(), String::new()), |(k, v)| (k.trim().into(), v.trim().into()))).collect();
             s
@@ -556,16 +556,10 @@ impl Commands {
         };
         // "a,~b": resolve the ids, keep the ~
         let marked = |list: &mut String| -> Result<(), Box<dyn Error>> {
-            let parts: Result<Vec<String>, Box<dyn Error>> = list
-                .split(',')
-                .map(|p| p.trim())
-                .filter(|p| !p.is_empty())
-                .map(|p| match p.strip_prefix('~') {
-                    Some(r) => Ok(format!("~{}", store.resolve(r)?)),
-                    None => store.resolve(p),
-                })
-                .collect();
-            *list = parts?.join(",");
+            let (add, remove) = util::split_marked(list);
+            let add = add.iter().map(|p| store.resolve(p));
+            let remove = remove.iter().map(|p| Ok(format!("~{}", store.resolve(p)?)));
+            *list = add.chain(remove).collect::<Result<Vec<String>, Box<dyn Error>>>()?.join(",");
             Ok(())
         };
         match self {
@@ -614,7 +608,7 @@ impl Commands {
         let join = |w: &[String]| (!w.is_empty()).then(|| w.join(","));
         match self {
             Commands::Edit { ids, .. } => {
-                *ids = ids.iter().flat_map(|i| i.split(',')).map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect();
+                *ids = ids.iter().flat_map(|i| util::split_list(i)).collect();
             }
             Commands::Remove { selector }
             | Commands::Start { selector }
@@ -736,7 +730,7 @@ fn guess_root(args: &[String]) -> Result<PathBuf, Box<dyn Error>> {
     }
     match std::env::var("CAKE_STORE") {
         Ok(s) if !s.is_empty() => Ok(util::store_dir(Path::new(&s))),
-        _ => util::find_store(&current_dir()?),
+        _ => Ok(util::find_store_how(&current_dir()?)?.0),
     }
 }
 
@@ -1001,7 +995,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 deadline: deadline.to_owned(),
                 priority: *prio,
                 estimate: est.to_owned(),
-                blocked_by: util::split_comma_cleanup(blocked_by.to_owned().unwrap_or_default()),
+                blocked_by: util::split_list(blocked_by.as_deref().unwrap_or_default()),
             },
         )?;
             if let (Some(p), commands::Report::Items(ids)) = (&parents, &report) {
@@ -1064,16 +1058,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 if let Some(t) = tag {
-                    store
-                        .get_item_mut(id)
-                        .unwrap()
-                        .append_tags(util::split_comma_tags(t.clone()))
-                        .remove_tags(util::split_comma_exclude_tags(t.clone()));
+                    let (add, remove) = util::split_marked(t);
+                    store.get_item_mut(id).unwrap().append_tags(add).remove_tags(remove);
                 }
                 if let Some(b) = blocked_by {
-                    let (rm, add): (Vec<&str>, Vec<&str>) = b.split(',').filter(|x| !x.is_empty()).partition(|x| x.starts_with('~'));
-                    let rm: Vec<String> = rm.iter().map(|x| x[1..].to_string()).collect();
-                    let add: Vec<String> = add.iter().map(|x| x.to_string()).collect();
+                    let (add, rm) = util::split_marked(b);
                     if !add.is_empty() {
                         store.block(id, &add)?;
                     }
@@ -1240,7 +1229,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         _ => None,
     };
     if let (Some(c), commands::Report::Items(ids) | commands::Report::Brief(ids)) = (commit, &report) {
-        let hashes: Vec<String> = c.split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
+        let hashes = util::split_list(&c);
         for id in ids {
             if let Some(i) = store.get_item_mut(id) {
                 i.add_commits(&hashes);

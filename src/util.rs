@@ -57,12 +57,12 @@ pub fn generate_id() -> String {
     nanoid!(6, &alphabet)
 }
 
-/// parse e.g. 1y1w1d1h1m1s and subtracts it from now
-pub fn parse_time(t: &str) -> Result<Option<i64>, Box<dyn Error>> {
-    if t.is_empty() {
-        return Ok(None);
+/// now minus a duration like 1y1w1d1h1m1s; None without one
+pub fn parse_time(t: Option<&str>) -> Result<Option<i64>, Box<dyn Error>> {
+    match t.filter(|t| !t.is_empty()) {
+        Some(t) => Ok(Some(timestamp() - parse_duration(t)?)),
+        None => Ok(None),
     }
-    Ok(Some(timestamp() - parse_duration(t)?))
 }
 
 /// seconds of e.g. 1y1w1d1h1m1s
@@ -138,7 +138,7 @@ pub fn parse_date(s: &str) -> Result<String, String> {
     day.map(|d| d.format("%Y-%m-%d").to_string()).ok_or_else(err)
 }
 
-/// show timestamp in hours, minutes, seconds
+/// seconds as e.g. 1h1m40s or 16m40s, zero parts left out (0: empty)
 pub fn timestamp_to_hms(timestamp: i64) -> String {
     let hours = timestamp / 60 / 60;
     let minutes = (timestamp - hours * 60 * 60) / 60;
@@ -176,51 +176,15 @@ pub fn timestamp() -> i64 {
     Local::now().timestamp()
 }
 
-pub fn split_comma_tags(s: String) -> Vec<String> {
-    if s.is_empty() {
-        return vec![];
-    }
-    s.split(",")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .filter(|s| !s.starts_with('~'))
-        .map(|s| remove_illegal_characters(s.to_string()))
-        .collect()
+/// the parts of a comma separated list, trimmed, empty ones dropped
+pub fn split_list(s: &str) -> Vec<String> {
+    s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()
 }
 
-pub fn split_comma_exclude_tags(s: String) -> Vec<String> {
-    if s.is_empty() {
-        return vec![];
-    }
-    s.split(",")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .filter(|s| s.starts_with('~'))
-        .map(|s| remove_illegal_characters(s.to_string()))
-        .collect()
-}
-
-// return empty vector if input is empty
-// removes illegal characters
-pub fn split_comma_cleanup(s: String) -> Vec<String> {
-    if s.is_empty() {
-        return vec![];
-    }
-    s.split(",")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| remove_illegal_characters(s.to_string()))
-        .collect()
-}
-
-fn remove_illegal_characters(mut s: String) -> String {
-    // remove ~ when on start of str
-    // because it is used as exclude sign
-    if s.starts_with('~') {
-        s = s.replacen("~", "", 1);
-    }
-    // not allowed because pipe is used in metadata header of markdown representation
-    s.replace("|", "")
+/// `a,~b`: the parts to add (a) and to remove (b, without the ~)
+pub fn split_marked(s: &str) -> (Vec<String>, Vec<String>) {
+    let (remove, add): (Vec<String>, Vec<String>) = split_list(s).into_iter().partition(|p| p.starts_with('~'));
+    (add, remove.into_iter().map(|p| p[1..].to_string()).filter(|p| !p.is_empty()).collect())
 }
 
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
@@ -250,8 +214,7 @@ pub fn config_file() -> Result<PathBuf, Box<dyn Error>> {
 }
 
 pub fn config_path() -> Result<PathBuf, Box<dyn Error>> {
-    // TODO random qualifier and organization string :D
-    // https://github.com/dirs-dev/directories-rs#projectdirs
+    // ProjectDirs qualifier/org: changing them moves the config dir
     if let Some(proj_dirs) = ProjectDirs::from("net", "sevenuz", PKG_NAME) {
         let path = proj_dirs.config_dir();
         fs::create_dir_all(path)?;
@@ -351,12 +314,7 @@ pub fn upgrade_layout(store: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 /// the nearest .cake with an items dir, else a listed store whose dirs hold
-/// `path` (stores.json), else the global store
-pub fn find_store(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
-    Ok(find_store_how(path)?.0)
-}
-
-/// find_store, and how the store was found (for `-d`)
+/// `path` (stores.json), else the global store; and how it was found (`-d`)
 pub fn find_store_how(path: &Path) -> Result<(PathBuf, String), Box<dyn Error>> {
     for dir in path.ancestors() {
         if dir.join(STORE_DIR).join("items").is_dir() {
@@ -402,23 +360,22 @@ mod tests {
     use crate::test_support::Sandbox;
     use serial_test::serial;
 
-    //#[should_panic]
     #[test]
     fn test_parse_time() {
-        assert_eq!(parse_time("3s").unwrap().unwrap(), timestamp() - 3);
-        assert_eq!(parse_time("1h").unwrap().unwrap(), timestamp() - 60 * 60);
-        assert_eq!(parse_time("30m").unwrap().unwrap(), timestamp() - 30 * 60);
+        assert_eq!(parse_time(Some("3s")).unwrap().unwrap(), timestamp() - 3);
+        assert_eq!(parse_time(Some("1h")).unwrap().unwrap(), timestamp() - 60 * 60);
+        assert_eq!(parse_time(Some("30m")).unwrap().unwrap(), timestamp() - 30 * 60);
         assert_eq!(
-            parse_time("30m1s4w").unwrap().unwrap(),
+            parse_time(Some("30m1s4w")).unwrap().unwrap(),
             timestamp() - (30 * 60 + 1 + 4 * 7 * 24 * 60 * 60)
         );
         assert_eq!(
-            parse_time("1y1d").unwrap().unwrap(),
+            parse_time(Some("1y1d")).unwrap().unwrap(),
             timestamp() - (365 * 24 * 60 * 60 + 24 * 60 * 60)
         );
-        assert!(parse_time("100sc1hwac3h1sinn").is_err());
-        assert!(parse_time("1T").is_err());
-        assert!(parse_time("0.5Y").is_err());
+        assert!(parse_time(Some("100sc1hwac3h1sinn")).is_err());
+        assert!(parse_time(Some("1T")).is_err());
+        assert!(parse_time(Some("0.5Y")).is_err());
     }
 
 
@@ -435,33 +392,14 @@ mod tests {
 
 
     #[test]
-    fn test_split_comma_cleanup() {
-        assert_eq!(
-            split_comma_cleanup(" a , b ,,c ".to_string()),
-            vec!["a", "b", "c"]
-        );
-        assert_eq!(split_comma_cleanup("".to_string()), Vec::<String>::new());
+    fn split_list_trims_and_drops_empty_parts() {
+        assert_eq!(split_list(" a , b ,,c "), vec!["a", "b", "c"]);
+        assert_eq!(split_list(""), Vec::<String>::new());
     }
 
     #[test]
-    fn test_split_comma_tags_excludes_tilde_prefixed_entries() {
-        assert_eq!(
-            split_comma_tags("work, ~blocked, urgent".to_string()),
-            vec!["work", "urgent"]
-        );
-    }
-
-    #[test]
-    fn test_split_comma_exclude_tags_keeps_only_tilde_prefixed_entries() {
-        assert_eq!(
-            split_comma_exclude_tags("work, ~blocked, urgent".to_string()),
-            vec!["blocked"]
-        );
-    }
-
-    #[test]
-    fn test_remove_illegal_characters_strips_leading_tilde_and_pipes() {
-        assert_eq!(remove_illegal_characters("~a|b|c".to_string()), "abc");
+    fn split_marked_separates_tilde_parts() {
+        assert_eq!(split_marked("work, ~blocked, urgent,~"), (vec!["work".to_string(), "urgent".into()], vec!["blocked".to_string()]));
     }
 
     #[test]
@@ -537,7 +475,7 @@ mod tests {
         std::fs::create_dir_all("a/b/c").unwrap();
         std::fs::create_dir_all("a/.cake/items").unwrap();
 
-        let found = find_store(&sandbox.path().join("a/b/c")).unwrap();
+        let found = find_store_how(&sandbox.path().join("a/b/c")).unwrap().0;
 
         assert_eq!(found, sandbox.path().join("a/.cake"));
     }
@@ -546,6 +484,6 @@ mod tests {
     #[serial]
     fn find_store_falls_back_to_global_store() {
         let sandbox = Sandbox::new();
-        assert_eq!(find_store(sandbox.path()).unwrap(), global_store().unwrap());
+        assert_eq!(find_store_how(sandbox.path()).unwrap().0, global_store().unwrap());
     }
 }
