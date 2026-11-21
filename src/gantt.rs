@@ -303,7 +303,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
             if let Some(d) = d {
                 return d;
             }
-            cur = c.parents().first().and_then(|p| items.get(p));
+            cur = c.parent().and_then(|p| items.get(p));
             depth += 1;
         }
         i64::MAX
@@ -501,14 +501,14 @@ pub fn targets(store: &Store) -> Vec<Target> {
         let t = Target { id: i.id().clone(), deadline, due, goal: i.tags().iter().any(|t| t == "goal"), inner: vec![] };
         // the outermost open target above it, if any
         let mut top = None;
-        let mut cur = i.parents().first().cloned();
+        let mut cur = i.parent().map(String::from);
         let mut depth = 0;
         while let Some(p) = cur.filter(|_| depth < 64) {
             let Some(pi) = store.get_item(&p) else { break };
             if live(pi) && (pi.deadline().is_some() || pi.due().is_some()) {
                 top = Some(p.clone());
             }
-            cur = pi.parents().first().cloned();
+            cur = pi.parent().map(String::from);
             depth += 1;
         }
         match top {

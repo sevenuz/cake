@@ -236,7 +236,7 @@ impl Selector {
                 self.is_empty()
                     || self.ids.contains(key)
                     || util::contains_element(item.children(), &self.children)
-                    || util::contains_element(item.parents(), &self.parents)
+                    || item.parent().is_some_and(|p| self.parents.iter().any(|x| x == p))
                     || util::contains_element(item.tags(), &self.tags)
                     || self.any_tags.iter().any(|g| util::contains_element(item.tags(), g))
                     || along.is_some_and(|a| a.contains(key.as_str()))
@@ -269,7 +269,7 @@ impl Selector {
                 (self.ids.is_empty() || self.ids.contains(key))
                     && (self.children.is_empty()
                         || util::is_subset(&self.children, item.children()))
-                    && (self.parents.is_empty() || util::is_subset(&self.parents, item.parents()))
+                    && (self.parents.is_empty() || self.parents.iter().all(|x| item.parent() == Some(x.as_str())))
                     && (self.tags.is_empty() || util::is_subset(&self.tags, item.tags()))
                     && self.any_tags.iter().all(|g| util::contains_element(item.tags(), g))
                     && along.is_none_or(|a| a.contains(key.as_str()))
@@ -297,7 +297,7 @@ impl Selector {
 /// `--along`: the top level, the path from the top down to `id` and the
 /// direct children of every item on it
 fn along(store: &Store, id: &str) -> HashSet<String> {
-    let mut set: HashSet<String> = store.get().values().filter(|i| i.parents().is_empty()).map(|i| i.id().clone()).collect();
+    let mut set: HashSet<String> = store.get().values().filter(|i| i.parent().is_none()).map(|i| i.id().clone()).collect();
     let mut cur = (!id.is_empty()).then(|| id.to_string());
     let mut path = HashSet::new();
     // a parent loop ends the walk where it comes back
@@ -305,7 +305,7 @@ fn along(store: &Store, id: &str) -> HashSet<String> {
         let Some(item) = store.get_item(&c) else { break };
         set.insert(c.clone());
         set.extend(item.children().iter().cloned());
-        cur = item.parents().first().cloned();
+        cur = item.parent().map(String::from);
     }
     set
 }

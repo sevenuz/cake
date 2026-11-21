@@ -26,7 +26,7 @@ body
 fn full_item_parses_and_round_trips_with_utc_offset_normalized() {
     let item = Item::from_markdown(FULL, "x", 0).unwrap();
     assert_eq!(item.id(), "k3f9a2");
-    assert_eq!(item.parents(), ["p0x7qe".to_string()]);
+    assert_eq!(item.parent(), Some("p0x7qe"));
     assert!(item.is_started());
     let again = Item::from_markdown(&item.to_markdown(), "x", 0).unwrap();
     assert_eq!(again.to_markdown(), item.to_markdown());

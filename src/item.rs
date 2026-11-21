@@ -402,8 +402,8 @@ impl Item {
         self.children.retain(|s| s != child);
     }
 
-    pub fn parents(&self) -> &[String] {
-        self.parent.as_slice()
+    pub fn parent(&self) -> Option<&str> {
+        self.parent.as_deref()
     }
 
     pub fn set_parent(&mut self, parent: Option<String>) {

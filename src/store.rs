@@ -93,6 +93,27 @@ pub mod inner {
         relayout: bool,
     }
 
+    /// see `Store::ancestors`
+    pub struct Ancestors<'a> {
+        store: &'a Store,
+        cur: Option<&'a Item>,
+        seen: HashSet<&'a str>,
+    }
+
+    impl<'a> Iterator for Ancestors<'a> {
+        type Item = &'a Item;
+
+        fn next(&mut self) -> Option<&'a Item> {
+            let next = self
+                .cur
+                .and_then(|i| i.parent())
+                .filter(|p| self.seen.insert(*p))
+                .and_then(|p| self.store.items.get(p));
+            self.cur = next;
+            next
+        }
+    }
+
     impl Store {
         pub fn check_id(&self, id: &String, itself: bool) -> Result<(), Box<dyn Error>> {
             if itself && !self.items.contains_key(id) {
@@ -112,7 +133,7 @@ pub mod inner {
                     return Err(error::not_found(id));
                 }
             }
-            for id in item.parents() {
+            if let Some(id) = item.parent() {
                 if !self.items.contains_key(id) {
                     return Err(error::not_found(id));
                 }
@@ -121,7 +142,7 @@ pub mod inner {
         }
 
         fn set_relations(&mut self, item: &Item, add: bool) {
-            for s in item.parents() {
+            if let Some(s) = item.parent() {
                 if let Some(i) = self.items.get_mut(s) {
                     if add {
                         i.add_child(item.id());
@@ -133,7 +154,7 @@ pub mod inner {
             for s in item.children() {
                 if let Some(i) = self.items.get_mut(s) {
                     if add {
-                        if let Some(old) = i.parents().first().cloned() {
+                        if let Some(old) = i.parent().map(str::to_owned) {
                             if let Some(o) = self.items.get_mut(&old) {
                                 o.retain_child(s);
                             }
@@ -194,7 +215,7 @@ pub mod inner {
             let dangling: Vec<String> = store
                 .items
                 .values()
-                .filter(|i| i.parents().first().is_some_and(|p| !store.items.contains_key(p)))
+                .filter(|i| i.parent().is_some_and(|p| !store.items.contains_key(p)))
                 .map(|i| i.id().to_owned())
                 .collect();
             for id in dangling {
@@ -203,7 +224,7 @@ pub mod inner {
             let pairs: Vec<(String, String)> = store
                 .items
                 .values()
-                .flat_map(|i| i.parents().iter().map(|p| (p.to_owned(), i.id().to_owned())))
+                .filter_map(|i| i.parent().map(|p| (p.to_owned(), i.id().to_owned())))
                 .collect();
             for (parent, child) in pairs {
                 if let Some(p) = store.items.get_mut(&parent) {
@@ -252,15 +273,7 @@ pub mod inner {
 
         /// items/<ancestors>/<id>.md, unknown ancestors and cycles end the chain
         fn item_path(&self, id: &str) -> PathBuf {
-            let mut chain = vec![];
-            let mut cur = self.items.get(id).and_then(|i| i.parents().first());
-            while let Some(p) = cur {
-                if p == id || chain.contains(&p) || !self.items.contains_key(p) {
-                    break;
-                }
-                chain.push(p);
-                cur = self.items.get(p).and_then(|i| i.parents().first());
-            }
+            let chain: Vec<&String> = self.ancestors(id).map(|a| a.id()).collect();
             let mut path = if self.archived.contains(id) { Self::archive_dir(&self.root) } else { Self::items_dir(&self.root) };
             for p in chain.iter().rev() {
                 path.push(p);
@@ -368,37 +381,20 @@ pub mod inner {
             Ok(())
         }
 
+        /// the parent of `id`, its parent and so on; ends at an unknown
+        /// parent or where the chain runs into a cycle
+        pub fn ancestors(&self, id: &str) -> Ancestors<'_> {
+            let cur = self.items.get(id);
+            Ancestors { store: self, cur, seen: cur.map(|i| i.id().as_str()).into_iter().collect() }
+        }
+
         /// true if `ancestor` is `id` or one of its parents, transitively
-        fn is_ancestor(&self, ancestor: &str, id: &str) -> bool {
-            let mut seen = HashSet::new();
-            let mut cur = Some(id.to_owned());
-            while let Some(c) = cur {
-                if c == ancestor {
-                    return true;
-                }
-                if !seen.insert(c.clone()) {
-                    return false;
-                }
-                cur = self.items.get(&c).and_then(|i| i.parents().first().cloned());
-            }
-            false
+        pub fn is_ancestor(&self, ancestor: &str, id: &str) -> bool {
+            ancestor == id || self.ancestors(id).any(|a| a.id() == ancestor)
         }
 
         /// gives `old` the id `new`: its file, its children's parent,
         /// blockers everywhere and `[[old]]` links in every body
-        /// `id` is `goal` or lies below it
-        pub fn has_ancestor_or_is(&self, id: &str, goal: &str) -> bool {
-            let mut cur = Some(id.to_string());
-            for _ in 0..=MAX_DEPTH * 10 {
-                match cur {
-                    Some(c) if c == goal => return true,
-                    Some(c) => cur = self.get_item(&c).and_then(|i| i.parents().first().cloned()),
-                    None => return false,
-                }
-            }
-            false
-        }
-
         pub fn rename(&mut self, old: &str, new: &str) -> Result<(), Box<dyn Error>> {
             crate::util::check_id(new)?;
             // archived children, blockers and links follow too
@@ -419,7 +415,7 @@ pub mod inner {
             let link = (format!("[[{}]]", old), format!("[[{}]]", new));
             for (id, i) in self.items.iter_mut() {
                 let mut changed = false;
-                if i.parents().first().is_some_and(|p| p == old) {
+                if i.parent() == Some(old) {
                     i.set_parent(Some(new.to_owned()));
                     changed = true;
                 }
@@ -527,26 +523,13 @@ pub mod inner {
             seen.len()
         }
 
-        /// how much an open item needs attention, 0 for closed ones: deadline
-        /// pressure (hard and soft), items waiting on it, priority and age,
-        /// weighted by config `score`
         /// the first ancestor value of `get` for an item without its own:
         /// (value, from an ancestor)
         fn inherited<T: Clone>(&self, id: &str, get: impl Fn(&Item) -> Option<T>) -> Option<(T, bool)> {
-            let mut seen = HashSet::new();
-            let mut cur = self.items.get(id);
-            let mut own = true;
-            while let Some(i) = cur {
-                if !seen.insert(i.id().clone()) {
-                    break;
-                }
-                if let Some(v) = get(i) {
-                    return Some((v, !own));
-                }
-                own = false;
-                cur = i.parents().first().and_then(|p| self.items.get(p));
+            if let Some(v) = get(self.items.get(id)?) {
+                return Some((v, false));
             }
-            None
+            self.ancestors(id).find_map(&get).map(|v| (v, true))
         }
 
         /// the priority that counts: its own, else the nearest ancestor's
@@ -583,6 +566,9 @@ pub mod inner {
             Some((done[done.len() / 2], true))
         }
 
+        /// how much an open item needs attention, 0 for closed ones: deadline
+        /// pressure (hard and soft), items waiting on it, priority and age,
+        /// weighted by config `score`
         pub fn score(&self, id: &str, now: i64) -> i64 {
             let Some(i) = self.items.get(id).filter(|i| i.status().is_none_or(|s| s.is_open())) else {
                 return 0;
@@ -799,7 +785,7 @@ pub mod inner {
             let ids: Vec<String> = archive.keys().cloned().collect();
             self.items.extend(archive);
             for id in ids {
-                if let Some(p) = self.items[&id].parents().first().cloned() {
+                if let Some(p) = self.items[&id].parent().map(str::to_owned) {
                     if let Some(p) = self.items.get_mut(&p) {
                         p.add_child(&id);
                     }
@@ -861,12 +847,11 @@ pub mod inner {
         fn reopen_archived(&mut self) {
             let open: Vec<String> = self.archived.iter().filter(|id| self.items.get(*id).is_some_and(|i| i.is_open())).cloned().collect();
             for id in open {
-                let mut cur = Some(id);
-                while let Some(c) = cur {
+                let chain: Vec<String> = std::iter::once(id.clone()).chain(self.ancestors(&id).map(|a| a.id().clone())).collect();
+                for c in chain {
                     if !self.archived.remove(&c) {
                         break;
                     }
-                    cur = self.items.get(&c).and_then(|i| i.parents().first().cloned());
                 }
             }
         }
@@ -907,7 +892,7 @@ pub mod inner {
                         let mut res2 = vec![];
                         if up {
                             res1 = self.recursive_execute(
-                                _item.parents(),
+                                _item.parent().map(str::to_owned).as_slice(),
                                 path,
                                 depth + 1,
                                 max_depth,
@@ -987,7 +972,7 @@ pub mod inner {
             store.add(item("c", Some("old"), vec![])).unwrap();
             store.add(item("new", None, vec!["c"])).unwrap();
 
-            assert_eq!(store.get_item("c").unwrap().parents(), ["new".to_string()]);
+            assert_eq!(store.get_item("c").unwrap().parent(), Some("new"));
             assert!(store.get_item("old").unwrap().children().is_empty());
         }
 
@@ -1037,7 +1022,7 @@ pub mod inner {
             let p = store.get_item("p").unwrap();
             assert_eq!(p.tags(), &vec!["new".to_string()]);
             assert_eq!(p.children(), &vec!["c".to_string()]);
-            assert_eq!(store.get_item("c").unwrap().parents(), ["p".to_string()]);
+            assert_eq!(store.get_item("c").unwrap().parent(), Some("p"));
         }
 
         #[test]
@@ -1050,11 +1035,11 @@ pub mod inner {
             store.move_item("c", Some("b")).unwrap();
             assert!(store.get_item("a").unwrap().children().is_empty());
             assert_eq!(store.get_item("b").unwrap().children(), &vec!["c".to_string()]);
-            assert_eq!(store.get_item("c").unwrap().parents(), ["b".to_string()]);
+            assert_eq!(store.get_item("c").unwrap().parent(), Some("b"));
 
             store.move_item("c", None).unwrap();
             assert!(store.get_item("b").unwrap().children().is_empty());
-            assert!(store.get_item("c").unwrap().parents().is_empty());
+            assert!(store.get_item("c").unwrap().parent().is_none());
         }
 
         #[test]
@@ -1074,7 +1059,7 @@ pub mod inner {
             s.save().unwrap();
             let s = Store::new(dir.path()).unwrap();
             assert!(s.get_item("goal").is_none());
-            assert_eq!(s.get_item("kid").unwrap().parents(), ["agents".to_string()]);
+            assert_eq!(s.get_item("kid").unwrap().parent(), Some("agents"));
             assert_eq!(s.get_item("agents").unwrap().children(), &vec!["kid".to_string()]);
             let o = s.get_item("other").unwrap();
             assert_eq!(o.blocked_by(), &vec!["agents".to_string()]);
@@ -1146,7 +1131,7 @@ pub mod inner {
             assert!(store.move_item("a", Some("a")).is_err());
             assert!(store.move_item("a", Some("x")).is_err());
             assert!(store.move_item("x", None).is_err());
-            assert!(store.get_item("a").unwrap().parents().is_empty());
+            assert!(store.get_item("a").unwrap().parent().is_none());
         }
 
         #[test]
@@ -1183,6 +1168,22 @@ pub mod inner {
             let short = store.short_ids();
             assert_eq!((short["abcdef"].as_str(), short["abxyzq"].as_str()), ("abc", "abx"));
             assert_eq!((short["kmnpqr"].as_str(), short["x"].as_str()), ("km", "x"));
+        }
+
+        #[test]
+        fn ancestors_walk_up_and_stop_at_cycles() {
+            let mut store = empty_store();
+            store.add(item("a", None, vec![])).unwrap();
+            store.add(item("b", Some("a"), vec![])).unwrap();
+            store.add(item("c", Some("b"), vec![])).unwrap();
+            let up: Vec<&String> = store.ancestors("c").map(|i| i.id()).collect();
+            assert_eq!(up, ["b", "a"]);
+            assert!(store.is_ancestor("a", "c") && store.is_ancestor("c", "c") && !store.is_ancestor("c", "a"));
+            assert_eq!(store.ancestors("x").count(), 0);
+            // a cycle (only possible on disk) ends the walk
+            store.get_item_mut("a").unwrap().set_parent(Some("c".into()));
+            let up: Vec<&String> = store.ancestors("c").map(|i| i.id()).collect();
+            assert_eq!(up, ["b", "a"], "stops before c again");
         }
 
         #[test]
@@ -1260,7 +1261,7 @@ pub mod inner {
             assert!(items.join("q/c/g.md").is_file());
 
             let reloaded = Store::new(dir.path()).unwrap();
-            assert_eq!(reloaded.get_item("g").unwrap().parents(), &["c".to_string()]);
+            assert_eq!(reloaded.get_item("g").unwrap().parent(), Some("c"));
             assert_eq!(reloaded.get_item("q").unwrap().children(), &vec!["c".to_string()]);
         }
 
@@ -1276,8 +1277,8 @@ pub mod inner {
             std::fs::write(items.join("orphan/lost.md"), "---\nid: lost\n---\nlost\n").unwrap();
 
             let mut store = Store::new(dir.path()).unwrap();
-            assert_eq!(store.get_item("moved").unwrap().parents(), &["p".to_string()]);
-            assert!(store.get_item("lost").unwrap().parents().is_empty());
+            assert_eq!(store.get_item("moved").unwrap().parent(), Some("p"));
+            assert!(store.get_item("lost").unwrap().parent().is_none());
             assert!(store.save().unwrap().is_empty(), "reads write nothing");
 
             store.get_item_mut("p").unwrap();

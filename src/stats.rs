@@ -298,18 +298,9 @@ pub struct StoreStats {
 
 /// the nearest note tagged goal at or above `id`
 pub fn goal_of<'a>(store: &'a Store, id: &str) -> Option<&'a Item> {
-    let mut seen = std::collections::HashSet::new();
-    let mut cur = store.get_item(id);
-    while let Some(i) = cur {
-        if !seen.insert(i.id().clone()) {
-            break;
-        }
-        if i.status().is_none() && i.tags().iter().any(|t| t == "goal") {
-            return Some(i);
-        }
-        cur = i.parents().first().and_then(|p| store.get_item(p));
-    }
-    None
+    std::iter::once(store.get_item(id)?)
+        .chain(store.ancestors(id))
+        .find(|i| i.status().is_none() && i.tags().iter().any(|t| t == "goal"))
 }
 
 /// the value of the first `merge_by` key the item has

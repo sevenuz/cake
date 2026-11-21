@@ -35,7 +35,7 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
 
         if workflow && has("reply") && open {
             // a comment becomes text of the item it was about
-            if let Some(parent) = item.parents().first().cloned() {
+            if let Some(parent) = item.parent().map(str::to_owned) {
                 what.push(format!("comment appended to {}, item removed", parent));
                 if apply {
                     let date: String = crate::util::format_timestamp(item.timestamp()).chars().take(10).collect();
@@ -75,7 +75,7 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
             }
         } else if item.status().is_none() {
             let unapproved_plan = !mine && item.content().contains("done when") && !has("doc");
-            let old_inbox = mine && item.parents().is_empty() && !has("triaged") && item.children().is_empty();
+            let old_inbox = mine && item.parent().is_none() && !has("triaged") && item.children().is_empty();
             if unapproved_plan || old_inbox {
                 what.push(if old_inbox { "inbox (not triaged yet)".into() } else { "inbox (plan not approved yet)".into() });
                 next.set_status(Status::Inbox).ok();

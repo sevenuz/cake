@@ -79,7 +79,7 @@ where
     }
     item.set_assignee(options.assignee);
     // subtasks are reviewed by whoever owns the parent
-    let parent_owner = item.parents().first().and_then(|p| store.get_item(p)).and_then(|p| p.owner().cloned());
+    let parent_owner = item.parent().and_then(|p| store.get_item(p)).and_then(|p| p.owner().cloned());
     let owner = options.owner.or(parent_owner).or_else(|| (options.status == Some(Status::Task)).then(|| options.user.clone()));
     item.set_owner(owner);
     item.set_due(options.due).map_err(error::invalid)?;
@@ -621,7 +621,7 @@ where
 {
     debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
     let show_closed = all || !selector.ids.is_empty() || !selector.status.is_empty();
-    let in_scope = |id: &str| scope.is_none_or(|g| store.has_ancestor_or_is(id, g));
+    let in_scope = |id: &str| scope.is_none_or(|g| store.is_ancestor(g, id));
     let ids: HashSet<String> = selector
         .get(store, true)
         .into_iter()
@@ -685,7 +685,7 @@ fn tree(store: &Store, ids: &HashSet<String>) -> Vec<(String, String)> {
     }
     let roots = sorted(
         ids.iter()
-            .filter(|id| store.get_item(id).unwrap().parents().first().is_none_or(|p| !ids.contains(p)))
+            .filter(|id| store.get_item(id).unwrap().parent().map_or(true, |p| !ids.contains(p)))
             .cloned()
             .collect(),
     );
