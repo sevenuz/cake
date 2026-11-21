@@ -5,9 +5,9 @@ use super::*;
 use super::list::matches;
 
 /// body without its `# title` line
-pub(super) fn body_of(item: &Value) -> String {
-    let body = str_of(item, "body");
-    let title = format!("# {}", str_of(item, "title"));
+pub(super) fn body_of(item: &Item) -> String {
+    let body = item.content();
+    let title = format!("# {}", item.title());
     body.lines().filter(|l| l.trim() != title).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
@@ -53,7 +53,7 @@ pub(super) fn answer_of((letter, text): &Choice) -> String {
 
 /// the card of an answer or review item: text and options (the last one
 /// takes own words)
-pub(super) fn card_of(kind: Module, item: &Value, all: &[Value]) -> (String, Vec<Choice>) {
+pub(super) fn card_of(kind: Module, item: &Item, all: &[&Item]) -> (String, Vec<Choice>) {
     let g = style::g();
     let body = body_of(item);
     let (context, mut options): (String, Vec<Choice>) = match kind {
@@ -65,8 +65,8 @@ pub(super) fn card_of(kind: Module, item: &Value, all: &[Value]) -> (String, Vec
             // a parent: its parts with their result
             let parts: Vec<String> = all
                 .iter()
-                .filter(|c| str_of(c, "parent") == str_of(item, "id") && !c["status"].is_null())
-                .map(|c| format!("- {} {}", if str_of(c, "status") == "done" { g.check } else { g.dropped }, str_of(c, "title")))
+                .filter(|c| c.parent() == Some(item.id().as_str()) && c.status().is_some())
+                .map(|c| format!("- {} {}", if status_of(c) == "done" { g.check } else { g.dropped }, c.title()))
                 .collect();
             let text = if parts.is_empty() { body } else { format!("{}\n\nparts:\n{}", body, parts.join("\n")) };
             (text, vec![(None, "ok, done".into()), (None, "drop".into())])
@@ -90,25 +90,25 @@ pub(super) struct View<'a> {
 impl View<'_> {
     /// the detail box of the hovered row: title, the fields, the whole
     /// text; for an open answer or review item its options (`sel` marked)
-    pub(super) fn detail(&self, item: &Value, all: &[Value], actions: bool, sel: Option<usize>, width: u16) -> (String, Vec<Line<'static>>, Vec<Line<'static>>) {
+    pub(super) fn detail(&self, item: &Item, store: &Store, all: &[&Item], actions: bool, sel: Option<usize>, width: u16) -> (String, Vec<Line<'static>>, Vec<Line<'static>>) {
         let (t, g) = (theme::t(), style::g());
-        let with_options = actions && self.kind.cards() && (self.reopen || matches(self.kind, item, all, self.user, self.since));
+        let with_options = actions && self.kind.cards() && (self.reopen || matches(self.kind, item, store, self.user, self.since));
         let (text, options) = if with_options { card_of(self.kind, item, all) } else { (body_of(item), vec![]) };
         // the fields are in the tree row, not repeated here; tags may be
         // hidden there (#) or cut
         let mut lines: Vec<Line<'static>> = vec![];
-        let tags: Vec<String> = item["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| format!("#{}", t)).collect();
+        let tags: Vec<String> = item.tags().iter().map(|t| format!("#{}", t)).collect();
         if !tags.is_empty() {
             lines.push(Line::from(Span::styled(tags.join(" "), Style::default().fg(t.tag))));
         }
-        let commits: Vec<&str> = item["commits"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect();
+        let commits = item.commits();
         if !commits.is_empty() {
             lines.push(Line::from(Span::styled(format!("commits {}", commits.join(" ")), dim())));
         }
         if let Some(what) = news_what(item, self.user, self.since).filter(|_| self.kind == Module::News) {
             lines.push(Line::from(vec![Span::styled("what ", dim()), Span::raw(what)]));
         }
-        if let Some(r) = self.results.get(str_of(item, "id")) {
+        if let Some(r) = self.results.get(item.id()) {
             lines.push(Line::from(vec![Span::styled("this run ", dim()), Span::styled(r.clone(), Style::default().fg(t.ok))]));
         }
         if !text.trim().is_empty() {
@@ -126,7 +126,7 @@ impl View<'_> {
                 hanging(lead, text, if chosen { bold().fg(t.hint) } else { Style::default() }, width.saturating_sub(4) as usize)
             })
             .collect();
-        let title = if actions { str_of(item, "title").to_string() } else { format!("{} · context, no actions here", str_of(item, "title")) };
+        let title = if actions { item.title() } else { format!("{} · context, no actions here", item.title()) };
         (title, lines, choices)
     }
 }
@@ -161,12 +161,12 @@ pub(super) fn hanging(lead: Span<'static>, text: &str, style: Style, width: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn card_options_end_with_own_words() {
         style::init("unicode");
-        let q = json!({"id": "q", "title": "Raw?", "body": "# Raw?\n\nWhy.\n\n- a) always\n- b) with -d (recommended)"});
+        let mut q = Item::new("q".into(), vec![], None, vec![]);
+        q.set_content("# Raw?\n\nWhy.\n\n- a) always\n- b) with -d (recommended)".into());
         let (ctx, opts) = card_of(Module::Answer, &q, &[]);
         assert_eq!(ctx, "Why.");
         let texts: Vec<&str> = opts.iter().map(|(_, t)| t.as_str()).collect();

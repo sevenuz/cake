@@ -4,17 +4,13 @@
 use super::*;
 pub(super) use crate::actions::{Before, Change};
 
-pub(super) fn tags_of(i: &Value) -> Vec<String> {
-    i["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(String::from).collect()
-}
-
-pub(super) fn before(i: &Value) -> Before {
+pub(super) fn before(i: &Item) -> Before {
     Before {
-        status: i["status"].as_str().unwrap_or("note").to_string(),
-        who: i["assignee"].as_str().map(String::from),
-        prio: i["priority"].as_u64(),
-        due: i["due"].as_str().map(String::from),
-        deadline: i["deadline"].as_str().map(String::from),
-        tags: tags_of(i),
+        status: i.status().map_or("note", |s| s.as_str()).to_string(),
+        who: i.assignee().cloned(),
+        prio: i.priority(),
+        due: i.due().cloned(),
+        deadline: i.deadline().cloned(),
+        tags: i.tags().clone(),
     }
 }

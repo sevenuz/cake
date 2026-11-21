@@ -113,16 +113,21 @@ pub fn add(config: &Config, store: &mut Store, content: Option<String>, options:
     Ok(Report::Items(vec![id]))
 }
 
-/// the default goal of the dir we run in, when it links to this store; a
-/// goal that is gone: the top level, with a warning
-fn default_parent(store: &Store) -> Option<String> {
+/// the goal the dir we run in is linked to, when the link is to this store
+fn linked_goal(store: &Store) -> Option<String> {
     let cwd = std::env::current_dir().ok()?;
     let (linked, parent) = crate::stores::link_of(&crate::stores::load().ok()?, &cwd)?;
     let same = |a: &Path| fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
     if same(&linked) != same(store.root()) {
         return None;
     }
-    let parent = parent?;
+    parent
+}
+
+/// the default goal of the dir we run in, when it links to this store; a
+/// goal that is gone: the top level, with a warning
+fn default_parent(store: &Store) -> Option<String> {
+    let parent = linked_goal(store)?;
     out::debug(&format!("scope: goal {} (this dir is linked to it in stores.json)", parent));
     if store.get_item(&parent).is_none() {
         eprintln!("the goal {} of this dir is gone: added at the top level (cake --store … init --parent <id> to fix)", parent);
@@ -753,6 +758,20 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
     }
     let ids = order.into_iter().map(|(_, id)| id).collect();
     Ok(if long { Report::Items(ids) } else { Report::Brief(ids) })
+}
+
+/// the ids `cake ls` lists (`all`: `ls -A`, closed ones too), in its
+/// order; quiet, for the form
+pub fn ordered(store: &Store, all: bool) -> Vec<String> {
+    let scope = linked_goal(store).filter(|g| store.get_item(g).is_some());
+    let selector = Selector { rchildren: true, ..Default::default() };
+    let ids: HashSet<String> = selector
+        .get(store, true)
+        .into_iter()
+        .filter(|id| all || store.get_item(id).is_some_and(|i| i.status().is_none_or(|s| s.is_open())))
+        .filter(|id| scope.as_deref().is_none_or(|g| store.is_ancestor(g, id)))
+        .collect();
+    tree(store, &ids).into_iter().map(|(_, id)| id).collect()
 }
 
 /// depth-first order of `ids` as (tree prefix, id): items whose parent is not

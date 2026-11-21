@@ -56,12 +56,10 @@ impl Cx<'_> {
             spans.push(Span::styled(format!("  {}", after), dim()));
         }
         // who, prio, estimate, dates: as in the form's tree
-        if let Some(v) = srcs[n].store.item_json(i.id()) {
-            let f = crate::tui::fields::fields(&v, user, 0, false, false);
-            if !f.is_empty() {
-                spans.push(Span::raw("  "));
-                spans.extend(f);
-            }
+        let f = crate::tui::fields::fields(i, &srcs[n].store, user, 0, false, false);
+        if !f.is_empty() {
+            spans.push(Span::raw("  "));
+            spans.extend(f);
         }
         Row { store: Some(n), id: Some(i.id().clone()), module, line: Line::from(spans) }
     }

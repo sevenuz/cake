@@ -17,25 +17,25 @@ use screen::*;
 
 use keys::{Act, Buf, Keymap, Text as TextKey};
 
-use crate::tui::fields::{fields, news_what, str_of};
+use crate::item::Item;
+use crate::store::Store;
+use crate::tui::fields::{fields, news_what, status_of};
 use crate::config::Config;
-use crate::tui::{bold, dim, exe};
+use crate::tui::{bold, dim};
 use crate::{error, markdown, style, theme};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 use ratatui::DefaultTerminal;
-use serde_json::Value;
 use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// set for the form's own cake calls: built-ins without alias overrides
 pub const PLAIN_ENV: &str = "CAKE_PLAIN";
 
-/// one store as the form uses it: reads through `cake ls`, writes in
-/// process through `crate::actions`
+/// one store as the form uses it: read whole, written through
+/// `crate::actions`
 struct Cake<'a> {
     root: &'a Path,
     config: &'a Config,
@@ -52,26 +52,18 @@ impl Cake<'_> {
         crate::actions::add(self.config, self.root, body, parent)
     }
 
-    /// runs `cake --store <root> <args> --json`, returns the items
-    fn call(&self, args: &[&str]) -> Result<Vec<Value>, Box<dyn Error>> {
-        let out = Command::new(exe())
-            .arg("--store")
-            .arg(self.root)
-            .args(args)
-            .arg("--json")
-            .env(PLAIN_ENV, "1")
-            .output()?;
-        let v: Value = serde_json::from_slice(&out.stdout)
-            .map_err(|_| error::invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()))?;
-        if let Some(e) = v.get("error") {
-            return Err(error::invalid(e["message"].as_str().unwrap_or("cake failed").to_string()));
+    /// the store as `cake ls -A` lists it: every item, in its order; during
+    /// a merge without the conflicted items
+    fn read(&self) -> Result<list::Snapshot, Box<dyn Error>> {
+        let _lock = crate::util::lock(self.root, false)?;
+        let mut skip = vec![];
+        if self.config.git_store(self.root) && crate::git::merge_in_progress(self.root)? {
+            skip = crate::git::conflicted_files(self.root)?.iter().map(|f| self.root.join(f)).collect();
         }
-        Ok(v["items"].as_array().cloned().unwrap_or_default())
+        let store = Store::new_except(self.root, &skip)?;
+        let order = crate::commands::ordered(&store, true);
+        Ok(list::Snapshot { store, order })
     }
-}
-
-fn find<'a>(all: &'a [Value], id: &str) -> Option<&'a Value> {
-    all.iter().find(|i| str_of(i, "id") == id)
 }
 
 /// an item of a store
@@ -137,8 +129,8 @@ struct RunState {
     done: Vec<bool>,
     /// items changed this run per store and module: they stay in that module
     changed: std::collections::HashMap<(PathBuf, Module), std::collections::HashSet<String>>,
-    /// `cake ls -l -A` per store with the disk stamp it was read at
-    cache: std::collections::HashMap<PathBuf, (crate::tui::Stamp, Vec<Value>)>,
+    /// each store as last read, with the disk stamp it was read at
+    cache: std::collections::HashMap<PathBuf, (crate::tui::Stamp, std::rc::Rc<list::Snapshot>)>,
     /// how far the card text could scroll at the last draw
     box_max: u16,
     /// what this run decided, shown on the last tab
@@ -476,10 +468,11 @@ pub fn run(root: &Path, config: &Config, user: &str, o: Options) -> Result<(), B
     // count first: per module for the header, all for the progress bar
     let mut per_module = vec![0usize; modules.len()];
     for ((_, root), since) in stores.iter().zip(&since) {
-        let cake = Cake { root, config };
+        // each store read once for all modules
+        let snap = Cake { root, config }.read()?;
         for (n, m) in modules.iter().enumerate() {
             if m.tree() {
-                per_module[n] += list::count(&cake, *m, user, *since)?;
+                per_module[n] += list::count(&snap, *m, user, *since);
             }
         }
     }

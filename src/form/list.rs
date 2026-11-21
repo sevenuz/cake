@@ -5,58 +5,73 @@
 
 use super::tree::Tree;
 use super::*;
+use crate::tui::fields::status_of;
 use std::collections::HashSet;
+
+/// a store as the form read it, its items in the order `cake ls` lists
+/// them
+pub(super) struct Snapshot {
+    pub(super) store: Store,
+    pub(super) order: Vec<String>,
+}
+
+impl Snapshot {
+    /// the items in order, closed ones only with `closed` or when in `keep`
+    fn items(&self, closed: bool, keep: &HashSet<String>) -> Vec<&Item> {
+        self.order.iter().filter_map(|id| self.store.get_item(id)).filter(|i| closed || !is_closed(i) || keep.contains(i.id())).collect()
+    }
+}
 
 /// an item of the ALL tab at filter `level`: 0 open work (inbox, task,
 /// doing, review), 1 also notes, 2 also done and dropped
-fn in_all(i: &Value, level: u8) -> bool {
-    match str_of(i, "status") {
+fn in_all(i: &Item, level: u8) -> bool {
+    match status_of(i) {
         "inbox" | "task" | "doing" | "review" => true,
         "done" | "dropped" => level >= 2,
         _ => level >= 1,
     }
 }
 
-fn closed(i: &Value) -> bool {
-    matches!(str_of(i, "status"), "done" | "dropped")
+fn is_closed(i: &Item) -> bool {
+    matches!(status_of(i), "done" | "dropped")
 }
 
 /// is `i` one of the module's items
-pub(super) fn matches(kind: Module, i: &Value, all: &[Value], user: &str, since: i64) -> bool {
-    let status = str_of(i, "status");
-    let open = |id: &str| find(all, id).is_some_and(|x| matches!(str_of(x, "status"), "inbox" | "task" | "doing" | "review"));
-    let blocks_open = i["blocks"].as_array().is_some_and(|b| b.iter().any(|b| open(b.as_str().unwrap_or(""))));
+pub(super) fn matches(kind: Module, i: &Item, store: &Store, user: &str, since: i64) -> bool {
+    let status = status_of(i);
+    let open = |id: &String| store.get_item(id).is_some_and(|x| matches!(status_of(x), "inbox" | "task" | "doing" | "review"));
+    let blocks_open = store.blocks(i.id()).iter().any(open);
+    let is = |who: Option<&String>| who.is_some_and(|w| w == user);
     match kind {
         // read only: what agents did; finished work is in review instead
         Module::News => status != "review" && news_what(i, user, since).is_some(),
-        Module::Inbox => status == "inbox" || (status == "task" && i["assignee"].is_null()),
+        Module::Inbox => status == "inbox" || (status == "task" && i.assignee().is_none()),
         // a task for you that someone else's work waits on
-        Module::Answer => status == "task" && str_of(i, "assignee") == user && blocks_open,
-        Module::Review => status == "review" && (str_of(i, "owner") == user || i["owner"].is_null()),
-        Module::Mine => str_of(i, "assignee") == user && matches!(status, "task" | "doing") && !blocks_open,
-        Module::All => !closed(i),
+        Module::Answer => status == "task" && is(i.assignee()) && blocks_open,
+        Module::Review => status == "review" && (is(i.owner()) || i.owner().is_none()),
+        Module::Mine => is(i.assignee()) && matches!(status, "task" | "doing") && !blocks_open,
+        Module::All => !is_closed(i),
         Module::Dump => false,
     }
 }
 
-/// all items with closed ones only when changed this run; `cake ls` runs
-/// again only when the store changed on disk (own saves, agents, sync)
-fn load(ui: &mut Ui, cake: &Cake, root: &Path, changed: &HashSet<String>, with_closed: bool) -> Result<Vec<Value>, Box<dyn Error>> {
-    let stamp = crate::tui::disk_stamp(&root.join("items"));
-    let fresh = match ui.run.cache.get(root) {
-        Some((s, items)) if *s == stamp => items.clone(),
+/// the store as last read; read again only when it changed on disk (own
+/// saves, agents, sync)
+fn load(ui: &mut Ui, cake: &Cake) -> Result<std::rc::Rc<Snapshot>, Box<dyn Error>> {
+    let stamp = crate::tui::disk_stamp(&cake.root.join("items"));
+    match ui.run.cache.get(cake.root) {
+        Some((s, snap)) if *s == stamp => Ok(snap.clone()),
         _ => {
-            let items = cake.call(&["ls", "-l", "-A"])?;
-            ui.run.cache.insert(root.to_path_buf(), (stamp, items.clone()));
-            items
+            let snap = std::rc::Rc::new(cake.read()?);
+            ui.run.cache.insert(cake.root.to_path_buf(), (stamp, snap.clone()));
+            Ok(snap)
         }
-    };
-    Ok(fresh.into_iter().filter(|i| with_closed || !closed(i) || changed.contains(str_of(i, "id"))).collect())
+    }
 }
 
-pub(super) fn count(cake: &Cake, kind: Module, user: &str, since: i64) -> Result<usize, Box<dyn Error>> {
-    let all = cake.call(&["ls", "-l"])?;
-    Ok(all.iter().filter(|i| matches(kind, i, &all, user, since)).count())
+/// how many open items of the store are the module's
+pub(super) fn count(snap: &Snapshot, kind: Module, user: &str, since: i64) -> usize {
+    snap.items(false, &HashSet::new()).into_iter().filter(|i| matches(kind, i, &snap.store, user, since)).count()
 }
 
 /// who `w` cycles through: you, ai, agents and people of the store config
@@ -126,7 +141,7 @@ fn item_keys(module: Module) -> &'static [(Key, &'static str)] {
 
 /// the change `act` makes to `item` in `module` and whether the cursor
 /// then moves on; None when the key does nothing to items there
-fn action(module: Module, act: Act, item: &Value, whos: &[String]) -> Option<(Change, bool)> {
+fn action(module: Module, act: Act, item: &Item, whos: &[String]) -> Option<(Change, bool)> {
     let (_, what, next) = item_keys(module).iter().find_map(|(k, _)| match k {
         Key::Item(acts) => acts.iter().find(|(a, _, _)| *a == act),
         _ => None,
@@ -136,13 +151,13 @@ fn action(module: Module, act: Act, item: &Value, whos: &[String]) -> Option<(Ch
         Do::Drop => Change::Status("dropped"),
         Do::Task => Change::Status("task"),
         Do::Note => Change::Status("note"),
-        Do::Timer => Change::Timer(str_of(item, "status") != "doing"),
+        Do::Timer => Change::Timer(status_of(item) != "doing"),
         Do::Hold => Change::Hold,
         Do::Who => {
-            let at = item["assignee"].as_str().and_then(|w| whos.iter().position(|x| x == w));
+            let at = item.assignee().and_then(|w| whos.iter().position(|x| x == w));
             Change::Who(Some(whos[at.map_or(0, |a| (a + 1) % whos.len())].clone()))
         }
-        Do::Prio => Change::Prio(match item["priority"].as_u64() {
+        Do::Prio => Change::Prio(match item.priority() {
             None => Some(1),
             Some(p) if p >= 3 => None,
             Some(p) => Some(p + 1),
@@ -263,10 +278,12 @@ struct Ctx<'a> {
 /// one pass of the module loop: the tree, its rows and the hovered item
 struct Shown<'a> {
     tree: Tree<'a>,
-    all: &'a [Value],
+    store: &'a Store,
+    /// the store's items this run shows, in its order
+    all: &'a [&'a Item],
     rows: Vec<super::tree::Row>,
     cur: usize,
-    item: Value,
+    item: &'a Item,
     editable: bool,
     /// answer, review: the card has options for the hovered item
     with_options: bool,
@@ -308,21 +325,21 @@ enum Rows<'a> {
 
 /// the items of the store this run shows, closed ones only when changed
 /// this run or with the ALL filter at its last level, in the run's order
-fn load_items(ui: &mut Ui, ctx: &Ctx, changed: &HashSet<String>, level: u8) -> Result<Vec<Value>, Box<dyn Error>> {
-    let mut all = load(ui, ctx.cake, ctx.root, changed, level >= 2)?;
+fn load_items<'a>(ui: &mut Ui, ctx: &Ctx, snap: &'a Snapshot, changed: &HashSet<String>, level: u8) -> Vec<&'a Item> {
+    let mut all = snap.items(level >= 2, changed);
     keep_order(ui.run.order.entry(ctx.root.to_path_buf()).or_default(), &mut all);
-    Ok(all)
+    all
 }
 
 /// the module's items as tree rows and the cursor on its item; counts,
 /// the total and the header's done mark follow what is shown
-fn load_rows<'a>(ui: &mut Ui, ctx: &Ctx, st: &mut State, all: &'a [Value], changed: &HashSet<String>, level: u8) -> Rows<'a> {
+fn load_rows<'a>(ui: &mut Ui, ctx: &Ctx, st: &mut State, (store, all): (&'a Store, &'a [&'a Item]), changed: &HashSet<String>, level: u8) -> Rows<'a> {
     let (kind, user, since) = (ctx.kind, ctx.user, ctx.since);
-    let tagged = |i: &Value| ui.run.tag_filter.as_ref().is_none_or(|t| i["tags"].as_array().is_some_and(|ts| ts.iter().any(|x| x.as_str() == Some(t))));
+    let tagged = |i: &Item| ui.run.tag_filter.as_ref().is_none_or(|t| i.tags().contains(t));
     let mut matched: Vec<String> = all
         .iter()
-        .filter(|i| tagged(i) && if kind == Module::All { in_all(i, if ui.run.tag_filter.is_some() { level.max(1) } else { level }) } else { matches(kind, i, all, user, since) })
-        .map(|i| str_of(i, "id").to_string())
+        .filter(|i| tagged(i) && if kind == Module::All { in_all(i, if ui.run.tag_filter.is_some() { level.max(1) } else { level }) } else { matches(kind, i, store, user, since) })
+        .map(|i| i.id().clone())
         .collect();
     matched.extend(st.added.iter().filter(|id| !matched.contains(id)).cloned().collect::<Vec<_>>());
     // ALL shows the whole way up, the modules `tree_depth` parents
@@ -378,14 +395,15 @@ fn load_rows<'a>(ui: &mut Ui, ctx: &Ctx, st: &mut State, all: &'a [Value], chang
         (st.sel, st.scroll) = (0, 0);
     }
     st.cur_id = rows[cur].id.clone();
-    let item = tree.item(&st.cur_id).cloned().unwrap_or_default();
+    // rows come from `all`: the item is there
+    let Some(item) = tree.item(&st.cur_id) else { return Rows::Empty };
     let editable = rows[cur].editable;
     // answer, review: options for an open item; a review decided in
     // this run (ok, drop) can still be sent back as not ok yet
-    let reopen = kind == Module::Review && changed.contains(&st.cur_id) && matches!(str_of(&item, "status"), "done" | "dropped");
-    let with_options = editable && kind.cards() && (reopen || matches(kind, &item, all, user, since));
-    let n_opts = if with_options { card_of(kind, &item, all).1.len() } else { 0 };
-    Rows::Shown(Box::new(Shown { tree, all, rows, cur, item, editable, with_options, n_opts, reopen, all_done, level }))
+    let reopen = kind == Module::Review && changed.contains(&st.cur_id) && is_closed(item);
+    let with_options = editable && kind.cards() && (reopen || matches(kind, item, store, user, since));
+    let n_opts = if with_options { card_of(kind, item, all).1.len() } else { 0 };
+    Rows::Shown(Box::new(Shown { tree, store, all, rows, cur, item, editable, with_options, n_opts, reopen, all_done, level }))
 }
 
 /// the screen of one pass: the head line and the tree, the hovered
@@ -397,8 +415,8 @@ fn build_screen(ui: &Ui, ctx: &Ctx, st: &mut State, v: &Shown) -> Result<Screen,
     let view = View { kind, user, since, results: &results, reopen: v.reopen };
     let width = column_width(ui.term.size()?.width, ui.cfg.max_width);
     // the last column is the scrollbar's
-    let lines = v.tree.lines(&v.rows, v.cur, width.saturating_sub(2), &|i, context| fields(i, user, since, kind == Module::News, context), st.in_box);
-    let (card_title, card, choices) = view.detail(&v.item, v.all, v.editable, (st.in_box && v.with_options).then_some(st.sel), width);
+    let lines = v.tree.lines(&v.rows, v.cur, width.saturating_sub(2), &|i, context| fields(i, v.store, user, since, kind == Module::News, context), st.in_box);
+    let (card_title, card, choices) = view.detail(v.item, v.store, v.all, v.editable, (st.in_box && v.with_options).then_some(st.sel), width);
     let parts = legend(&ui.keys, kind, st.in_box, v.with_options, ui.run.all_filter);
     let parts: Vec<(&str, &str)> = parts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let title = if kind == Module::All { ["open work, by score", "open work and notes", "everything, closed too"][v.level as usize % 3] } else { kind.title() };
@@ -501,9 +519,9 @@ fn handle_act(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Sc
         },
         Act::Task | Act::Note | Act::Drop | Act::Who | Act::Prio | Act::Timer | Act::Complete | Act::Insert | Act::Choose(_) | Act::Confirm if !v.editable => st.note = context(),
         // the box: <cr> saves the marked option
-        Act::Confirm => change = choose(ui, screen, kind, &v.item, v.all, st.sel)?,
-        Act::Choose(n) if v.with_options => change = choose(ui, screen, kind, &v.item, v.all, n as usize - 1)?,
-        Act::Insert if v.with_options => change = choose(ui, screen, kind, &v.item, v.all, v.n_opts - 1)?,
+        Act::Confirm => change = choose(ui, screen, kind, v.item, v.all, st.sel)?,
+        Act::Choose(n) if v.with_options => change = choose(ui, screen, kind, v.item, v.all, n as usize - 1)?,
+        Act::Insert if v.with_options => change = choose(ui, screen, kind, v.item, v.all, v.n_opts - 1)?,
         Act::Filter if kind == Module::All => ui.run.all_filter = (ui.run.all_filter + 1) % 3,
         Act::Center => st.center = true,
         Act::Tags => ui.run.hide_tags = !ui.run.hide_tags,
@@ -526,7 +544,7 @@ fn handle_act(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Sc
             }
         }
         a => {
-            if let Some((c, next)) = action(kind, a, &v.item, &ctx.whos) {
+            if let Some((c, next)) = action(kind, a, v.item, &ctx.whos) {
                 (change, then_next) = (Some(c), next);
             }
         }
@@ -536,7 +554,7 @@ fn handle_act(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Sc
         then_next = true;
     }
     if let Some(c) = change {
-        let ok = commit(ui, ctx, screen, st, &v.item, &c)?;
+        let ok = commit(ui, ctx, screen, st, v.item, &c)?;
         if let (true, Change::Rename(new)) = (ok, &c) {
             st.cur_id = new.clone();
         }
@@ -551,12 +569,12 @@ fn handle_act(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Sc
 /// :all in the inbox: this row's status and who for every inbox item below it
 fn all_below(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Screen) -> Result<(), Box<dyn Error>> {
     let all = v.all;
-    let below: Vec<Value> = all
+    let below: Vec<&Item> = all
         .iter()
-        .filter(|i| matches(ctx.kind, i, all, ctx.user, ctx.since) && str_of(i, "id") != st.cur_id && has_ancestor(all, i, &st.cur_id))
-        .cloned()
+        .copied()
+        .filter(|i| matches(ctx.kind, i, v.store, ctx.user, ctx.since) && *i.id() != st.cur_id && has_ancestor(all, i, &st.cur_id))
         .collect();
-    let status: &'static str = match str_of(&v.item, "status") {
+    let status: &'static str = match status_of(v.item) {
         "task" => "task",
         "dropped" => "dropped",
         "" | "note" => "note",
@@ -565,7 +583,7 @@ fn all_below(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Scr
     for b in &below {
         commit(ui, ctx, screen, st, b, &Change::Status(status))?;
         if status == "task" {
-            let w = Change::Who(v.item["assignee"].as_str().map(String::from));
+            let w = Change::Who(v.item.assignee().cloned());
             commit(ui, ctx, screen, st, b, &w)?;
         }
     }
@@ -589,8 +607,9 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Module, user: &st
     loop {
         let changed = ui.run.changed.entry((root.to_path_buf(), kind)).or_default().clone();
         let level = if kind == Module::All { ui.run.all_filter } else { 0 };
-        let all = load_items(ui, &ctx, &changed, level)?;
-        let v = match load_rows(ui, &ctx, &mut st, &all, &changed, level) {
+        let snap = load(ui, cake)?;
+        let all = load_items(ui, &ctx, &snap, &changed, level);
+        let v = match load_rows(ui, &ctx, &mut st, (&snap.store, &all), &changed, level) {
             Rows::Shown(v) => v,
             Rows::Again => continue,
             Rows::Empty => return Ok((st.decided, Leave::Empty)),
@@ -615,12 +634,12 @@ pub(super) fn run(ui: &mut Ui, cake: &Cake, root: &Path, kind: Module, user: &st
 
 /// sorts `all` by the place each item was first seen; new ones go last
 /// in the order they come
-fn keep_order(seen: &mut std::collections::HashMap<String, usize>, all: &mut [Value]) {
+fn keep_order(seen: &mut std::collections::HashMap<String, usize>, all: &mut [&Item]) {
     for i in all.iter() {
         let n = seen.len();
-        seen.entry(str_of(i, "id").to_string()).or_insert(n);
+        seen.entry(i.id().clone()).or_insert(n);
     }
-    all.sort_by_key(|i| seen[str_of(i, "id")]);
+    all.sort_by_key(|i| seen[i.id()]);
 }
 
 fn toggle(set: &mut HashSet<String>, id: &str) {
@@ -629,12 +648,13 @@ fn toggle(set: &mut HashSet<String>, id: &str) {
     }
 }
 
-fn has_ancestor(all: &[Value], i: &Value, id: &str) -> bool {
-    let mut p = find(all, str_of(i, "parent"));
+fn has_ancestor(all: &[&Item], i: &Item, id: &str) -> bool {
+    let find = |p: Option<&str>| p.and_then(|p| all.iter().copied().find(|x| x.id() == p));
+    let mut p = find(i.parent());
     for _ in 0..crate::store::MAX_DEPTH {
         match p {
-            Some(x) if str_of(x, "id") == id => return true,
-            Some(x) => p = find(all, str_of(x, "parent")),
+            Some(x) if x.id() == id => return true,
+            Some(x) => p = find(x.parent()),
             None => return false,
         }
     }
@@ -642,7 +662,7 @@ fn has_ancestor(all: &[Value], i: &Value, id: &str) -> bool {
 }
 
 /// option `pick` of the card as a change; the last one asks for text
-fn choose(ui: &mut Ui, screen: &mut Screen, kind: Module, item: &Value, all: &[Value], pick: usize) -> Result<Option<Change>, Box<dyn Error>> {
+fn choose(ui: &mut Ui, screen: &mut Screen, kind: Module, item: &Item, all: &[&Item], pick: usize) -> Result<Option<Change>, Box<dyn Error>> {
     let (_, options) = card_of(kind, item, all);
     if pick >= options.len() {
         return Ok(None);
@@ -665,9 +685,9 @@ fn choose(ui: &mut Ui, screen: &mut Screen, kind: Module, item: &Value, all: &[V
 
 /// applies one change, remembers the item as changed and how it was;
 /// false (and a note) when it failed
-fn commit(ui: &mut Ui, ctx: &Ctx, screen: &mut Screen, st: &mut State, item: &Value, change: &Change) -> Result<bool, Box<dyn Error>> {
+fn commit(ui: &mut Ui, ctx: &Ctx, screen: &mut Screen, st: &mut State, item: &Item, change: &Change) -> Result<bool, Box<dyn Error>> {
     let (root, note, decided) = (ctx.root, &mut st.note, &mut st.decided);
-    let id = str_of(item, "id").to_string();
+    let id = item.id().clone();
     let key = ItemKey::new(root, &id);
     let result = match ui.save(screen, || ctx.cake.apply(&id, change, ctx.sort_who.as_deref()))? {
         Ok(r) => r,
@@ -721,37 +741,54 @@ fn commit(ui: &mut Ui, ctx: &Ctx, screen: &mut Screen, st: &mut State, item: &Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::item::Status;
+
+    /// an item `# title` with a status and an assignee
+    fn it(id: &str, status: Option<Status>, who: Option<&str>) -> Item {
+        let mut i = Item::new(id.into(), vec![], None, vec![]);
+        i.set_content(format!("# {}\n", id));
+        if let Some(s) = status {
+            i.set_status(s);
+        }
+        i.set_assignee(who.map(String::from));
+        i
+    }
+
+    fn store_of(items: Vec<Item>) -> Store {
+        let mut s = Store::new(Path::new("/definitely/does/not/exist/cake-form-test")).unwrap();
+        for i in items {
+            s.add(i);
+        }
+        s
+    }
 
     #[test]
     fn module_items() {
-        let all = vec![
-            json!({"id": "in", "status": "inbox"}),
-            json!({"id": "t0", "status": "task"}),
-            json!({"id": "q", "status": "task", "assignee": "jul", "blocks": ["w"]}),
-            json!({"id": "w", "status": "task", "assignee": "ai", "blocked_by": ["q"]}),
-            json!({"id": "m", "status": "doing", "assignee": "jul"}),
-            json!({"id": "r", "status": "review", "owner": "jul"}),
-            json!({"id": "n", "status": "task", "assignee": "ai", "by": "claude-code", "created": "2026-11-14T10:00:00Z"}),
-        ];
-        let ids = |k: Module| -> Vec<&str> { all.iter().filter(|i| matches(k, i, &all, "jul", 1)).map(|i| str_of(i, "id")).collect() };
-        assert_eq!(ids(Module::Inbox), ["in", "t0"]);
-        assert_eq!(ids(Module::Answer), ["q"]);
-        assert_eq!(ids(Module::Mine), ["m"]);
-        assert_eq!(ids(Module::Review), ["r"]);
-        assert_eq!(ids(Module::News), ["n"]);
-        let finished = vec![json!({"id": "f", "status": "review", "by": "claude-code", "created": "2026-11-14T10:00:00Z"})];
-        assert!(!matches(Module::News, &finished[0], &finished, "jul", 1), "finished work is in review, not news");
+        let mut w = it("w", Some(Status::Task), Some("ai"));
+        w.set_blocked_by(vec!["q".into()]);
+        let mut r = it("r", Some(Status::Review), None);
+        r.set_owner(Some("jul".into()));
+        let mut n = it("n", Some(Status::Task), Some("ai"));
+        n.set_by("claude-code".into());
+        let ids = ["in", "t0", "q", "w", "m", "r", "n"];
+        let store = store_of(vec![it("in", Some(Status::Inbox), None), it("t0", Some(Status::Task), None), it("q", Some(Status::Task), Some("jul")), w, it("m", Some(Status::Doing), Some("jul")), r, n]);
+        let of = |k: Module| -> Vec<&str> { ids.into_iter().filter(|id| matches(k, store.get_item(id).unwrap(), &store, "jul", 1)).collect() };
+        assert_eq!(of(Module::Inbox), ["in", "t0"]);
+        assert_eq!(of(Module::Answer), ["q"]);
+        assert_eq!(of(Module::Mine), ["m"]);
+        assert_eq!(of(Module::Review), ["r"]);
+        assert_eq!(of(Module::News), ["n"]);
+        let mut f = it("f", Some(Status::Review), None);
+        f.set_by("claude-code".into());
+        let finished = store_of(vec![f]);
+        assert!(!matches(Module::News, finished.get_item("f").unwrap(), &finished, "jul", 1), "finished work is in review, not news");
     }
 
     #[test]
     fn all_filter_levels() {
-        let ids = |level: u8| -> Vec<&str> {
-            ["inbox", "task", "doing", "review", "", "done", "dropped"].into_iter().filter(|s| in_all(&json!({"status": if s.is_empty() { Value::Null } else { json!(s) }}), level)).collect()
-        };
-        assert_eq!(ids(0), ["inbox", "task", "doing", "review"]);
-        assert_eq!(ids(1), ["inbox", "task", "doing", "review", ""]);
-        assert_eq!(ids(2).len(), 7);
+        let statuses = [Some(Status::Inbox), Some(Status::Task), Some(Status::Doing), Some(Status::Review), None, Some(Status::Done), Some(Status::Dropped)];
+        let count = |level: u8| statuses.iter().filter(|s| in_all(&it("x", **s, None), level)).count();
+        assert_eq!((count(0), count(1), count(2)), (4, 5, 7));
     }
 
     #[test]
@@ -763,7 +800,8 @@ mod tests {
         assert!(line(Module::Review).contains("c ok  dd drop  i not ok"), "{}", line(Module::Review));
         assert!(line(Module::All).contains("f more  c/dd/N/t done drop note task"), "{}", line(Module::All));
         assert!(line(Module::News).contains("read only:  s stop agent"), "{}", line(Module::News));
-        let item = json!({"id": "a", "status": "doing", "assignee": "jul", "priority": 3});
+        let mut item = it("a", Some(Status::Doing), Some("jul"));
+        item.set_priority(Some(3)).unwrap();
         let whos = vec!["jul".to_string(), "ai".to_string()];
         let act = |m: Module, a: Act| action(m, a, &item, &whos);
         assert!(matches!(act(Module::Inbox, Act::Note), Some((Change::Status("note"), true))));
@@ -794,39 +832,56 @@ mod tests {
 
     #[test]
     fn rows_keep_the_first_seen_order() {
+        let (a, b, c, d) = (it("a", None, None), it("b", None, None), it("c", None, None), it("d", None, None));
         let mut seen = std::collections::HashMap::new();
-        let mut all = vec![json!({"id": "a"}), json!({"id": "b"}), json!({"id": "c"})];
-        keep_order(&mut seen, &mut all);
+        keep_order(&mut seen, &mut [&a, &b, &c]);
         // after a change, ls sorts b last and a new item d comes first
-        let mut all = vec![json!({"id": "d"}), json!({"id": "a"}), json!({"id": "c"}), json!({"id": "b"})];
+        let mut all = vec![&d, &a, &c, &b];
         keep_order(&mut seen, &mut all);
-        let ids: Vec<&str> = all.iter().map(|i| str_of(i, "id")).collect();
+        let ids: Vec<&str> = all.iter().map(|i| i.id().as_str()).collect();
         assert_eq!(ids, ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_snapshot_shows_closed_items_only_when_asked_or_kept() {
+        let snap = Snapshot { store: store_of(vec![it("open", Some(Status::Task), None), it("gone", Some(Status::Done), None)]), order: vec!["gone".into(), "open".into()] };
+        let ids = |closed: bool, keep: &[&str]| -> Vec<String> { snap.items(closed, &keep.iter().map(|s| s.to_string()).collect()).iter().map(|i| i.id().clone()).collect() };
+        assert_eq!(ids(false, &[]), ["open"]);
+        assert_eq!(ids(false, &["gone"]), ["gone", "open"], "changed this run: kept, in the store's order");
+        assert_eq!(ids(true, &[]), ["gone", "open"]);
     }
 
     #[test]
     #[ignore]
     fn dump_screens_modules() {
         style::init(&std::env::var("CAKE_STYLE").unwrap_or("unicode".into()));
-        let item = |id: &str, parent: &str, title: &str, extra: Value| {
-            let mut v = json!({"id": id, "title": title, "parent": if parent.is_empty() { Value::Null } else { json!(parent) }, "body": format!("# {}\n\n- why: a line of text\n- done when: it shows", title)});
-            for (k, x) in extra.as_object().unwrap() {
-                v[k] = x.clone();
-            }
-            v
+        let item = |id: &str, parent: &str, title: &str, status: Option<Status>, who: Option<&str>| {
+            let mut i = it(id, status, who);
+            i.set_content(format!("# {}\n\n- why: a line of text\n- done when: it shows", title));
+            i.set_parent((!parent.is_empty()).then(|| parent.to_string()));
+            i
         };
-        let all = vec![
-            item("cli", "", "cake CLI: fast capture", json!({})),
-            item("sync", "cli", "Sync errors that say what failed", json!({"status": "task", "assignee": "ai"})),
-            item("hint", "sync", "Hint per error type", json!({"status": "task", "assignee": "claude-code", "blocked_by": ["raw"]})),
-            item("raw", "hint", "Show git's raw message too?", json!({"status": "task", "assignee": "jul", "blocks": ["hint"], "body": "# Show git's raw message too?\n\nGit's own text helps experts.\n\n- a) always\n- b) only with -d (recommended)"})),
-            item("feat", "sync", "Name the failed git step", json!({"status": "review", "owner": "jul"})),
-            item("pass", "", "renew passport", json!({"status": "inbox"})),
-            item("land", "", "call landlord", json!({"status": "task", "assignee": "jul", "due": "2026-11-20"})),
-        ];
+        let mut hint = item("hint", "sync", "Hint per error type", Some(Status::Task), Some("claude-code"));
+        hint.set_blocked_by(vec!["raw".into()]);
+        let mut raw = item("raw", "hint", "Show git's raw message too?", Some(Status::Task), Some("jul"));
+        raw.set_content("# Show git's raw message too?\n\nGit's own text helps experts.\n\n- a) always\n- b) only with -d (recommended)".into());
+        let mut feat = item("feat", "sync", "Name the failed git step", Some(Status::Review), None);
+        feat.set_owner(Some("jul".into()));
+        let mut land = item("land", "", "call landlord", Some(Status::Task), Some("jul"));
+        land.set_due(Some("2026-11-20".into())).unwrap();
+        let store = store_of(vec![
+            item("cli", "", "cake CLI: fast capture", None, None),
+            item("sync", "cli", "Sync errors that say what failed", Some(Status::Task), Some("ai")),
+            hint,
+            raw,
+            feat,
+            item("pass", "", "renew passport", Some(Status::Inbox), None),
+            land,
+        ]);
+        let all: Vec<&Item> = ["cli", "sync", "hint", "raw", "feat", "pass", "land"].iter().map(|id| store.get_item(id).unwrap()).collect();
         let results = std::collections::HashMap::new();
         for (kind, cur) in [(Module::Inbox, "pass"), (Module::Answer, "raw"), (Module::Review, "feat"), (Module::Mine, "land")] {
-            let tree = Tree::new(&all, all.iter().filter(|i| matches(kind, i, &all, "jul", 0)).map(|i| str_of(i, "id").to_string()), 2);
+            let tree = Tree::new(&all, all.iter().filter(|i| matches(kind, i, &store, "jul", 0)).map(|i| i.id().clone()), 2);
             let rows = tree.rows();
             let at = rows.iter().position(|r| r.id == cur).unwrap();
             let view = View { kind, user: "jul", since: 0, results: &results, reopen: false };
@@ -835,8 +890,8 @@ mod tests {
                 let it = tree.item(cur).unwrap();
                 let mut tree = Tree::new(&all, tree.matched.iter().cloned(), 2);
                 tree.accent = Some(kind.accent());
-                let lines = tree.lines(&rows, at, inner, &|i, c| fields(i, "jul", 0, kind == Module::News, c), false);
-                let (card_title, card, choices) = view.detail(it, &all, true, None, inner);
+                let lines = tree.lines(&rows, at, inner, &|i, c| fields(i, &store, "jul", 0, kind == Module::News, c), false);
+                let (card_title, card, choices) = view.detail(it, &store, &all, true, None, inner);
                 let mut tree_lines = vec![Line::from(Span::styled(format!("{} · cake", kind.title()), bold()))];
                 tree_lines.extend(lines);
                 let screen = Screen { tree: tree_lines, tree_focus: Some(at + 1), card_title, card, choices, keys: keys(&[("<tab>", "details"), ("e", "edit")]), ..Default::default() };

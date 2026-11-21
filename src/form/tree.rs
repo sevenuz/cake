@@ -3,10 +3,13 @@
 //! (kept until quit), and what the user opened (body and hidden children).
 
 use super::*;
+use crate::item::Item;
+use crate::tui::fields::status_of;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct Tree<'a> {
-    all: &'a [Value],
+    all: &'a [&'a Item],
+    by_id: HashMap<&'a str, &'a Item>,
     /// the module's items, editable
     pub matched: HashSet<String>,
     /// changed this run: shown with a check and editable, even when they no
@@ -42,19 +45,20 @@ pub(super) struct Row {
 }
 
 impl<'a> Tree<'a> {
-    pub fn new(all: &'a [Value], matched: impl IntoIterator<Item = String>, depth: usize) -> Self {
-        Tree { all, matched: matched.into_iter().collect(), changed: HashSet::new(), opened: HashSet::new(), depth, accent: None, mine: None, tags: false }
+    pub fn new(all: &'a [&'a Item], matched: impl IntoIterator<Item = String>, depth: usize) -> Self {
+        let by_id = all.iter().map(|i| (i.id().as_str(), *i)).collect();
+        Tree { all, by_id, matched: matched.into_iter().collect(), changed: HashSet::new(), opened: HashSet::new(), depth, accent: None, mine: None, tags: false }
     }
 
-    pub fn item(&self, id: &str) -> Option<&'a Value> {
-        find(self.all, id)
+    pub fn item(&self, id: &str) -> Option<&'a Item> {
+        self.by_id.get(id).copied()
     }
 
     /// rows in tree order (the order of `all`, children under their parent)
     pub fn rows(&self) -> Vec<Row> {
         let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
         for i in self.all {
-            children.entry(str_of(i, "parent")).or_default().push(str_of(i, "id"));
+            children.entry(parent_of(i)).or_default().push(i.id().as_str());
         }
         let exists = |id: &str| !id.is_empty() && self.item(id).is_some();
         let visible: HashSet<&str> = self.matched.iter().chain(&self.changed).map(String::as_str).filter(|id| exists(id)).collect();
@@ -63,14 +67,14 @@ impl<'a> Tree<'a> {
         let mut parents: HashSet<&str> = HashSet::new();
         for v in &visible {
             shown.insert(v);
-            let mut cur = str_of(self.item(v).unwrap(), "parent");
+            let mut cur = parent_of(self.item(v).unwrap());
             for _ in 0..self.depth {
                 if !exists(cur) {
                     break;
                 }
                 shown.insert(cur);
                 parents.insert(cur);
-                cur = str_of(self.item(cur).unwrap(), "parent");
+                cur = parent_of(self.item(cur).unwrap());
             }
         }
         // opened rows show all children, one more parent and that parent's
@@ -79,7 +83,7 @@ impl<'a> Tree<'a> {
             let mut more: Vec<&str> = vec![];
             for id in shown.iter().filter(|id| self.opened.contains(**id)) {
                 more.extend(children.get(*id).into_iter().flatten().copied().filter(|c| !shown.contains(c)));
-                let up = str_of(self.item(id).unwrap(), "parent");
+                let up = parent_of(self.item(id).unwrap());
                 if exists(up) {
                     if !shown.contains(up) {
                         more.push(up);
@@ -94,7 +98,7 @@ impl<'a> Tree<'a> {
             shown.extend(more);
         }
         let mut out = vec![];
-        let roots: Vec<&str> = self.all.iter().map(|i| str_of(i, "id")).filter(|id| shown.contains(id) && !shown.contains(str_of(self.item(id).unwrap(), "parent"))).collect();
+        let roots: Vec<&str> = self.all.iter().map(|i| i.id().as_str()).filter(|id| shown.contains(id) && !shown.contains(parent_of(self.item(id).unwrap()))).collect();
         for r in roots {
             self.walk(r, ("", ""), &children, &shown, &(&visible, &parents), &mut out);
         }
@@ -111,7 +115,7 @@ impl<'a> Tree<'a> {
             prefix: prefix.0.to_string(),
             editable: visible.contains(id),
             revealed: !visible.contains(id) && !parents.contains(id),
-            cut_above: prefix.0.is_empty() && find(self.all, str_of(self.item(id).unwrap(), "parent")).is_some(),
+            cut_above: prefix.0.is_empty() && self.item(parent_of(self.item(id).unwrap())).is_some(),
             hidden: all_kids.len() - kids.len(),
             changed: self.changed.contains(id),
             opened: self.opened.contains(id),
@@ -127,7 +131,7 @@ impl<'a> Tree<'a> {
     /// the lines of `rows` at `width`, the cursor on row `cur` (`dim_cursor`
     /// while the focus is elsewhere); `fields` gives what follows the title
     /// (true: a context row); the title is cut so both fit; one line per row
-    pub fn lines(&self, rows: &[Row], cur: usize, width: u16, fields: &dyn Fn(&Value, bool) -> Vec<Span<'static>>, dim_cursor: bool) -> Vec<Line<'static>> {
+    pub fn lines(&self, rows: &[Row], cur: usize, width: u16, fields: &dyn Fn(&Item, bool) -> Vec<Span<'static>>, dim_cursor: bool) -> Vec<Line<'static>> {
         let (t, g) = (theme::t(), style::g());
         let w = width as usize;
         let mut out = vec![];
@@ -146,7 +150,7 @@ impl<'a> Tree<'a> {
                 title.push_str(mark.unwrap_or_else(|| status_glyph(item)));
                 title.push(' ');
             }
-            title.push_str(str_of(item, "title"));
+            title.push_str(&item.title());
             if r.hidden > 0 && !r.opened {
                 title.push_str(&format!(" +{}", r.hidden));
             }
@@ -156,7 +160,7 @@ impl<'a> Tree<'a> {
             let room = w.saturating_sub(lead.chars().count() + if after_w > 0 { after_w + 2 } else { 0 }).max(12);
             // tags go first when the row is too narrow
             let tags: String = if self.tags {
-                item["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(|t| format!(" #{}", t)).collect()
+                item.tags().iter().map(|t| format!(" #{}", t)).collect()
             } else {
                 String::new()
             };
@@ -175,7 +179,7 @@ impl<'a> Tree<'a> {
                 dim()
             };
             // the user's own items stand out from the agents' (context dimmer)
-            let own = self.mine.as_deref().is_some_and(|u| str_of(item, "by") == u);
+            let own = self.mine.as_deref().is_some_and(|u| item.by().is_some_and(|b| b == u));
             let base = match (own, open, r.editable) {
                 (true, true, _) => base.fg(t.mine),
                 (true, false, false) => base.fg(t.mine).add_modifier(Modifier::DIM),
@@ -200,10 +204,15 @@ impl<'a> Tree<'a> {
     }
 }
 
+/// the parent's id, "" at the top level
+fn parent_of(i: &Item) -> &str {
+    i.parent().unwrap_or("")
+}
+
 /// the status mark of an item (inbox ◇, task ○, doing ◐, review ◈, …)
-pub(super) fn status_glyph(i: &Value) -> &'static str {
+pub(super) fn status_glyph(i: &Item) -> &'static str {
     let g = style::g();
-    match str_of(i, "status") {
+    match status_of(i) {
         "inbox" => g.inbox,
         "task" => g.todo,
         "doing" => g.doing,
@@ -217,15 +226,25 @@ pub(super) fn status_glyph(i: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    fn item(id: &str, parent: &str) -> Value {
-        json!({"id": id, "title": format!("title {}", id), "parent": if parent.is_empty() { Value::Null } else { json!(parent) }, "body": format!("# title {}\n\nbody of {}", id, id)})
+    fn item(id: &str, parent: &str) -> Item {
+        let mut i = Item::new(id.into(), vec![], (!parent.is_empty()).then(|| parent.to_string()), vec![]);
+        i.set_content(format!("# title {}\n\nbody of {}", id, id));
+        i
     }
 
     /// a > b > c > {d, e}; f top level
-    fn all() -> Vec<Value> {
+    fn items() -> Vec<Item> {
         vec![item("a", ""), item("b", "a"), item("c", "b"), item("d", "c"), item("e", "c"), item("f", "")]
+    }
+
+    /// the items for a tree, which borrows them
+    fn leak(v: Vec<Item>) -> Vec<&'static Item> {
+        v.into_iter().map(|i| &*Box::leak(Box::new(i))).collect()
+    }
+
+    fn all() -> Vec<&'static Item> {
+        leak(items())
     }
 
     fn ids(rows: &[Row]) -> Vec<&str> {
@@ -272,8 +291,9 @@ mod tests {
 
     #[test]
     fn open_shows_the_parent_and_the_siblings_with_their_hidden_counts() {
-        let mut all = all();
+        let mut all = items();
         all.push(item("g", "e"));
+        let all = leak(all);
         let mut tree = Tree::new(&all, ["d".to_string()], 0);
         assert_eq!(ids(&tree.rows()), ["d"]);
         tree.opened.insert("d".into());
@@ -303,7 +323,7 @@ mod tests {
         let mut tree = Tree::new(&all, ["d".to_string(), "e".to_string()], 1);
         tree.changed.insert("e".into());
         let rows = tree.rows();
-        let lines = tree.lines(&rows, 2, 60, &|i, _| vec![Span::raw(str_of(i, "id").to_string())], false);
+        let lines = tree.lines(&rows, 2, 60, &|i, _| vec![Span::raw(i.id().to_string())], false);
         let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
         println!("{}", text.join("\n"));
         assert_eq!(text.len(), 3, "one line per row");
@@ -315,10 +335,11 @@ mod tests {
     #[test]
     fn own_items_in_the_mine_color() {
         style::init("unicode");
-        let mut all = all();
-        for i in all.iter_mut().filter(|i| ["c", "d"].contains(&str_of(i, "id"))) {
-            i["by"] = "jul".into();
+        let mut all = items();
+        for i in all.iter_mut().filter(|i| ["c", "d"].contains(&i.id().as_str())) {
+            i.set_by("jul".into());
         }
+        let all = leak(all);
         let mut tree = Tree::new(&all, ["d".to_string(), "e".to_string()], 1);
         tree.accent = Some((None, Color::Reset));
         tree.mine = Some("jul".into());
@@ -335,8 +356,9 @@ mod tests {
     #[test]
     fn tags_after_the_title_and_first_to_go_when_narrow() {
         style::init("unicode");
-        let mut all = all();
-        all[3]["tags"] = serde_json::json!(["doc", "tui"]);
+        let mut all = items();
+        all[3].append_tags(vec!["doc".into(), "tui".into()]);
+        let all = leak(all);
         let mut tree = Tree::new(&all, ["d".to_string()], 0);
         let rows = tree.rows();
         let text = |t: &Tree, w: u16| t.lines(&rows, 0, w, &|_, _| vec![], false)[0].to_string();
