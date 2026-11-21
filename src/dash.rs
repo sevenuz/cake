@@ -1272,7 +1272,7 @@ mod tests {
     fn src(name: &str, items: Vec<Item>) -> Src {
         let mut store = Store::new(Path::new("/definitely/does/not/exist/cake-dash-test")).unwrap();
         for i in items {
-            store.add(i).unwrap();
+            store.add(i);
         }
         Src { name: name.into(), root: PathBuf::from("/nonexistent"), store, config: StoreConfig::default() }
     }

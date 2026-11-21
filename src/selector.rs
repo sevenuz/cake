@@ -311,7 +311,7 @@ mod tests {
         let mut store =
             Store::new(std::path::Path::new("/definitely/does/not/exist/cake-selector-test")).unwrap();
         for item in items {
-            store.add(item).unwrap();
+            store.add(item);
         }
         store
     }
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn childless_selects_items_without_children() {
         let mut store = store_with(vec![tagged("p", &[]), tagged("q", &[])]);
-        store.add(Item::new("c".into(), vec![], Some("p".into()), vec![])).unwrap();
+        store.add(Item::new("c".into(), vec![], Some("p".into()), vec![]));
         let mut s = filtered(None, None, false, false);
         s.childless = true;
         assert_eq!(sorted(s.get(&store, false)), vec!["c", "q"]);
@@ -441,8 +441,8 @@ mod tests {
     #[test]
     fn recursive_adds_ancestors_and_descendants() {
         let mut store = store_with(vec![tagged("a", &[]), tagged("x", &[])]);
-        store.add(Item::new("b".into(), vec![], Some("a".into()), vec![])).unwrap();
-        store.add(Item::new("c".into(), vec![], Some("b".into()), vec![])).unwrap();
+        store.add(Item::new("b".into(), vec![], Some("a".into()), vec![]));
+        store.add(Item::new("c".into(), vec![], Some("b".into()), vec![]));
         let get = |r: u8| {
             let s = Selector::new(&Some("b".into()), &None, &None, &None, &None, &None, &false, &false, &r, &false);
             sorted(s.unwrap().get(&store, true))

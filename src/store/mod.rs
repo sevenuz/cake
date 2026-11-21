@@ -303,35 +303,38 @@ impl Store {
         Ok(touched)
     }
 
-    /// replaces an existing item, keeps derived children; existence is checked in command
-    pub fn edit(&mut self, item: Item) -> Result<(), Box<dyn Error>> {
-        let old = self.items.get(item.id()).unwrap().clone();
-        self.set_relations(&old, false);
-        self.get_item_mut(item.id()).unwrap().set(item);
-        let new = self.items.get(old.id()).unwrap().clone();
-        self.set_relations(&new, true);
-        Ok(())
+    /// replaces an existing item, keeps derived children; the caller checks it exists
+    pub fn edit(&mut self, item: Item) {
+        let id = item.id().clone();
+        let parent = item.parent().map(str::to_owned);
+        self.set_parent(&id, parent.as_deref());
+        self.get_item_mut(&id).unwrap().set(item);
     }
 
-    // existence is checked in command
-
-    pub fn add(&mut self, item: Item) -> Result<(), Box<dyn Error>> {
+    /// adds an item; the caller checks the id is new. Children it lists
+    /// move below it.
+    pub fn add(&mut self, item: Item) {
         self.changed();
-        self.set_relations(&item, true);
-        self.dirty.insert(item.id().to_owned());
-        self.items.insert(item.id().to_owned(), item);
-        Ok(())
+        let id = item.id().clone();
+        self.link(&id, item.parent());
+        for c in item.children() {
+            self.set_parent(c, Some(&id));
+        }
+        self.touch(&id);
+        self.items.insert(id, item);
     }
 
     pub fn remove(&mut self, id: &str) -> Result<(), Box<dyn Error>> {
         self.changed();
-        match self.items.remove(id) {
-            Some(item) => {
-                self.set_relations(&item, false);
-                self.dirty.insert(id.to_owned());
+        let item = self.items.remove(id).ok_or_else(|| error::not_found(id))?;
+        self.unlink(id, item.parent());
+        for c in item.children() {
+            if let Some(i) = self.items.get_mut(c) {
+                i.set_parent(None);
+                self.touch(c);
             }
-            None => return Err(error::not_found(id)),
         }
+        self.touch(id);
         Ok(())
     }
 
@@ -456,10 +459,19 @@ impl Store {
         return self.items.get(id);
     }
 
+    /// the item to change; it is written on save
     pub fn get_item_mut(&mut self, id: &str) -> Option<&mut Item> {
+        if !self.items.contains_key(id) {
+            return None;
+        }
         self.changed();
+        self.touch(id);
+        self.items.get_mut(id)
+    }
+
+    /// `id` is written on save, changed or not
+    pub fn touch(&mut self, id: &str) {
         self.dirty.insert(id.to_owned());
-        return self.items.get_mut(id);
     }
 
     fn derived(&self) -> &Derived {

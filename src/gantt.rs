@@ -549,15 +549,15 @@ mod tests {
     fn agents_share_one_lane_shaded_by_how_many_ran() {
         let h = 3600;
         let mut s = store();
-        s.add(task("a", "claude-code", vec![0, 2 * h])).unwrap();
-        s.add(task("b", "claude-code", vec![h, 3 * h])).unwrap();
-        s.add(task("c", "claude-code", vec![3 * h, 4 * h])).unwrap();
+        s.add(task("a", "claude-code", vec![0, 2 * h]));
+        s.add(task("b", "claude-code", vec![h, 3 * h]));
+        s.add(task("c", "claude-code", vec![3 * h, 4 * h]));
         let mut blocked = task("blocked", "claude-code", vec![]);
         blocked.set_blocked_by(vec!["q".into()]);
-        s.add(blocked).unwrap();
+        s.add(blocked);
         let mut q = task("q", "jul", vec![]);
         q.set_status(Status::Done);
-        s.add(q).unwrap();
+        s.add(q);
         let log = vec![LogLine::new(0, h, "jul", "chat"), LogLine::new(h, h + 600, "jul", "cake")];
         let src = Src { name: "cake", store: &s, log: &log };
         let lanes = sessions(&[src], "jul", 0, 4 * h);
@@ -575,9 +575,9 @@ mod tests {
     fn items_get_a_lane_each_with_the_users_chat_time() {
         let h = 3600;
         let mut s = store();
-        s.add(task("a", "cc", vec![h, 2 * h])).unwrap();
-        s.add(task("b", "cc", vec![0, h])).unwrap();
-        s.add(task("old", "cc", vec![-9 * h, -8 * h])).unwrap();
+        s.add(task("a", "cc", vec![h, 2 * h]));
+        s.add(task("b", "cc", vec![0, h]));
+        s.add(task("old", "cc", vec![-9 * h, -8 * h]));
         let mut l = LogLine::new(h, 3 * h, "jul", "chat");
         l.item = Some("a".into());
         let log = vec![l];
@@ -592,8 +592,8 @@ mod tests {
     fn stores_shade_by_how_many_at_once() {
         let h = 3600;
         let mut s = store();
-        s.add(task("a", "x", vec![0, 2 * h])).unwrap();
-        s.add(task("b", "y", vec![h, 2 * h])).unwrap();
+        s.add(task("a", "x", vec![0, 2 * h]));
+        s.add(task("b", "y", vec![h, 2 * h]));
         let src = Src { name: "cake", store: &s, log: &[] };
         let lanes = stores(&[src], "jul", 0, 2 * h);
         assert_eq!(render(&lanes[0], 0, 2 * h, 4, &[Color::Reset], true, false).to_string(), "░░▒▒");
@@ -607,13 +607,13 @@ mod tests {
             i.set_estimate(Some(est.into())).unwrap();
         }
         i.set_blocked_by(blocked.into_iter().map(String::from).collect());
-        s.add(i).unwrap();
+        s.add(i);
     }
 
     fn goal(s: &mut Store, id: &str) {
         let mut g = Item::new(id.into(), vec![], None, vec!["goal".into()]);
         g.set_content(format!("# {}\n", id));
-        s.add(g).unwrap();
+        s.add(g);
     }
 
     #[test]
@@ -673,7 +673,7 @@ mod tests {
             i.set_parent(parent.map(String::from));
             i.set_deadline(deadline.map(String::from)).unwrap();
             i.set_due(due.map(String::from)).unwrap();
-            s.add(i).unwrap();
+            s.add(i);
         };
         add("osdi", None, None, Some("2026-12-08"), Some("2026-12-04"), true);
         add("submit", Some(Status::Task), Some("osdi"), None, None, false);

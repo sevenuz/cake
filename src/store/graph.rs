@@ -30,32 +30,30 @@ impl<'a> Iterator for Ancestors<'a> {
 }
 
 impl Store {
-    pub(super) fn set_relations(&mut self, item: &Item, add: bool) {
-        if let Some(s) = item.parent() {
-            if let Some(i) = self.items.get_mut(s) {
-                if add {
-                    i.add_child(item.id());
-                } else {
-                    i.retain_child(item.id());
-                }
-            }
+    /// lists `id` as a child of `parent`
+    pub(super) fn link(&mut self, id: &str, parent: Option<&str>) {
+        if let Some(p) = parent.and_then(|p| self.items.get_mut(p)) {
+            p.add_child(id);
         }
-        for s in item.children() {
-            if let Some(i) = self.items.get_mut(s) {
-                if add {
-                    if let Some(old) = i.parent().map(str::to_owned) {
-                        if let Some(o) = self.items.get_mut(&old) {
-                            o.retain_child(s);
-                        }
-                    }
-                    let i = self.items.get_mut(s).unwrap();
-                    i.set_parent(Some(item.id().to_owned()));
-                } else {
-                    i.set_parent(None);
-                }
-                self.dirty.insert(s.to_owned());
-            }
+    }
+
+    /// `id` is no child of `parent` any more
+    pub(super) fn unlink(&mut self, id: &str, parent: Option<&str>) {
+        if let Some(p) = parent.and_then(|p| self.items.get_mut(p)) {
+            p.retain_child(id);
         }
+    }
+
+    /// sets the parent of the existing item `id` and the children lists
+    /// on both sides
+    pub(super) fn set_parent(&mut self, id: &str, parent: Option<&str>) {
+        let old = self.items.get(id).and_then(|i| i.parent()).map(str::to_owned);
+        self.unlink(id, old.as_deref());
+        if let Some(i) = self.items.get_mut(id) {
+            i.set_parent(parent.map(str::to_owned));
+            self.touch(id);
+        }
+        self.link(id, parent);
     }
 
     /// the parent of `id`, its parent and so on; ends at an unknown
@@ -109,8 +107,8 @@ impl Store {
             self.archived.insert(new.to_owned());
         }
         // the old path is removed on save, the new one written
-        self.dirty.insert(old.to_owned());
-        self.dirty.insert(new.to_owned());
+        self.touch(old);
+        self.touch(new);
         let link = (format!("[[{}]]", old), format!("[[{}]]", new));
         for (id, i) in self.items.iter_mut() {
             let mut changed = false;
@@ -152,12 +150,7 @@ impl Store {
                 return Err(error::invalid(format!("{} is {} or below it, that would be a cycle.", p, id)));
             }
         }
-        let item = self.items.get(id).unwrap().clone();
-        self.set_relations(&item, false);
-        let item = self.get_item_mut(id).unwrap();
-        item.set_parent(parent.map(|p| p.to_owned()));
-        let item = item.clone();
-        self.set_relations(&item, true);
+        self.set_parent(id, parent);
         Ok(())
     }
 

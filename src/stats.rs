@@ -561,7 +561,7 @@ mod tests {
             i.set_assignee(Some("claude-code".into()));
             i.add_session(sess);
             i.set_timetrack(t);
-            s.add(i).unwrap();
+            s.add(i);
         }
         let ids = ["a", "b", "c"];
         let spans = agent_spans(&s, &ids, &[], "jul");
@@ -582,7 +582,7 @@ mod tests {
         let mut s = store();
         let mut g = item("stats", None);
         g.append_tags(vec!["goal".into()]);
-        s.add(g).unwrap();
+        s.add(g);
         // an agent's task: 2 h yesterday, 1 h today; 900 tokens
         let mut a = item("agent-task", Some("stats"));
         a.set_status(Status::Done);
@@ -590,13 +590,13 @@ mod tests {
         a.set_timetrack(vec![now - 26 * h, now - 24 * h, now - 3 * h, now - 2 * h]);
         a.set_field("tokens_out", serde_yaml_ng::Value::Number(900.into())).unwrap();
         init(StatsConfig { sums: vec![Sum { name: "tokens".into(), of: "tokens_in + tokens_out".into() }], ..Default::default() });
-        s.add(a).unwrap();
+        s.add(a);
         // the user's own task without a goal: a running timer for 30 min
         let mut u = item("mine", None);
         u.set_status(Status::Doing);
         u.set_assignee(Some("jul".into()));
         u.set_timetrack(vec![now - h / 2]);
-        s.add(u).unwrap();
+        s.add(u);
         // the user chatted 1 h about agent-task, overlapping its timer 30 min
         let mut l = Line::new(now - 3 * h - h / 2, now - 2 * h - h / 2, "jul", "chat");
         l.item = Some("agent-task".into());

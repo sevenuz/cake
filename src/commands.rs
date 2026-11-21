@@ -89,9 +89,9 @@ where
     item.set_blocked_by(options.blocked_by);
     item.set_by(config.author(store.root()));
     item.set_content(content);
-    debug(item.content());
-    store.add(item)?;
-    view::print(config, store.get_item(&id).unwrap().print_long())?;
+    debug(&item.content());
+    store.add(item);
+    view::print(&config, store.get_item(&id).unwrap().print_long())?;
     Ok(Report::Items(vec![id]))
 }
 
@@ -187,8 +187,8 @@ where
         return Err(error::invalid("Changing the id is not supported."));
     }
     store.check_existence(&item, true)?;
-    store.edit(item)?;
-    view::print(config, store.get_item(id).unwrap().print_long())?;
+    store.edit(item);
+    view::print(&config, store.get_item(id).unwrap().print_long())?;
     Ok(Report::Items(vec![id.to_owned()]))
 }
 
@@ -360,7 +360,7 @@ where
         if i == id {
             item.set_parent(None);
         }
-        other.add(item)?;
+        other.add(item);
     }
     if let Some(session) = config.session() {
         other.add_session(&session);

@@ -22,8 +22,8 @@ fn new_returns_empty_store_for_missing_dir() {
 #[test]
 fn add_links_parent_and_derived_child_relations() {
     let mut store = empty_store();
-    store.add(item("parent", None, vec![])).unwrap();
-    store.add(item("child", Some("parent"), vec![])).unwrap();
+    store.add(item("parent", None, vec![]));
+    store.add(item("child", Some("parent"), vec![]));
 
     assert!(store
         .get_item("parent")
@@ -35,9 +35,9 @@ fn add_links_parent_and_derived_child_relations() {
 #[test]
 fn add_with_children_sets_their_single_parent() {
     let mut store = empty_store();
-    store.add(item("old", None, vec![])).unwrap();
-    store.add(item("c", Some("old"), vec![])).unwrap();
-    store.add(item("new", None, vec!["c"])).unwrap();
+    store.add(item("old", None, vec![]));
+    store.add(item("c", Some("old"), vec![]));
+    store.add(item("new", None, vec!["c"]));
 
     assert_eq!(store.get_item("c").unwrap().parent(), Some("new"));
     assert!(store.get_item("old").unwrap().children().is_empty());
@@ -46,8 +46,8 @@ fn add_with_children_sets_their_single_parent() {
 #[test]
 fn remove_unlinks_relations() {
     let mut store = empty_store();
-    store.add(item("parent", None, vec![])).unwrap();
-    store.add(item("child", Some("parent"), vec![])).unwrap();
+    store.add(item("parent", None, vec![]));
+    store.add(item("child", Some("parent"), vec![]));
 
     store.remove("child").unwrap();
 
@@ -65,26 +65,26 @@ fn check_existence_rejects_reference_to_missing_parent() {
 #[test]
 fn check_existence_rejects_duplicate_id_when_not_editing() {
     let mut store = empty_store();
-    store.add(item("dup", None, vec![])).unwrap();
+    store.add(item("dup", None, vec![]));
     assert!(store.check_existence(&item("dup", None, vec![]), false).is_err());
 }
 
 #[test]
 fn check_existence_allows_known_id_when_editing() {
     let mut store = empty_store();
-    store.add(item("known", None, vec![])).unwrap();
+    store.add(item("known", None, vec![]));
     assert!(store.check_existence(&item("known", None, vec![]), true).is_ok());
 }
 
 #[test]
 fn edit_replaces_item_and_keeps_children() {
     let mut store = empty_store();
-    store.add(item("p", None, vec![])).unwrap();
-    store.add(item("c", Some("p"), vec![])).unwrap();
+    store.add(item("p", None, vec![]));
+    store.add(item("c", Some("p"), vec![]));
 
     let mut update = item("p", None, vec![]);
     update.append_tags(vec!["new".to_string()]);
-    store.edit(update).unwrap();
+    store.edit(update);
 
     let p = store.get_item("p").unwrap();
     assert_eq!(p.tags(), &vec!["new".to_string()]);
@@ -95,9 +95,9 @@ fn edit_replaces_item_and_keeps_children() {
 #[test]
 fn move_item_reparents_and_detaches() {
     let mut store = empty_store();
-    store.add(item("a", None, vec![])).unwrap();
-    store.add(item("b", None, vec![])).unwrap();
-    store.add(item("c", Some("a"), vec![])).unwrap();
+    store.add(item("a", None, vec![]));
+    store.add(item("b", None, vec![]));
+    store.add(item("c", Some("a"), vec![]));
 
     store.move_item("c", Some("b")).unwrap();
     assert!(store.get_item("a").unwrap().children().is_empty());
@@ -113,12 +113,12 @@ fn move_item_reparents_and_detaches() {
 fn rename_fixes_children_blockers_links_and_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Store::new(dir.path()).unwrap();
-    s.add(item("goal", None, vec![])).unwrap();
-    s.add(item("kid", Some("goal"), vec![])).unwrap();
+    s.add(item("goal", None, vec![]));
+    s.add(item("kid", Some("goal"), vec![]));
     let mut other = item("other", None, vec![]);
     other.set_blocked_by(vec!["goal".into()]);
     other.set_content("# other\n\nsee [[goal]] and [[goalie]]".into());
-    s.add(other).unwrap();
+    s.add(other);
     s.save().unwrap();
     assert!(s.rename("goal", "kid").is_err(), "taken");
     assert!(s.rename("nope", "x").is_err());
@@ -142,23 +142,23 @@ fn expected_work_is_the_estimate_else_the_median_of_done_tasks() {
         i.set_status(Status::Done);
         i.set_assignee(Some("claude-code".into()));
         i.set_timetrack(vec![0, secs]);
-        s.add(i).unwrap();
+        s.add(i);
     }
     let mut open = item("open", None, vec![]);
     open.set_status(Status::Task);
     open.set_assignee(Some("claude-code".into()));
-    s.add(open.clone()).unwrap();
+    s.add(open.clone());
     assert_eq!(s.expected("open"), Some((3600, true)));
     assert_eq!(s.item_json("open").unwrap()["inherited"]["estimate"], 3600);
     open.set_estimate(Some("2h30m".into())).unwrap();
-    s.edit(open).unwrap();
+    s.edit(open);
     assert_eq!(s.expected("open"), Some((9000, false)));
     // the user's own work has no history here
     let mut mine = item("mine", None, vec![]);
     mine.set_status(Status::Task);
     mine.set_assignee(Some("jul".into()));
     mine.set_owner(Some("jul".into()));
-    s.add(mine).unwrap();
+    s.add(mine);
     assert_eq!(s.expected("mine"), None);
 }
 
@@ -168,13 +168,13 @@ fn priority_and_deadline_come_from_the_nearest_parent() {
     let mut goal = item("goal", None, vec![]);
     goal.set_priority(Some(1)).unwrap();
     goal.set_deadline(Some("2026-12-01".into())).unwrap();
-    s.add(goal).unwrap();
-    s.add(item("plan", Some("goal"), vec![])).unwrap();
+    s.add(goal);
+    s.add(item("plan", Some("goal"), vec![]));
     let mut low = item("low", Some("plan"), vec![]);
     low.set_priority(Some(3)).unwrap();
-    s.add(low).unwrap();
-    s.add(item("task", Some("plan"), vec![])).unwrap();
-    s.add(item("alone", None, vec![])).unwrap();
+    s.add(low);
+    s.add(item("task", Some("plan"), vec![]));
+    s.add(item("alone", None, vec![]));
     assert_eq!(s.effective_priority("goal"), Some((1, false)));
     assert_eq!(s.effective_priority("task"), Some((1, true)));
     assert_eq!(s.effective_priority("low"), Some((3, false)), "own value wins");
@@ -190,9 +190,9 @@ fn priority_and_deadline_come_from_the_nearest_parent() {
 #[test]
 fn move_item_refuses_cycles_and_unknown_ids() {
     let mut store = empty_store();
-    store.add(item("a", None, vec![])).unwrap();
-    store.add(item("b", Some("a"), vec![])).unwrap();
-    store.add(item("c", Some("b"), vec![])).unwrap();
+    store.add(item("a", None, vec![]));
+    store.add(item("b", Some("a"), vec![]));
+    store.add(item("c", Some("b"), vec![]));
 
     assert!(store.move_item("a", Some("c")).is_err());
     assert!(store.move_item("a", Some("a")).is_err());
@@ -205,7 +205,7 @@ fn move_item_refuses_cycles_and_unknown_ids() {
 fn block_adds_once_and_refuses_cycles() {
     let mut store = empty_store();
     for id in ["a", "b", "c"] {
-        store.add(item(id, None, vec![])).unwrap();
+        store.add(item(id, None, vec![]));
     }
     store.block("a", &["b".into()]).unwrap();
     store.block("a", &["b".into(), "c".into()]).unwrap();
@@ -224,7 +224,7 @@ fn block_adds_once_and_refuses_cycles() {
 fn blocks_follow_block_unblock_rename_and_remove() {
     let mut s = empty_store();
     for id in ["a", "b", "c"] {
-        s.add(item(id, None, vec![])).unwrap();
+        s.add(item(id, None, vec![]));
     }
     s.block("a", &["c".into()]).unwrap();
     s.block("b", &["c".into()]).unwrap();
@@ -244,7 +244,7 @@ fn blocks_follow_block_unblock_rename_and_remove() {
 fn prefixes_resolve_and_short_ids_are_unique() {
     let mut store = empty_store();
     for id in ["abcdef", "abxyzq", "kmnpqr", "x"] {
-        store.add(item(id, None, vec![])).unwrap();
+        store.add(item(id, None, vec![]));
     }
     assert_eq!(store.resolve("km").unwrap(), "kmnpqr");
     assert_eq!(store.resolve("abc").unwrap(), "abcdef");
@@ -260,9 +260,9 @@ fn prefixes_resolve_and_short_ids_are_unique() {
 #[test]
 fn ancestors_walk_up_and_stop_at_cycles() {
     let mut store = empty_store();
-    store.add(item("a", None, vec![])).unwrap();
-    store.add(item("b", Some("a"), vec![])).unwrap();
-    store.add(item("c", Some("b"), vec![])).unwrap();
+    store.add(item("a", None, vec![]));
+    store.add(item("b", Some("a"), vec![]));
+    store.add(item("c", Some("b"), vec![]));
     let up: Vec<&String> = store.ancestors("c").map(|i| i.id()).collect();
     assert_eq!(up, ["b", "a"]);
     assert!(store.is_ancestor("a", "c") && store.is_ancestor("c", "c") && !store.is_ancestor("c", "a"));
@@ -277,8 +277,8 @@ fn ancestors_walk_up_and_stop_at_cycles() {
 fn descendants_terminate_on_a_cycle() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::new(dir.path()).unwrap();
-    store.add(item("a", Some("b"), vec![])).unwrap();
-    store.add(item("b", Some("a"), vec![])).unwrap();
+    store.add(item("a", Some("b"), vec![]));
+    store.add(item("b", Some("a"), vec![]));
     store.save().unwrap();
     let store = Store::new(dir.path()).unwrap();
 
@@ -292,7 +292,7 @@ fn descendants_stop_at_max_depth() {
     let n = MAX_DEPTH + 5;
     for i in 0..=n {
         let parent = if i > 0 { Some((i - 1).to_string()) } else { None };
-        store.add(Item::new(i.to_string(), vec![], parent, vec![])).unwrap();
+        store.add(Item::new(i.to_string(), vec![], parent, vec![]));
     }
 
     let below = store.descendants("0");
@@ -304,9 +304,9 @@ fn descendants_stop_at_max_depth() {
 fn save_and_reload_round_trips_items_and_deletes_removed() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::new(dir.path()).unwrap();
-    store.add(item("p", None, vec![])).unwrap();
-    store.add(item("c", Some("p"), vec![])).unwrap();
-    store.add(item("gone", None, vec![])).unwrap();
+    store.add(item("p", None, vec![]));
+    store.add(item("c", Some("p"), vec![]));
+    store.add(item("gone", None, vec![]));
     store.get_item_mut("c").unwrap().set_content("# hi\n".to_string());
     store.save().unwrap();
     store.remove("gone").unwrap();
@@ -323,10 +323,10 @@ fn children_live_in_a_directory_next_to_the_parent_and_move_with_it() {
     let dir = tempfile::tempdir().unwrap();
     let items = dir.path().join("items");
     let mut store = Store::new(dir.path()).unwrap();
-    store.add(item("p", None, vec![])).unwrap();
-    store.add(item("c", Some("p"), vec![])).unwrap();
-    store.add(item("g", Some("c"), vec![])).unwrap();
-    store.add(item("q", None, vec![])).unwrap();
+    store.add(item("p", None, vec![]));
+    store.add(item("c", Some("p"), vec![]));
+    store.add(item("g", Some("c"), vec![]));
+    store.add(item("q", None, vec![]));
     store.save().unwrap();
     assert!(items.join("p.md").is_file());
     assert!(items.join("p/c/g.md").is_file());
@@ -362,11 +362,26 @@ fn directory_decides_the_parent_and_flat_stores_migrate_on_write() {
     assert!(store.get_item("lost").unwrap().parent().is_none());
     assert!(store.save().unwrap().is_empty(), "reads write nothing");
 
-    store.get_item_mut("p").unwrap();
+    store.touch("p");
     store.save().unwrap();
     assert!(items.join("p/old.md").is_file());
     assert!(items.join("lost.md").is_file());
     assert!(!items.join("orphan").exists());
+}
+
+#[test]
+fn only_changed_items_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::new(dir.path()).unwrap();
+    store.add(item("p", None, vec![]));
+    store.add(item("c", Some("p"), vec![]));
+    store.save().unwrap();
+    assert!(store.get_item_mut("nope").is_none());
+    assert!(store.save().unwrap().is_empty(), "an unknown id marks nothing");
+    let mut p = store.get_item("p").unwrap().clone();
+    p.set_content("# p\n".into());
+    store.edit(p);
+    assert_eq!(store.save().unwrap(), vec![dir.path().join("items/p.md")], "children stay as they are");
 }
 
 #[test]
