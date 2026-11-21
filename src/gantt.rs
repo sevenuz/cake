@@ -415,6 +415,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
 /// the rows of `target`'s subtree (the target itself when it is a task
 /// without work children) from the store-wide schedule; the critical path
 /// is the chain of jobs that decided the start of the one ending last
+#[cfg(test)]
 pub fn plan(store: &Store, target: &str, user: &str, now: i64, max_review: i64) -> Vec<Planned> {
     plans(store, &[target], user, now, max_review).remove(0)
 }

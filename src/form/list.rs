@@ -189,31 +189,12 @@ fn matches(kind: Kind, i: &Value, all: &[Value], user: &str, since: i64) -> bool
     }
 }
 
-/// what the items dir looks like on disk: entries and the newest change;
-/// a few stats instead of a cake call, so moving the cursor stays fast
-pub(super) fn disk_stamp(root: &Path) -> (usize, std::time::SystemTime) {
-    let mut stamp = (0, std::time::UNIX_EPOCH);
-    let mut dirs = vec![root.join("items")];
-    while let Some(d) = dirs.pop() {
-        if let Ok(m) = std::fs::metadata(&d).and_then(|m| m.modified()) {
-            stamp.1 = stamp.1.max(m);
-        }
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            stamp.0 += 1;
-            match e.metadata() {
-                Ok(m) if m.is_dir() => dirs.push(e.path()),
-                Ok(m) => stamp.1 = stamp.1.max(m.modified().unwrap_or(std::time::UNIX_EPOCH)),
-                Err(_) => (),
-            }
-        }
-    }
-    stamp
-}
 
 /// all items with closed ones only when changed this run; `cake ls` runs
 /// again only when the store changed on disk (own saves, agents, sync)
 fn load(ui: &mut Ui, cake: &Cake, root: &Path, changed: &HashSet<String>, with_closed: bool) -> Result<Vec<Value>, Box<dyn Error>> {
-    let stamp = disk_stamp(root);
+    let stamp = crate::tui::disk_stamp(&root.join("items"));
+
     let fresh = match ui.cache.get(root) {
         Some((s, items)) if *s == stamp => items.clone(),
         _ => {

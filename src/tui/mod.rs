@@ -76,6 +76,30 @@ pub fn median(mut v: Vec<i64>) -> Option<i64> {
     v.get(v.len() / 2).copied()
 }
 
+/// how a directory tree looks on disk: entries and the newest change
+pub type Stamp = (usize, std::time::SystemTime);
+
+/// the [`Stamp`] of `dir`: a few stats instead of reading a store, so
+/// moving the cursor stays fast and an unchanged store is not read again
+pub fn disk_stamp(dir: &Path) -> Stamp {
+    let mut stamp = (0, std::time::UNIX_EPOCH);
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        if let Ok(m) = std::fs::metadata(&d).and_then(|m| m.modified()) {
+            stamp.1 = stamp.1.max(m);
+        }
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            stamp.0 += 1;
+            match e.metadata() {
+                Ok(m) if m.is_dir() => dirs.push(e.path()),
+                Ok(m) => stamp.1 = stamp.1.max(m.modified().unwrap_or(std::time::UNIX_EPOCH)),
+                Err(_) => (),
+            }
+        }
+    }
+    stamp
+}
+
 /// one store's input to the gantt and stats views
 pub struct Src<'a> {
     pub name: &'a str,

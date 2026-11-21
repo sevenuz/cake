@@ -8,7 +8,8 @@ use crate::config::{Config, StoreConfig};
 use crate::item::{Item, Status};
 use crate::stats::{self, Period};
 use crate::store::Store;
-use crate::tui::{self, boxed, cut, dim, hm, pad};
+use crate::log::Line as LogLine;
+use crate::tui::{self, boxed, cut, dim, disk_stamp, hm, pad, Stamp};
 use crate::{markdown, style, theme, util};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -31,16 +32,65 @@ struct Loaded {
     root: PathBuf,
     store: Store,
     config: StoreConfig,
+    /// items and session log on disk when it was read
+    stamp: (Stamp, Stamp),
+    /// the targets view's blocks, from one schedule of the store
+    blocks: Vec<PathBlock>,
+}
+
+impl Loaded {
+    /// store number `n` of the list
+    fn new(n: usize, name: String, root: PathBuf, store: Store, config: StoreConfig, user: &str) -> Loaded {
+        let blocks = path_blocks(n, &store, user, util::timestamp(), config.max_review);
+        Loaded { stamp: stamp(&root), name, root, store, config, blocks }
+    }
+}
+
+fn stamp(root: &Path) -> (Stamp, Stamp) {
+    (disk_stamp(&root.join("items")), disk_stamp(&root.join("log")))
 }
 
 /// all known stores, `here` first (also when it is not registered)
-fn load(here: &Path) -> Result<Vec<Loaded>, Box<dyn Error>> {
+fn load(here: &Path, user: &str) -> Result<Vec<Loaded>, Box<dyn Error>> {
     crate::stores::here_first(here, true)
         .into_iter()
-        .map(|(name, root)| {
-            Ok(Loaded { store: Store::new_except(&root, &[])?, config: Config::store(&root).unwrap_or_default(), name, root })
+        .enumerate()
+        .map(|(n, (name, root))| {
+            // stamped before reading: a change meanwhile shows at the next look
+            let at = stamp(&root);
+            let (store, config) = (Store::new_except(&root, &[])?, Config::store(&root).unwrap_or_default());
+            Ok(Loaded { stamp: at, ..Loaded::new(n, name, root, store, config, user) })
         })
         .collect()
+}
+
+/// the stores changed on disk since they were read
+fn changed(srcs: &[Loaded]) -> bool {
+    srcs.iter().any(|s| stamp(&s.root) != s.stamp)
+}
+
+/// one block per target of `store` (its plan and its inner targets'
+/// plans), all from one schedule
+fn path_blocks(n: usize, store: &Store, user: &str, now: i64, max_review: i64) -> Vec<PathBlock> {
+    let targets = crate::gantt::targets(store);
+    if targets.is_empty() {
+        return vec![];
+    }
+    let ids: Vec<&str> = targets.iter().flat_map(|t| std::iter::once(t.id.as_str()).chain(t.inner.iter().map(|i| i.id.as_str()))).collect();
+    let mut all = crate::gantt::plans(store, &ids, user, now, max_review).into_iter();
+    targets
+        .into_iter()
+        .map(|t| {
+            let plan = all.next().unwrap_or_default();
+            let inner = t.inner.iter().map(|_| all.next().unwrap_or_default()).collect();
+            PathBlock { store: n, target: t, plan, inner }
+        })
+        .collect()
+}
+
+/// the lines of each store's log in [from, to]
+fn within(logs: &[Vec<LogLine>], from: i64, to: i64) -> Vec<Vec<LogLine>> {
+    logs.iter().map(|l| l.iter().filter(|l| l.start <= to && l.end >= from).cloned().collect()).collect()
 }
 
 /// a line of the main list
@@ -161,9 +211,9 @@ fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> {
             focus.push(item_row(user, srcs, n, all, "!", i, format!("{} {}{}", what, d, late), Some("mine")));
         }
         // targets whose critical path misses their date
-        for t in crate::gantt::targets(s) {
-            let plan = crate::gantt::plan(s, &t.id, user, now, srcs[n].config.max_review);
-            let finish = plan.iter().filter(|p| p.on_path).map(|p| p.end).max().unwrap_or(now);
+        for b in &srcs[n].blocks {
+            let t = &b.target;
+            let finish = b.plan.iter().filter(|p| p.on_path).map(|p| p.end).max().unwrap_or(now);
             if finish > t.date() {
                 if let Some(i) = s.get_item(&t.id) {
                     let what = if t.deadline == Some(t.date()) { "deadline" } else { "due" };
@@ -317,6 +367,7 @@ impl Measure {
 }
 
 /// gantt view 3: a target, its rows and the rows of its inner targets
+#[derive(Clone)]
 struct PathBlock {
     store: usize,
     target: crate::gantt::Target,
@@ -355,44 +406,61 @@ impl Overlay {
     /// on a store's tab the overlay shows that store (its goals), on the all
     /// tab every store
     fn new(kind: Kind, srcs: &[Loaded], user: &str, only: Option<usize>) -> Overlay {
-        let mut o = Overlay { kind, period: Period::Day, measure: Measure::Time, zoom: only, sel: 0, only, stats: vec![], view: 0, plans: vec![], user: user.to_string(), logs: vec![], lanes: vec![], span: (0, 0) };
+        let mut o = Overlay::blank(kind, user, only);
         o.refresh(srcs, user);
         o
     }
 
-    fn refresh(&mut self, srcs: &[Loaded], user: &str) {
-        let now = util::timestamp();
-        let (from, _) = self.period.range(now);
-        // the gantt looks back: the last 24 h or 7 days (today alone is
-        // empty right after midnight)
-        let gfrom = match self.period {
+    /// nothing computed yet
+    fn blank(kind: Kind, user: &str, only: Option<usize>) -> Overlay {
+        Overlay { kind, period: Period::Day, measure: Measure::Time, zoom: only, sel: 0, only, stats: vec![], view: 0, plans: vec![], user: user.to_string(), logs: vec![], lanes: vec![], span: (0, 0) }
+    }
+
+    /// the gantt looks back: the last 24 h or 7 days (today alone is
+    /// empty right after midnight)
+    fn gantt_from(&self, now: i64) -> i64 {
+        match self.period {
             Period::Day => now - 86400,
             Period::Week => now - 7 * 86400,
-            _ => from,
-        };
-        let logs: Vec<Vec<crate::log::Line>> = srcs.iter().map(|s| crate::log::read(&s.root, from.min(gfrom), now)).collect();
-        self.stats = srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, user, self.period, now)).collect();
-        // the gantt: the tab's store or all, from the first hour with work
+            p => p.range(now).0,
+        }
+    }
+
+    /// how far back this view reads the session logs
+    fn since(&self, now: i64) -> i64 {
+        let from = self.period.range(now).0.min(self.gantt_from(now));
+        // the stats sections look back further (the heatmap: 4 weeks)
+        if self.kind == Kind::Stats { from.min(now - 29 * 86400) } else { from }
+    }
+
+    fn refresh(&mut self, srcs: &[Loaded], user: &str) {
+        let now = util::timestamp();
+        let logs: Vec<Vec<LogLine>> = srcs.iter().map(|s| crate::log::read(&s.root, self.since(now), now)).collect();
+        self.refresh_with(srcs, user, &logs, now);
+    }
+
+    /// what the view shows, from `logs` reaching back at least to `since`
+    fn refresh_with(&mut self, srcs: &[Loaded], user: &str, logs: &[Vec<LogLine>], now: i64) {
+        let (from, gfrom) = (self.period.range(now).0, self.gantt_from(now));
         let picked: Vec<usize> = self.only.map_or((0..srcs.len()).collect(), |n| vec![n]);
+        if self.kind != Kind::Gantt {
+            let logs = within(logs, from.min(gfrom), now);
+            self.stats = srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, user, self.period, now)).collect();
+        }
+        if self.kind == Kind::Stats {
+            self.logs = within(logs, from.min(now - 29 * 86400), now);
+        }
+        if self.kind != Kind::Gantt {
+            return;
+        }
+        if self.view == 3 {
+            self.plans = picked.iter().flat_map(|n| srcs[*n].blocks.iter().cloned()).collect();
+            self.plans.sort_by_key(|b| (b.target.date().div_euclid(86400), !b.target.goal, b.target.date(), b.target.id.clone()));
+            return;
+        }
+        // the gantt: the tab's store or all, from the first hour with work
+        let logs = within(logs, from.min(gfrom), now);
         let gsrcs: Vec<tui::Src> = picked.iter().map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n] }).collect();
-        self.plans = picked
-            .iter()
-            .flat_map(|n| {
-                let st = &srcs[*n].store;
-                let targets = crate::gantt::targets(st);
-                let ids: Vec<&str> = targets.iter().flat_map(|t| std::iter::once(t.id.as_str()).chain(t.inner.iter().map(|i| i.id.as_str()))).collect();
-                let mut all = crate::gantt::plans(st, &ids, user, now, srcs[*n].config.max_review).into_iter();
-                targets
-                    .into_iter()
-                    .map(|t| {
-                        let plan = all.next().unwrap_or_default();
-                        let inner = t.inner.iter().map(|_| all.next().unwrap_or_default()).collect();
-                        PathBlock { store: *n, target: t, plan, inner }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        self.plans.sort_by_key(|b| (b.target.date().div_euclid(86400), !b.target.goal, b.target.date(), b.target.id.clone()));
         let mut lanes = match self.view {
             0 => crate::gantt::sessions(&gsrcs, user, gfrom, now),
             1 => crate::gantt::stores(&gsrcs, user, gfrom, now),
@@ -408,8 +476,6 @@ impl Overlay {
         let start = if self.period == Period::Day { first - first.rem_euclid(3600) } else { gfrom };
         self.span = (start.max(gfrom), now);
         self.lanes = lanes;
-        // the stats sections look back further (the heatmap: 4 weeks)
-        self.logs = srcs.iter().map(|s| crate::log::read(&s.root, from.min(now - 29 * 86400), now)).collect();
     }
 
     /// (name, value) of the pie's slices, largest first
@@ -443,11 +509,11 @@ struct Side {
 
 impl Side {
     fn new(only: Option<usize>, srcs: &[Loaded], user: &str) -> Side {
-        let mut pie = Overlay::new(Kind::Pie, srcs, user, only);
+        let mut pie = Overlay::blank(Kind::Pie, user, only);
         pie.period = Period::Days7;
-        let mut stores = Overlay::new(Kind::Gantt, srcs, user, only);
+        let mut stores = Overlay::blank(Kind::Gantt, user, only);
         stores.view = 1;
-        let mut side = Side { pie, who: Overlay::new(Kind::Gantt, srcs, user, only), stores, days: vec![], last7: Default::default(), now: vec![], only };
+        let mut side = Side { pie, who: Overlay::blank(Kind::Gantt, user, only), stores, days: vec![], last7: Default::default(), now: vec![], only };
         side.refresh(srcs, user);
         side
     }
@@ -456,20 +522,24 @@ impl Side {
         *self = Side::new(only, srcs, user);
     }
 
+    /// the session logs read once for all three views and the stats line
     fn refresh(&mut self, srcs: &[Loaded], user: &str) {
-        for o in [&mut self.pie, &mut self.who, &mut self.stores] {
-            o.refresh(srcs, user);
-        }
         let now = util::timestamp();
+        let since = [&self.pie, &self.who, &self.stores].iter().map(|o| o.since(now)).min().unwrap_or(now).min(now - 8 * 86400);
+        let logs: Vec<Vec<LogLine>> = srcs.iter().map(|s| crate::log::read(&s.root, since, now)).collect();
+        for o in [&mut self.pie, &mut self.who, &mut self.stores] {
+            o.refresh_with(srcs, user, &logs, now);
+        }
         let picked: Vec<usize> = self.only.map_or((0..srcs.len()).collect(), |n| vec![n]);
         self.days = vec![0; 7];
         self.last7 = Default::default();
+        let week = within(&logs, now - 8 * 86400, now);
         for n in &picked {
-            let log = crate::log::read(&srcs[*n].root, now - 8 * 86400, now);
-            for (k, d) in stats::days(&srcs[*n].store, &log, user, 7, now).into_iter().enumerate() {
+            let log = &week[*n];
+            for (k, d) in stats::days(&srcs[*n].store, log, user, 7, now).into_iter().enumerate() {
                 self.days[k] += d;
             }
-            self.last7.add(&stats::window(&srcs[*n].store, &log, user, now - 7 * 86400, now));
+            self.last7.add(&stats::window(&srcs[*n].store, log, user, now - 7 * 86400, now));
         }
         self.now = picked.iter().map(|n| self.pie.stats[*n].clone()).collect();
     }
@@ -1067,29 +1137,44 @@ fn first(rows: &[Row]) -> usize {
 }
 
 pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
-    let mut srcs = load(root)?;
+    let mut srcs = load(root, user)?;
     // tab 0 is all, the nearest store is tab 1
     let mut v = View { tab: 1.min(srcs.len()), sel: 0, note: None, overlay: None };
     let mut term = ratatui::init();
     let result = (|| -> Result<(), Box<dyn Error>> {
         let mut total = totals(&srcs, user);
         let mut side = Side::new((v.tab > 0).then(|| v.tab - 1), &srcs, user);
+        // the rows of the tab in `shown`, made again after a load and
+        // every look at the disk (timers run)
+        let mut list: Vec<Row> = vec![];
+        let mut shown: Option<Option<usize>> = None;
         let mut last = std::time::Instant::now();
+        let mut views = std::time::Instant::now();
         loop {
             let tab = (v.tab > 0).then(|| v.tab - 1);
-            let rows = rows(&srcs, tab, user);
-            if rows.get(v.sel).is_none_or(|r| r.store.is_none()) {
-                v.sel = selectable(&rows, v.sel, true);
+            if shown != Some(tab) {
+                list = rows(&srcs, tab, user);
+                shown = Some(tab);
             }
-            term.draw(|f| paint(f, &srcs, &v, &rows, &total, &side, user))?;
+            let rows = &list;
+            if rows.get(v.sel).is_none_or(|r| r.store.is_none()) {
+                v.sel = selectable(rows, v.sel, true);
+            }
+            term.draw(|f| paint(f, &srcs, &v, rows, &total, &side, user))?;
             if !event::poll(Duration::from_millis(500))? {
+                // every 2 s a look at the disk: read again what changed,
+                // and everything once a minute (time moves on)
                 if last.elapsed() >= Duration::from_secs(2) {
-                    srcs = load(root)?;
-                    total = totals(&srcs, user);
-                    if let Some(o) = v.overlay.as_mut() {
-                        o.refresh(&srcs, user);
+                    if changed(&srcs) || views.elapsed() >= Duration::from_secs(60) {
+                        srcs = load(root, user)?;
+                        total = totals(&srcs, user);
+                        if let Some(o) = v.overlay.as_mut() {
+                            o.refresh(&srcs, user);
+                        }
+                        side.refresh(&srcs, user);
+                        views = std::time::Instant::now();
                     }
-                    side.refresh(&srcs, user);
+                    shown = None;
                     last = std::time::Instant::now();
                 }
                 continue;
@@ -1116,7 +1201,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 continue;
             }
             if let Some(o) = v.overlay.as_mut() {
-                let count = o.slices(&srcs).len();
+                let count = if o.kind == Kind::Pie { o.slices(&srcs).len() } else { 0 };
                 match k.code {
                     KeyCode::Char('q') | KeyCode::Esc => {
                         // the pie on the main screen keeps what was chosen here
@@ -1161,7 +1246,8 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         if let Some((n, id)) = picked {
                             let args: Vec<&str> = if k.code == KeyCode::Enter { vec!["form", "all", "--at", &id] } else { vec!["edit", &id] };
                             suspend(&mut term, &srcs[n].root.clone(), &args, &mut v.note);
-                            srcs = load(root)?;
+                            srcs = load(root, user)?;
+                            shown = None;
                             if let Some(o) = v.overlay.as_mut() {
                                 o.refresh(&srcs, user);
                             }
@@ -1176,8 +1262,16 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         o.sel = 0;
                     }
                     KeyCode::Backspace if o.only.is_none() => (o.zoom, o.sel) = (None, 0),
-                    KeyCode::Char('p') => o.kind = Kind::Pie,
-                    KeyCode::Char('s') => o.kind = Kind::Stats,
+                    // each view computes only what it shows
+                    KeyCode::Char('p') => {
+                        o.kind = Kind::Pie;
+                        o.refresh(&srcs, user);
+                    }
+                    KeyCode::Char('s') => {
+                        o.kind = Kind::Stats;
+                        o.refresh(&srcs, user);
+                    }
+
                     _ => (),
                 }
                 continue;
@@ -1191,12 +1285,13 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                     (v.tab, v.sel) = ((v.tab + step) % tabs, 0);
                     side.retab((v.tab > 0).then(|| v.tab - 1), &srcs, user);
                 }
-                KeyCode::Char('j') | KeyCode::Down => v.sel = selectable(&rows, v.sel, true),
-                KeyCode::Char('k') | KeyCode::Up => v.sel = selectable(&rows, v.sel, false),
+                KeyCode::Char('j') | KeyCode::Down => v.sel = selectable(rows, v.sel, true),
+                KeyCode::Char('k') | KeyCode::Up => v.sel = selectable(rows, v.sel, false),
                 KeyCode::Enter => match rows.get(v.sel).and_then(|r| r.store.zip(r.module)) {
                     Some((n, m)) => {
                         suspend(&mut term, &srcs[n].root.clone(), &["form", m], &mut v.note);
-                        srcs = load(root)?;
+                        srcs = load(root, user)?;
+                            shown = None;
                         total = totals(&srcs, user);
                     }
                     None => v.note = Some("<cr>: focus lines only".into()),
@@ -1204,7 +1299,8 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 KeyCode::Char('e') => match rows.get(v.sel).and_then(|r| r.store.zip(r.id.clone())) {
                     Some((n, id)) => {
                         suspend(&mut term, &srcs[n].root.clone(), &["edit", &id], &mut v.note);
-                        srcs = load(root)?;
+                        srcs = load(root, user)?;
+                            shown = None;
                     }
                     None => v.note = Some("no item on this line".into()),
                 },
@@ -1212,7 +1308,8 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                     // into the inbox of this tab's store (all: the nearest)
                     let n = tab.unwrap_or(0);
                     suspend(&mut term, &srcs[n].root.clone(), &["add"], &mut v.note);
-                    srcs = load(root)?;
+                    srcs = load(root, user)?;
+                            shown = None;
                 }
                 KeyCode::Char('p') => v.overlay = Some(Overlay::new(Kind::Pie, &srcs, user, tab)),
                 KeyCode::Char('s') => v.overlay = Some(Overlay::new(Kind::Stats, &srcs, user, tab)),
@@ -1227,7 +1324,8 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         _ => &["form", "dump", "inbox"],
                     };
                     suspend(&mut term, &srcs[n].root.clone(), args, &mut v.note);
-                    srcs = load(root)?;
+                    srcs = load(root, user)?;
+                            shown = None;
                     total = totals(&srcs, user);
                     side.refresh(&srcs, user);
                 }
@@ -1248,7 +1346,7 @@ mod tests {
         for i in items {
             store.add(i);
         }
-        Loaded { name: name.into(), root: PathBuf::from("/nonexistent"), store, config: StoreConfig::default() }
+        Loaded::new(0, name.into(), PathBuf::from("/nonexistent"), store, StoreConfig::default(), "jul")
     }
 
     fn task(id: &str, who: &str) -> Item {
@@ -1290,6 +1388,19 @@ mod tests {
         let t = text(&rows(&[a, b], None, "jul"));
         assert!(t.iter().any(|l| l.contains("cake") && l.contains("one")));
         assert!(t.iter().any(|l| l.contains("habitats") && l.contains("two")));
+    }
+
+    #[test]
+    fn a_store_is_read_again_only_after_a_change_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("items")).unwrap();
+        let mut s = src("cake", vec![]);
+        s.root = dir.path().to_path_buf();
+        s.stamp = stamp(&s.root);
+        let srcs = vec![s];
+        assert!(!changed(&srcs));
+        std::fs::write(dir.path().join("items/new.md"), "# new\n").unwrap();
+        assert!(changed(&srcs), "a new item");
     }
 
     #[test]

@@ -177,7 +177,7 @@ struct Ui {
     /// items changed this run per store and module: they stay in that module
     changed: std::collections::HashMap<(PathBuf, &'static str), std::collections::HashSet<String>>,
     /// `cake ls -l -A` per store with the disk stamp it was read at
-    cache: std::collections::HashMap<PathBuf, ((usize, std::time::SystemTime), Vec<Value>)>,
+    cache: std::collections::HashMap<PathBuf, (crate::tui::Stamp, Vec<Value>)>,
     /// how far the card text could scroll at the last draw
     box_max: u16,
     /// what this run decided, shown on the last tab
