@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::selector::Selector;
+use crate::item::Status;
 use crate::store::Store;
 use crate::{alias, commands, error, history, out, util};
 use clap::{Args, CommandFactory, Parser, Subcommand};
@@ -146,47 +147,51 @@ fn resolve_opt(store: &Store, opt: &mut Option<String>) -> Result<(), Box<dyn Er
 }
 
 impl SelectorArgs {
-    /// resolves id prefixes and --mine
-    pub fn resolve(&mut self, store: &Store, user: &str) -> Result<(), Box<dyn Error>> {
-        if self.mine {
-            self.by = Some(user.to_string());
-        }
-        if let Some(a) = &self.assignee {
-            let list: Vec<String> = util::split_list(a).into_iter().map(|w| if w == "me" { user.to_string() } else { w }).collect();
-            self.assignee = Some(list.join(","));
-        }
+    /// resolves id prefixes
+    pub fn resolve(&mut self, store: &Store) -> Result<(), Box<dyn Error>> {
         resolve_opt(store, &mut self.ids)?;
         resolve_opt(store, &mut self.children)?;
         resolve_opt(store, &mut self.along)?;
         resolve_opt(store, &mut self.parents)
     }
 
-    pub fn selector(&self, ids: &Option<String>, root: &Path, config: &Config) -> Result<Selector, Box<dyn Error>> {
+    /// the selector of these arguments; --mine and assignee `me` are you
+    pub fn to_selector(&self, root: &Path, config: &Config) -> Result<Selector, Box<dyn Error>> {
+        let user = config.user(root);
+        let list = |v: &Option<String>| util::split_list(v.as_deref().unwrap_or_default());
+        let (tags, exclude_tags) = util::split_marked(self.tags.as_deref().unwrap_or_default());
+        // a/b: either tag
+        let (any_tags, tags): (Vec<String>, Vec<String>) = tags.into_iter().partition(|t| t.contains('/'));
+        let any_tags = any_tags.iter().map(|g| g.split('/').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).collect();
         let only = match &self.new_for {
             Some(w) => Some(history::new_for(&history::changes(root, None)?, &history::Who::parse(config, root, w))),
             None => None,
         };
-        Selector::new(
-            ids,
-            &self.children,
-            &self.parents,
-            &self.tags,
-            &self.before,
-            &self.after,
-            &self.started,
-            &self.stopped,
-            &self.recursive,
-            &self.or,
-        )?
-        .with_filters(&self.search, &self.status, self.ready, self.blocked, &self.by)
-        .map(|mut s| {
-            s.childless = self.childless;
-            s.along = self.along.clone();
-            s.only = only;
-            s.assignee = self.assignee.iter().flat_map(|a| util::split_list(a)).collect();
-            s.has = self.has_fields.clone();
-            s.where_ = self.where_fields.iter().map(|kv| kv.split_once('=').map_or((kv.clone(), String::new()), |(k, v)| (k.trim().into(), v.trim().into()))).collect();
-            s
+        Ok(Selector {
+            ids: list(&self.ids),
+            children: list(&self.children),
+            parents: list(&self.parents),
+            tags,
+            any_tags,
+            exclude_tags,
+            along: self.along.clone(),
+            only,
+            before: util::parse_time(self.before.as_deref())?,
+            after: util::parse_time(self.after.as_deref())?,
+            started: self.started,
+            stopped: self.stopped,
+            rparents: self.recursive > 1,                       // -rr only parents, -rrr both
+            rchildren: self.recursive == 1 || self.recursive > 2, // -r only children, -rrr both
+            or: self.or,
+            search: self.search.as_ref().map(|s| s.to_lowercase()),
+            status: list(&self.status).iter().map(|s| Status::parse(s)).collect::<Result<_, _>>().map_err(error::invalid)?,
+            ready: self.ready,
+            blocked: self.blocked,
+            by: if self.mine { Some(user.clone()) } else { self.by.clone() },
+            assignee: list(&self.assignee).into_iter().map(|w| if w == "me" { user.clone() } else { w }).collect(),
+            childless: self.childless,
+            has: self.has_fields.clone(),
+            where_: self.where_fields.iter().map(|kv| kv.split_once('=').map_or((kv.clone(), String::new()), |(k, v)| (k.trim().into(), v.trim().into()))).collect(),
         })
     }
 }
@@ -500,7 +505,7 @@ pub enum Commands {
 
 impl Commands {
     /// resolves id prefixes in all arguments that take ids
-    pub fn resolve_ids(&mut self, store: &Store, user: &str) -> Result<(), Box<dyn Error>> {
+    pub fn resolve_ids(&mut self, store: &Store) -> Result<(), Box<dyn Error>> {
         let one = |id: &mut String| -> Result<(), Box<dyn Error>> {
             *id = store.resolve(id)?;
             Ok(())
@@ -548,7 +553,7 @@ impl Commands {
             | Commands::Start { selector }
             | Commands::Stop { selector }
             | Commands::Set { selector, .. }
-            | Commands::List { selector, .. } => selector.resolve(store, user)?,
+            | Commands::List { selector, .. } => selector.resolve(store)?,
             _ => (),
         }
         Ok(())
@@ -648,6 +653,20 @@ pub fn parse(args: &[String], aliases: &BTreeMap<String, String>) -> Result<Cli,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selector_args_parse_status_and_rewrite_me() {
+        let selector = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Some(Commands::List { selector, .. }) => selector.to_selector(Path::new("."), &Config::default()),
+            _ => panic!("expected ls"),
+        };
+        assert!(selector(&["cake", "ls", "--status", "closed"]).is_err());
+        let s = selector(&["cake", "ls", "--status", "task,done", "--assignee", "me,ai", "-t", "a,~b,c/d", "-rrr"]).unwrap();
+        assert_eq!(s.status.len(), 2);
+        assert!(s.assignee[0] != "me" && s.assignee[1] == "ai", "{:?}", s.assignee);
+        assert_eq!((s.tags, s.exclude_tags, s.any_tags), (vec!["a".to_string()], vec!["b".to_string()], vec![vec!["c".to_string(), "d".into()]]));
+        assert!(s.rparents && s.rchildren);
+    }
 
     #[test]
     fn cli_definition_is_valid() {

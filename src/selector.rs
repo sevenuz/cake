@@ -1,12 +1,10 @@
-use crate::error;
 use crate::item::{Item, Status};
 use crate::store::{Store, MAX_DEPTH};
 use crate::util;
 use std::collections::HashSet;
-use std::error::Error;
 
-/// which items a command acts on
-#[derive(Debug)]
+/// which items a command acts on; the default selects everything
+#[derive(Debug, Default)]
 pub struct Selector {
     pub ids: Vec<String>,
     pub children: Vec<String>,
@@ -26,7 +24,7 @@ pub struct Selector {
     pub stopped: bool,
     pub rparents: bool,  // recursive for parents
     pub rchildren: bool, // recursive for children
-    or: bool,            // use or concatenation of selectors
+    pub or: bool,        // combine selectors with or
     pub search: Option<String>, // lowercase substring of the content
     pub status: Vec<Option<Status>>, // None selects notes
     pub ready: bool,
@@ -42,72 +40,6 @@ pub struct Selector {
 }
 
 impl Selector {
-    pub fn new(
-        ids: &Option<String>,
-        children: &Option<String>,
-        parents: &Option<String>,
-        tags: &Option<String>,
-        before: &Option<String>,
-        after: &Option<String>,
-        started: &bool,
-        stopped: &bool,
-        recursive: &u8,
-        or: &bool,
-    ) -> Result<Selector, Box<dyn Error>> {
-        let (tags, exclude_tags) = util::split_marked(tags.as_deref().unwrap_or_default());
-        let (any_tags, tags): (Vec<String>, Vec<String>) = tags.into_iter().partition(|t| t.contains('/'));
-        Ok(Selector {
-            ids: util::split_list(ids.as_deref().unwrap_or_default()),
-            children: util::split_list(children.as_deref().unwrap_or_default()),
-            parents: util::split_list(parents.as_deref().unwrap_or_default()),
-            tags,
-            any_tags: any_tags
-                .iter()
-                .map(|g| g.split('/').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
-                .collect(),
-            along: None,
-            only: None,
-            exclude_tags,
-            before: util::parse_time(before.as_deref())?,
-            after: util::parse_time(after.as_deref())?,
-            started: *started,
-            stopped: *stopped,
-            rparents: *recursive > 1, // -rr only parents, -rrr both
-            rchildren: *recursive == 1 || *recursive > 2, // -r only children, -rrr both
-            or: *or,
-            search: None,
-            status: vec![],
-            ready: false,
-            blocked: false,
-            by: None,
-            assignee: vec![],
-            childless: false,
-            has: vec![],
-            where_: vec![],
-        })
-    }
-
-    /// sets the filters that are not part of `new`
-    pub fn with_filters(
-        mut self,
-        search: &Option<String>,
-        status: &Option<String>,
-        ready: bool,
-        blocked: bool,
-        by: &Option<String>,
-    ) -> Result<Selector, Box<dyn Error>> {
-        self.search = search.as_ref().map(|s| s.to_lowercase());
-        self.status = util::split_list(status.as_deref().unwrap_or_default())
-            .iter()
-            .map(|s| Status::parse(s))
-            .collect::<Result<_, _>>()
-            .map_err(error::invalid)?;
-        self.ready = ready;
-        self.blocked = blocked;
-        self.by = by.to_owned();
-        Ok(self)
-    }
-
     /// check if selector is empty, except exclude_tags
     pub fn is_empty(&self) -> bool {
         self.criteria(None).is_empty()
@@ -325,19 +257,8 @@ mod tests {
     }
 
     fn selector(tags: &str, or: bool) -> Selector {
-        Selector::new(
-            &None,
-            &None,
-            &None,
-            &Some(tags.to_string()),
-            &None,
-            &None,
-            &false,
-            &false,
-            &0,
-            &or,
-        )
-        .unwrap()
+        let (tags, exclude_tags) = util::split_marked(tags);
+        Selector { tags, exclude_tags, or, ..Default::default() }
     }
 
     #[test]
@@ -375,16 +296,8 @@ mod tests {
     }
 
     fn filtered(search: Option<&str>, status: Option<&str>, ready: bool, blocked: bool) -> Selector {
-        let none = Selector::new(&None, &None, &None, &None, &None, &None, &false, &false, &0, &false);
-        none.unwrap()
-            .with_filters(
-                &search.map(String::from),
-                &status.map(String::from),
-                ready,
-                blocked,
-                &None,
-            )
-            .unwrap()
+        let status = util::split_list(status.unwrap_or_default()).iter().map(|s| Status::parse(s).unwrap()).collect();
+        Selector { search: search.map(|s| s.to_lowercase()), status, ready, blocked, ..Default::default() }
     }
 
     fn sorted(mut v: Vec<String>) -> Vec<String> {
@@ -407,10 +320,6 @@ mod tests {
         assert_eq!(filtered(Some("meeting notes"), None, false, false).get(&store, false), vec!["n"]);
         assert_eq!(filtered(None, Some("none"), false, false).get(&store, false), vec!["n"]);
         assert_eq!(sorted(filtered(None, Some("todo,done"), false, false).get(&store, false)), vec!["d", "t"]);
-        assert!(Selector::new(&None, &None, &None, &None, &None, &None, &false, &false, &0, &false)
-            .unwrap()
-            .with_filters(&None, &Some("closed".into()), false, false, &None)
-            .is_err());
     }
 
     #[test]
@@ -446,8 +355,8 @@ mod tests {
         store.add(Item::new("b".into(), vec![], Some("a".into()), vec![]));
         store.add(Item::new("c".into(), vec![], Some("b".into()), vec![]));
         let get = |r: u8| {
-            let s = Selector::new(&Some("b".into()), &None, &None, &None, &None, &None, &false, &false, &r, &false);
-            sorted(s.unwrap().get(&store, true))
+            let s = Selector { ids: vec!["b".into()], rparents: r > 1, rchildren: r == 1 || r > 2, ..Default::default() };
+            sorted(s.get(&store, true))
         };
         assert_eq!(get(0), vec!["b"]);
         assert_eq!(get(1), vec!["b", "c"], "-r: children");
@@ -464,23 +373,18 @@ mod tests {
         b.set_field("x", 1.into()).unwrap();
         let store = store_with(vec![a, b, tagged("c", &[])]);
         let has = |or: bool| {
-            let mut s = Selector::new(&None, &None, &None, &None, &None, &None, &false, &false, &0, &or).unwrap();
-            s.has = vec!["x".into(), "y".into()];
+            let s = Selector { or, has: vec!["x".into(), "y".into()], ..Default::default() };
             sorted(s.get(&store, false))
         };
         assert_eq!(has(false), vec!["a"]);
         assert_eq!(has(true), vec!["a", "b"]);
-        let none = Selector::new(&None, &None, &None, &None, &None, &None, &false, &false, &0, &true).unwrap();
+        let none = Selector { or: true, ..Default::default() };
         assert_eq!(sorted(none.get(&store, false)), vec!["a", "b", "c"], "or without criteria: all");
     }
 
     #[test]
     fn is_empty_true_only_without_any_selector_criteria() {
-        let none = Selector::new(
-            &None, &None, &None, &None, &None, &None, &false, &false, &0, &false,
-        )
-        .unwrap();
-        assert!(none.is_empty());
+        assert!(Selector::default().is_empty());
 
         assert!(!selector("x", false).is_empty());
     }

@@ -252,7 +252,7 @@ fn load_store(ctx: &Ctx, command: Option<&mut Commands>) -> Result<Store, Box<dy
     let skip: Vec<PathBuf> = conflicted.iter().map(|f| root.join(f)).collect();
     let mut store = Store::new_except(root, &skip)?;
     if let Some(command) = command {
-        command.resolve_ids(&store, &config.user(root))?;
+        command.resolve_ids(&store)?;
         // an archived id named, or the archive asked for
         if store.archive_hit() || matches!(command, Commands::List { archive: true, .. }) {
             store.include_archive();
@@ -265,7 +265,7 @@ fn load_store(ctx: &Ctx, command: Option<&mut Commands>) -> Result<Store, Box<dy
 fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: Inputs) -> Result<commands::Report, Box<dyn Error>> {
     let (root, config) = (&ctx.root, ctx.config);
     let Inputs { message, comment, edited } = inputs;
-    let selector = |s: &cli::SelectorArgs| s.selector(&s.ids, root, config);
+    let selector = |s: &cli::SelectorArgs| s.to_selector(root, config);
     Ok(match command {
         Some(Commands::Add { ids, children, parents, tags, task, note, assignee, owner, due, deadline, prio, est, blocked_by, .. }) => {
             let options = commands::AddOptions {
