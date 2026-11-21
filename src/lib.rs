@@ -823,9 +823,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         c.normalize();
     }
 
-    // You can see how many times a particular flag or argument occurred
-    // Note, only flags can have multiple occurrences
-    let debug = |s: &str| out::debug(s);
     out::set_debug(cli.debug > 0);
 
     let from_env = std::env::var_os("CAKE_STORE").is_some_and(|s| !s.is_empty())
@@ -837,9 +834,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         None => util::find_store_how(&current_dir()?)?,
     };
     util::upgrade_layout(&root)?;
-    debug(&format!("store: {} ({})", root.display(), how));
+    out::debug(&format!("store: {} ({})", root.display(), how));
     let store_config = root.join("config.hjson");
-    debug(&format!(
+    out::debug(&format!(
         "store config: {}{}",
         store_config.display(),
         if store_config.is_file() { "" } else { " (none, defaults)" }
@@ -929,7 +926,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         abort,
     }) = &cli.command
     {
-        let report = commands::sync(debug, &config, &root, publish, *cont, *abort)?;
+        let report = commands::sync(&config, &root, publish, *cont, *abort)?;
         if out::json() {
             print_report(&Store::new_except(&root, &[])?, report);
         }
@@ -983,7 +980,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 None => default_parent(&root, &store),
             };
             let report = commands::add(
-            debug,
             &config,
             &mut store,
             Selector::new(
@@ -1039,7 +1035,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 store.get_item(id).ok_or_else(|| error::not_found(id))?;
                 if fields {
                     commands::edit(
-                        debug,
                         &config,
                         &mut store,
                         id,
@@ -1096,7 +1091,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             commands::Report::Items(ids.clone())
         }
         Some(Commands::Remove { selector }) => {
-            commands::remove(debug, &mut store, selector.selector(&selector.ids, &root, &config)?)?
+            commands::remove(&mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Start { selector }) => {
             if config.agent().is_some() {
@@ -1104,14 +1099,13 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     return Err(error::coded("waiting_for_review", msg));
                 }
             }
-            commands::start(debug, &mut store, selector.selector(&selector.ids, &root, &config)?)?
+            commands::start(&mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
         Some(Commands::Stop { selector }) => {
-            commands::stop(debug, &config, &mut store, selector.selector(&selector.ids, &root, &config)?)?
+            commands::stop(&config, &mut store, selector.selector(&selector.ids, &root, &config)?)?
         }
-        Some(Commands::Mv { id, parent: Some(parent), .. }) => commands::mv(debug, &mut store, id, parent)?,
+        Some(Commands::Mv { id, parent: Some(parent), .. }) => commands::mv(&mut store, id, parent)?,
         Some(Commands::Mv { id, to_store: Some(target), .. }) => commands::mv_to_store(
-            debug,
             &config,
             &mut store,
             id,
@@ -1120,24 +1114,24 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         )?,
         Some(Commands::Mv { .. }) => unreachable!("clap requires a parent or --to-store"),
         Some(Commands::Rename { id, new }) => {
-            let report = commands::rename(debug, &mut store, id, new)?;
+            let report = commands::rename(&mut store, id, new)?;
             if let Err(e) = stores::rename_parent(&root, id, new) {
                 eprintln!("stores.json: links to {} keep the old id: {}", id, e);
             }
             report
         }
-        Some(Commands::Archive { older, dry_run }) => commands::archive(debug, &mut store, older, *dry_run)?,
+        Some(Commands::Archive { older, dry_run }) => commands::archive(&mut store, older, *dry_run)?,
         Some(Commands::Set { to, selector, .. }) => {
             let selector = selector.selector(&selector.ids, &root, &config)?;
             let name = if to == "drop" { "dropped" } else { to.as_str() };
             match Status::parse(name).map_err(error::invalid)? {
                 None => commands::to_note(&mut store, selector)?,
                 Some(Status::Task) => {
-                    let report = commands::set_status(debug, &mut store, selector, Status::Task, message)?;
+                    let report = commands::set_status(&mut store, selector, Status::Task, message)?;
                     commands::default_owner(&mut store, &report, &config.user(&root));
                     report
                 }
-                Some(st) => commands::set_status(debug, &mut store, selector, st, message)?,
+                Some(st) => commands::set_status(&mut store, selector, st, message)?,
             }
         }
         Some(Commands::List { selector, long, all, archive, wide }) => {
@@ -1168,11 +1162,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             } else if selector.along.is_none() && selector.only.is_none() {
                 selector.rchildren = true;
             }
-            commands::list(debug, &config, &mut store, selector, *long, *all, scope.as_deref())?
+            commands::list(&config, &mut store, selector, *long, *all, scope.as_deref())?
         }
         Some(Commands::Status {}) => commands::status(&config, &store)?,
         Some(Commands::Stats { period, all }) => commands::stats(&config, &store, period, *all)?,
-        Some(Commands::Show { target, diff: None }) => commands::show(debug, &config, &store, target)?,
+        Some(Commands::Show { target, diff: None }) => commands::show(&config, &store, target)?,
         Some(Commands::Show { target, diff: Some(since) }) => {
             if store.get_item(target).is_none() {
                 return Err(error::coded("not_found", format!("{} is no item id.", target)));
@@ -1201,8 +1195,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             }
             commands::Report::Value(serde_json::json!({ "items": [item] }))
         }
-        Some(Commands::Init { parent }) => commands::init(debug, &config, cli.global, cli.store.is_some().then_some(root.as_path()), parent.as_deref(), &store)?,
-        Some(Commands::Config { which: None }) => commands::config(debug, &config)?,
+        Some(Commands::Init { parent }) => commands::init(&config, cli.global, cli.store.is_some().then_some(root.as_path()), parent.as_deref(), &store)?,
+        Some(Commands::Config { which: None }) => commands::config(&config)?,
         Some(Commands::Config { which: Some(_) }) => {
             if out::json() {
                 return Err(error::invalid("cake config opens an editor, it has no --json output."));
@@ -1268,7 +1262,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
     if !config.disable_git && git::is_store_repo(&root) {
         let message = commit_message(&args[1..], config.agent());
-        debug(&format!("git commit {:?}: {}", changed, message));
+        out::debug(&format!("git commit {:?}: {}", changed, message));
         git::commit(&root, &changed, &message)?;
     }
     if out::json() {

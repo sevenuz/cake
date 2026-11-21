@@ -45,18 +45,15 @@ fn store_report(root: &Path) -> Report {
     Report::Value(serde_json::json!({ "store": root }))
 }
 
-pub fn add<F>(
-    debug: F,
+pub fn add(
     config: &Config,
     store: &mut Store,
     selector: Selector,
     content: Option<String>,
     options: AddOptions,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
-    debug(&format!("add {:?}, content: {:?}", selector, content));
+    out::debug(&format!("add {:?}, content: {:?}", selector, content));
     let content = content.ok_or_else(|| error::invalid("No content, use -m TEXT (- for stdin)."))?;
     let id = match selector.ids.first() {
         Some(id) => id.to_string(),
@@ -89,9 +86,9 @@ where
     item.set_blocked_by(options.blocked_by);
     item.set_by(config.author(store.root()));
     item.set_content(content);
-    debug(&item.content());
+    out::debug(item.content());
     store.add(item);
-    view::print(&config, store.get_item(&id).unwrap().print_long())?;
+    view::print(config, store.get_item(&id).unwrap().print_long())?;
     Ok(Report::Items(vec![id]))
 }
 
@@ -124,17 +121,14 @@ pub fn edit_in_editor(config: &Config, root: &Path, id: &str) -> Result<(String,
 }
 
 /// applies `options`; an editor result is refused if the item changed meanwhile
-pub fn edit<F>(
-    debug: F,
+pub fn edit(
     config: &Config,
     store: &mut Store,
     id: &str,
     options: EditOptions,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
-    debug(&format!("edit {:?}", id));
+    out::debug(&format!("edit {:?}", id));
     let old = store.get_item(id).ok_or_else(|| error::not_found(id))?;
     if options.body.is_some()
         || options.priority.is_some()
@@ -204,11 +198,9 @@ fn select(store: &Store, selector: &Selector) -> Result<Vec<String>, Box<dyn Err
     Ok(selector.get(store, true))
 }
 
-pub fn remove<F>(debug: F, store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>>
 {
-    debug(&format!("remove {:?}", selector));
+    out::debug(&format!("remove {:?}", selector));
     let ids = select(store, &selector)?;
     for id in &ids {
         store.remove(id)?;
@@ -218,11 +210,9 @@ where
 }
 
 
-pub fn start<F>(debug: F, store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn start(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>>
 {
-    debug(&format!("start {:?}", selector));
+    out::debug(&format!("start {:?}", selector));
     let ids = select(store, &selector)?;
     for id in &ids {
         store
@@ -235,16 +225,13 @@ where
 }
 
 /// stops the selected items, without selector the running items you own
-pub fn stop<F>(
-    debug: F,
+pub fn stop(
     config: &Config,
     store: &mut Store,
     selector: Selector,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
-    debug(&format!("stop {:?}", selector));
+    out::debug(&format!("stop {:?}", selector));
     let ids = if selector.is_empty() {
         let me = config.author(store.root());
         let mut ids: Vec<String> = store
@@ -266,11 +253,9 @@ where
 }
 
 /// re-parents an item, "-" detaches it
-pub fn mv<F>(debug: F, store: &mut Store, id: &str, parent: &str) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn mv(store: &mut Store, id: &str, parent: &str) -> Result<Report, Box<dyn Error>>
 {
-    debug(&format!("mv {:?} {:?}", id, parent));
+    out::debug(&format!("mv {:?} {:?}", id, parent));
     let parent = if parent == "-" { None } else { Some(parent) };
     store.move_item(id, parent)?;
     match parent {
@@ -280,11 +265,9 @@ where
     Ok(Report::Items(vec![id.to_owned()]))
 }
 
-pub fn rename<F>(debug: F, store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn Error>>
 {
-    debug(&format!("rename {:?} {:?}", id, new));
+    out::debug(&format!("rename {:?} {:?}", id, new));
     store.rename(id, new)?;
     say!("{} is now {}.", id, new);
     Ok(Report::Items(vec![new.to_owned()]))
@@ -292,11 +275,9 @@ where
 
 /// moves closed subtrees closed for at least `older` into items/archive/
 /// (with `dry_run` only lists them)
-pub fn archive<F>(debug: F, store: &mut Store, older: &str, dry_run: bool) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn archive(store: &mut Store, older: &str, dry_run: bool) -> Result<Report, Box<dyn Error>>
 {
-    debug(&format!("archive --older {:?} dry_run {}", older, dry_run));
+    out::debug(&format!("archive --older {:?} dry_run {}", older, dry_run));
     let (age, now) = (util::parse_age(older)?, util::timestamp());
     if dry_run {
         let ids = store.archive_candidates(age, now);
@@ -316,18 +297,15 @@ where
 
 /// moves `id` and its subtree to the store at `target`, top-level there;
 /// the target is locked and committed on its own
-pub fn mv_to_store<F>(
-    debug: F,
+pub fn mv_to_store(
     config: &Config,
     store: &mut Store,
     id: &str,
     target: &Path,
     message: &str,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
-    debug(&format!("mv {:?} --to-store {:?}", id, target));
+    out::debug(&format!("mv {:?} --to-store {:?}", id, target));
     store.get_item(id).ok_or_else(|| error::not_found(id))?;
     if !target.join("items").is_dir() {
         return Err(error::invalid(format!("{} is not a store.", target.display())));
@@ -377,17 +355,14 @@ where
 }
 
 
-pub fn set_status<F>(
-    debug: F,
+pub fn set_status(
     store: &mut Store,
     selector: Selector,
     status: Status,
     note: Option<String>,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
-    debug(&format!("set_status {:?} {:?}", selector, status));
+    out::debug(&format!("set_status {:?} {:?}", selector, status));
     let ids = select(store, &selector)?;
     for id in &ids {
         let item = store.get_item_mut(id).unwrap();
@@ -607,8 +582,7 @@ fn union_seconds(mut spans: Vec<(i64, i64)>) -> i64 {
     total + current.map_or(0, |(s, e)| e - s)
 }
 
-pub fn list<F>(
-    debug: F,
+pub fn list(
     config: &Config,
     store: &mut Store,
     selector: Selector,
@@ -616,10 +590,8 @@ pub fn list<F>(
     all: bool,
     scope: Option<&str>,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
-    debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
+    out::debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
     let show_closed = all || !selector.ids.is_empty() || !selector.status.is_empty();
     let in_scope = |id: &str| scope.is_none_or(|g| store.is_ancestor(g, id));
     let ids: HashSet<String> = selector
@@ -728,11 +700,9 @@ fn line(item: &Item, short: &str, color: bool) -> String {
 }
 
 /// shows an item by id, or any markdown file by path
-pub fn show<F>(debug: F, config: &Config, store: &Store, target: &str) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn show(config: &Config, store: &Store, target: &str) -> Result<Report, Box<dyn Error>>
 {
-    debug(&format!("show: {:?}", target));
+    out::debug(&format!("show: {:?}", target));
     let data = match store.get_item(target) {
         Some(item) => {
             view::print(config, item.print_long())?;
@@ -761,9 +731,7 @@ where
 /// locally or on the remote, else a plain `.cake`. A plain `.cake` with
 /// items, used before git, is adopted. With `store` (an existing store) the
 /// current dir is linked to it instead; captures there go under `parent`.
-pub fn init<F>(debug: F, config: &Config, global: bool, store: Option<&Path>, parent: Option<&str>, items: &Store) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn init(config: &Config, global: bool, store: Option<&Path>, parent: Option<&str>, items: &Store) -> Result<Report, Box<dyn Error>>
 {
     if parent.is_some() && (store.is_none() || global) {
         return Err(error::invalid("--parent links a dir to a store: use it with --store DIR."));
@@ -774,7 +742,7 @@ where
     let dir = if global {
         let dir = util::global_dir()?;
         if !config.disable_git && !git::is_store_repo(&dir) {
-            debug(&format!("init: global repo {:?}", dir));
+            out::debug(&format!("init: global repo {:?}", dir));
             git::init_repo(&dir, "cake: init")?;
         }
         dir
@@ -783,7 +751,7 @@ where
     };
     if config.disable_git || !git::is_repo(&dir) {
         let p = dir.join(util::STORE_DIR);
-        debug(&format!("init: new store {:?}", p));
+        out::debug(&format!("init: new store {:?}", p));
         if p.join("items").is_dir() {
             return Err(error::invalid(format!("There is already a store at {}.", p.display())));
         }
@@ -806,7 +774,7 @@ where
         }
         true => return Err(error::invalid(format!("{} already exists.", p.display()))),
     };
-    debug(&format!("init: worktree {:?} on {}", p, config.git_branch));
+    out::debug(&format!("init: worktree {:?} on {}", p, config.git_branch));
     let attached = match git::add_worktree(&repo, &p, &config.git_branch, &config.git_remote_name) {
         Ok(a) => a,
         Err(e) => {
@@ -894,51 +862,46 @@ fn create_store_files(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     Ok(vec![gitignore, config])
 }
 
-pub fn sync<F>(
-    debug: F,
+pub fn sync(
     config: &Config,
     root: &Path,
     publish: &Option<String>,
     cont: bool,
     abort: bool,
 ) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
 {
     if config.disable_git || !git::is_store_repo(root) {
         return Err(error::invalid(format!("{} is not a git store, see `cake help init`.", root.display())));
     }
     if abort {
-        debug("sync: abort");
+        out::debug("sync: abort");
         git::sync_abort(root)?;
         say!("Merge aborted.");
         return Ok(Report::Value(serde_json::json!({ "aborted": true })));
     } else if cont {
-        debug("sync: continue");
+        out::debug("sync: continue");
         git::sync_continue(root)?;
         say!("Synced.");
     } else if let Some(remote) = publish {
         let remote = if remote.is_empty() { &config.git_remote_name } else { remote };
-        debug(&format!("sync: publish to {}", remote));
+        out::debug(&format!("sync: publish to {}", remote));
         git::publish(root, remote)?;
         say!("Published to {}.", remote);
         return Ok(Report::Value(serde_json::json!({ "published": remote })));
     } else {
-        debug("sync");
+        out::debug("sync");
         git::sync(root)?;
         say!("Synced.");
     }
     Ok(Report::Value(serde_json::json!({ "synced": true })))
 }
 
-pub fn config<F>(debug: F, config: &Config) -> Result<Report, Box<dyn Error>>
-where
-    F: Fn(&str),
+pub fn config(config: &Config) -> Result<Report, Box<dyn Error>>
 {
     if out::json() {
         return Err(error::invalid("cake config opens an editor, it has no --json output."));
     }
-    debug(&format!(
+    out::debug(&format!(
         "config: open editor {:?} with file {:?}",
         config.editor,
         util::config_file()?
