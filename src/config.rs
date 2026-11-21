@@ -92,7 +92,7 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   style: auto
   // lines from which cake show opens a pager, -1 never
   scrollview_threshold: 30
-  // modules of `cake` in order: news (what others did), inbox (inbox and
+  // modules of `cake form` in order: news (what others did), inbox (inbox and
   // tasks without assignee), answer (questions for you), review (your
   // finished work), mine (your tasks),
   // dump (type ideas into the inbox); `cake form review` runs one
