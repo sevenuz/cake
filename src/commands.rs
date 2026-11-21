@@ -629,7 +629,7 @@ pub fn list<F>(
 where
     F: Fn(&str),
 {
-    debug(&format!("list {:?} long: {:?} scope: {:?}", selector, long, scope));
+    debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
     let show_closed = all || !selector.ids.is_empty() || !selector.status.is_empty();
     let in_scope = |id: &str| scope.is_none_or(|g| store.has_ancestor_or_is(id, g));
     let ids: HashSet<String> = selector

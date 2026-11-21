@@ -171,6 +171,14 @@ fn debug_prints_git_commands_before_they_run() {
     assert!(with.status.success());
     let err = String::from_utf8_lossy(&with.stderr);
     assert!(err.lines().any(|l| l.starts_with("git -C ") && l.contains(" commit")), "{}", err);
+    // how the store was found, the configs, the alias, the selector, id prefixes
+    let ready = env.cake(&a, &["-d", "ready"]);
+    let show = env.cake(&a, &["-d", "show", "on"]);
+    let err = format!("{}{}", String::from_utf8_lossy(&ready.stderr), String::from_utf8_lossy(&show.stderr));
+    for want in ["store: ", "(the .cake here)", "config: ", "store config: ", "alias ready = ls --ready → cake -d ls --ready", "selector: ready", "id on → one"] {
+        assert!(err.contains(want), "{} missing in:\n{}", want, err);
+    }
     let without = env.cake(&a, &["add", "two", "-m", "# two"]);
     assert!(!String::from_utf8_lossy(&without.stderr).contains("git -C "));
+    assert!(String::from_utf8_lossy(&without.stderr).is_empty());
 }

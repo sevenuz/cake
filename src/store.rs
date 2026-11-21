@@ -747,7 +747,10 @@ pub mod inner {
             matches.sort();
             match matches.len() {
                 0 => Ok(input.to_string()),
-                1 => Ok(matches[0].clone()),
+                1 => {
+                    crate::out::debug(&format!("id {} → {}", input, matches[0]));
+                    Ok(matches[0].clone())
+                }
                 _ => Err(error::coded(
                     "ambiguous_id",
                     format!("{} matches {}", input, matches.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ")),

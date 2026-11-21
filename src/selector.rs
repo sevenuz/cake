@@ -129,7 +129,41 @@ impl Selector {
         !util::contains_element(item.tags(), &self.exclude_tags)
     }
 
+    /// the set parts, one line (for `-d`)
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<String> = vec![];
+        let mut list = |name: &str, v: &[String]| {
+            if !v.is_empty() {
+                parts.push(format!("{}={}", name, v.join(",")));
+            }
+        };
+        list("ids", &self.ids);
+        list("children", &self.children);
+        list("parents", &self.parents);
+        list("tags", &self.tags);
+        list("not-tags", &self.exclude_tags);
+        list("assignee", &self.assignee);
+        list("has", &self.has);
+        let wh: Vec<String> = self.where_.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
+        list("where", &wh);
+        let st: Vec<String> = self.status.iter().map(|s| s.as_ref().map_or("note".to_string(), |s| format!("{:?}", s).to_lowercase())).collect();
+        list("status", &st);
+        if let Some(s) = &self.search {
+            parts.push(format!("search={}", s));
+        }
+        if let Some(b) = &self.by {
+            parts.push(format!("by={}", b));
+        }
+        for (on, name) in [(self.ready, "ready"), (self.blocked, "blocked"), (self.childless, "childless"), (self.started, "started"), (self.stopped, "stopped"), (self.or, "or")] {
+            if on {
+                parts.push(name.to_string());
+            }
+        }
+        if parts.is_empty() { "everything".into() } else { parts.join(" ") }
+    }
+
     pub fn get(&self, store: &Store, recursive: bool) -> Vec<String> {
+        crate::out::debug(&format!("selector: {}", self.describe()));
         let mut r;
         if self.or {
             r = self.get_or(store);

@@ -21,3 +21,27 @@ macro_rules! say {
         }
     };
 }
+
+static DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// `-d`: debug lines go to stderr
+pub fn set_debug(on: bool) {
+    DEBUG.store(on, Ordering::Relaxed);
+}
+
+pub fn debug_on() -> bool {
+    DEBUG.load(Ordering::Relaxed)
+}
+
+/// one debug line on stderr, only with `-d`
+pub fn debug(line: &str) {
+    if debug_on() {
+        use ratatui::crossterm::style::Stylize;
+        use std::io::IsTerminal;
+        if std::io::stderr().is_terminal() {
+            eprintln!("{}", line.yellow());
+        } else {
+            eprintln!("{}", line);
+        }
+    }
+}

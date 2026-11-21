@@ -510,15 +510,21 @@ pub fn upgrade_layout(store: &Path) -> Result<(), Box<dyn Error>> {
 /// the nearest .cake with an items dir, else a listed store whose dirs hold
 /// `path` (stores.json), else the global store
 pub fn find_store(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    Ok(find_store_how(path)?.0)
+}
+
+/// find_store, and how the store was found (for `-d`)
+pub fn find_store_how(path: &Path) -> Result<(PathBuf, String), Box<dyn Error>> {
     for dir in path.ancestors() {
         if dir.join(STORE_DIR).join("items").is_dir() {
-            return Ok(dir.join(STORE_DIR));
+            let how = if dir == path { "the .cake here".to_string() } else { format!("the .cake in {}", dir.display()) };
+            return Ok((dir.join(STORE_DIR), how));
         }
     }
     if let Some(store) = crate::stores::for_dir(&crate::stores::load()?, path) {
-        return Ok(store);
+        return Ok((store, "this dir is linked to it in stores.json".to_string()));
     }
-    global_store()
+    Ok((global_store()?, "no .cake here or above, no linked dir: the global store".to_string()))
 }
 
 /// checks if at least one element of vec1 is contained in vec2

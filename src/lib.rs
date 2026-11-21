@@ -160,6 +160,7 @@ fn default_parent(root: &std::path::Path, store: &Store) -> Option<String> {
         return None;
     }
     let parent = parent?;
+    out::debug(&format!("scope: goal {} (this dir is linked to it in stores.json)", parent));
     if store.get_item(&parent).is_none() {
         eprintln!("the goal {} of this dir is gone: added at the top level (cake --store … init --parent <id> to fix)", parent);
         return None;
@@ -724,6 +725,7 @@ fn shell_alias(args: &[String], aliases: &BTreeMap<String, String>) -> Option<(S
         i += if args[i] == "--store" { 2 } else { 1 };
     }
     let line = aliases.get(args.get(i)?)?.strip_prefix('!')?;
+    out::debug(&format!("alias {} = !{} → sh -c '{} \"$@\"' {}", args[i], line, line.trim(), args[i + 1..].join(" ")));
     Some((line.trim().to_string(), args[i + 1..].to_vec()))
 }
 
@@ -736,13 +738,19 @@ fn expand_alias(args: &[String], aliases: &BTreeMap<String, String>) -> Result<V
         return Ok(args.to_vec());
     };
     let words = shlex::split(line).ok_or_else(|| error::invalid(format!("alias {}: bad quoting", args[i])))?;
-    Ok([&args[..i], &words[..], &args[i + 1..]].concat())
+    let expanded = [&args[..i], &words[..], &args[i + 1..]].concat();
+    out::debug(&format!("alias {} = {} → cake {}", args[i], line, expanded[1..].join(" ")));
+    Ok(expanded)
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = args().collect();
     out::set_json(args.iter().any(|a| a == "--json")); // for errors before parsing
+    // before parsing too: config, store and alias lines come first
+    out::set_debug(args.iter().any(|a| a == "--debug" || (a.len() > 1 && a.starts_with('-') && a[1..].chars().all(|c| c == 'd'))));
+    out::debug(&format!("args: {:?}", args));
     let config = Config::new()?;
+    out::debug(&format!("config: {}", util::config_file()?.display()));
     style::init(&config.style);
     theme::init()?;
     stats::init(config.stats.clone());
@@ -789,22 +797,25 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 
     // You can see how many times a particular flag or argument occurred
     // Note, only flags can have multiple occurrences
-    let debug = |s: &str| match cli.debug {
-        0 => (),
-        _ => eprintln!("{}", s.yellow()),
-    };
-    debug(&format!("debug mode is on."));
-    git::set_debug(cli.debug > 0);
+    let debug = |s: &str| out::debug(s);
+    out::set_debug(cli.debug > 0);
 
-    debug(&format!("{:?}", args));
-
-    let root = match &cli.store {
-        Some(p) => util::store_dir(p),
-        None if cli.global => util::global_store()?,
-        None => util::find_store(&current_dir()?)?,
+    let from_env = std::env::var_os("CAKE_STORE").is_some_and(|s| !s.is_empty())
+        && !args.iter().any(|a| a == "--store" || a.starts_with("--store="));
+    let (root, how) = match &cli.store {
+        Some(p) if from_env => (util::store_dir(p), "from CAKE_STORE".to_string()),
+        Some(p) => (util::store_dir(p), "from --store".to_string()),
+        None if cli.global => (util::global_store()?, "global (-g)".to_string()),
+        None => util::find_store_how(&current_dir()?)?,
     };
     util::upgrade_layout(&root)?;
-    debug(&format!("Store: {}", root.display()));
+    debug(&format!("store: {} ({})", root.display(), how));
+    let store_config = root.join("config.hjson");
+    debug(&format!(
+        "store config: {}{}",
+        store_config.display(),
+        if store_config.is_file() { "" } else { " (none, defaults)" }
+    ));
     // stores join the list on first use, the global one stays `global`
     if root.join("items").is_dir() && root != util::global_store()? {
         let name = root.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
