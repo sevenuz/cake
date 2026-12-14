@@ -5,11 +5,11 @@ parent: "[[tree-form]]"
 blocked_by: ["[[handoff-process]]"]
 created: 2026-11-14T13:14:14+01:00
 by: claude-code
-sessions: [9dc30da3-12f6-4942-83f6-605fbb210d3a, cce3e92b-a15e-4436-ae00-939981d6ff10, eb1412a2-56ac-4478-9717-6ebac99000ac]
+sessions: [9dc30da3-12f6-4942-83f6-605fbb210d3a, cce3e92b-a15e-4436-ae00-939981d6ff10, eb1412a2-56ac-4478-9717-6ebac99000ac, 035d564d-a24a-4461-aca6-587f1e2d60f9]
 closed: 2026-11-14T22:49:48+01:00
 assignee: ai
 owner: sevenuz
-priority: 1
+prio: 3
 ---
 # Handoff note outdated after the tree form
 
