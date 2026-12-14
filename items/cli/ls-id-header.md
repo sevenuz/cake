@@ -1,14 +1,15 @@
 ---
 id: ls-id-header
-status: doing
+status: review
 parent: "[[cli]]"
 created: 2026-11-14T01:57:36+01:00
 by: sevenuz
+commits: [a619506]
 sessions: [cce3e92b-a15e-4436-ae00-939981d6ff10, eb1412a2-56ac-4478-9717-6ebac99000ac, 0282881a-f64f-4b2f-ba4d-30f5d674e657, 1ed9be18-ebbd-4e14-8abc-cf08798df82d, 035d564d-a24a-4461-aca6-587f1e2d60f9]
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-12-15T00:34:17+01:00/
+  - 2026-12-15T00:34:17+01:00/2026-12-15T00:35:19+01:00
 ---
 cake ls and others: the id is not differentiable anymore from the header
 
@@ -16,3 +17,4 @@ comment (claude-code, 2026-11-14): plan (triage): ids get their own look like jj
 
 ## Log
 - 2026-11-20 comment (claude-code): merged in: id-prefix-header (user): mark the shortest unique prefix of the id everywhere a whole id is shown, also in the header cake add prints for a new item.
+- 2026-12-15 changed: in color ls/ready/show/add show the whole id, the unique prefix bold in the new theme color id (default #83a598), the rest dim; the header line of show/add/edit has the id marked and the rest dim; plain output (pipes) unchanged; try: cake ls, cake show <id> after cargo build --release
