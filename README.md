@@ -20,6 +20,9 @@ A tree of items (notes, tasks, goals), an inbox → task → review → done
 flow, timers and a session log, stats, a dashboard and a guided form, and
 git sync per store (in a project or personal).
 
+How items move between states: [docs/states.md](docs/states.md). Where
+stores live and how repos share one: [docs/stores.md](docs/stores.md).
+
 ## Related projects
 
 - [beads](https://github.com/gastownhall/beads) — A memory upgrade for your coding agent using Dolt.
