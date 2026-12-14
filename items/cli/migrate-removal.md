@@ -1,12 +1,14 @@
 ---
 id: migrate-removal
-status: task
+status: doing
 parent: "[[cli]]"
 created: 2026-12-15T00:47:21+01:00
 by: claude-code
 sessions: [035d564d-a24a-4461-aca6-587f1e2d60f9]
 assignee: claude-code
 owner: sevenuz
+time:
+  - 2026-12-15T00:47:21+01:00/
 ---
 # Migrations out of the code
 
