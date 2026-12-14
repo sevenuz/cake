@@ -9,6 +9,9 @@ assignee: claude-code
 owner: sevenuz
 time:
   - 2026-12-15T00:34:18+01:00/2026-12-15T00:35:19+01:00
+tokens_out: 669
+tokens_cache_read: 225421
+tokens_cache_write: 913
 ---
 i think currently its unintuitive: 1 high 3 low. i would make it just a number -> higher number, higher prio
 
