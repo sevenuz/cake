@@ -1,13 +1,15 @@
 ---
 id: store-global-flag
-status: task
+status: doing
 parent: "[[cli]]"
 created: 2026-11-19T13:42:04+01:00
 by: claude-code
-sessions: [59209220-8a77-4046-9145-aa74c0881358]
+sessions: [59209220-8a77-4046-9145-aa74c0881358, 035d564d-a24a-4461-aca6-587f1e2d60f9]
 assignee: claude-code
 owner: sevenuz
 estimate: 1h
+time:
+  - 2026-12-15T00:34:17+01:00/
 ---
 # --store and -g after the subcommand and in its help
 

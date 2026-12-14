@@ -1,12 +1,14 @@
 ---
 id: add-output-parent
-status: task
+status: doing
 parent: "[[cli]]"
 created: 2026-11-19T14:01:38+01:00
 by: sevenuz
-sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d]
+sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, 035d564d-a24a-4461-aca6-587f1e2d60f9]
 assignee: ai
 owner: sevenuz
+time:
+  - 2026-12-15T00:34:17+01:00/
 ---
 i added a new item:
 
