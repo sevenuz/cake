@@ -432,7 +432,8 @@ pub enum Commands {
     Migrate {
         #[arg(long)]
         apply: bool,
-        /// only this step: usage (old tokens per model into token fields) or workflow (old tags)
+        /// only this step: usage (old tokens per model into token fields), workflow (old tags)
+        /// or prio (the old priority 1 high .. 3 low into prio, higher first)
         #[arg(long, value_name = "STEP")]
         only: Option<String>,
     },

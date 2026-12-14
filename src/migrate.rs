@@ -1,5 +1,6 @@
 //! `cake migrate`: from the tag based workflow (todo, ask/reply/review/
-//! triaged/ai tags) to inbox/note/task/doing/review with assignee and owner
+//! triaged/ai tags) to inbox/note/task/doing/review with assignee and owner;
+//! tokens per model into token fields; the old `priority` key into `prio`
 
 use crate::commands::Report;
 use crate::item::Status;
@@ -8,6 +9,13 @@ use std::error::Error;
 
 const OLD_TAGS: &[&str] = &["ask", "reply", "review", "triaged", "sorted", "ai"];
 
+/// the item's file still has the old `priority:` key (1 high .. 3 low)
+fn old_priority(path: &std::path::Path) -> bool {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let header = text.strip_prefix("---\n").and_then(|t| t.split("\n---").next()).unwrap_or("");
+    header.lines().any(|l| l.starts_with("priority:"))
+}
+
 /// what changes for one item, as readable lines
 struct Change {
     id: String,
@@ -15,11 +23,12 @@ struct Change {
 }
 
 pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Result<Report, Box<dyn Error>> {
-    if only.is_some_and(|o| o != "usage" && o != "workflow") {
-        return Err(crate::error::invalid("--only is usage or workflow."));
+    if only.is_some_and(|o| !["usage", "workflow", "prio"].contains(&o)) {
+        return Err(crate::error::invalid("--only is usage, workflow or prio."));
     }
-    let workflow = only != Some("usage");
-    let usage = only != Some("workflow");
+    let workflow = only.is_none_or(|o| o == "workflow");
+    let usage = only.is_none_or(|o| o == "usage");
+    let prio = only.is_none_or(|o| o == "prio");
     let mut ids: Vec<String> = store.get().keys().cloned().collect();
     ids.sort();
     let mut changes = vec![];
@@ -99,6 +108,10 @@ pub fn run(store: &mut Store, user: &str, apply: bool, only: Option<&str>) -> Re
                 }
             }
             next.unset_field("usage").ok();
+        }
+        // the item already reads `priority` reversed; writing it stores `prio`
+        if prio && old_priority(&store.item_path(id)) {
+            what.push(format!("priority → prio {}", item.priority().map_or("none".into(), |p| p.to_string())));
         }
         let tags: Vec<String> = item.tags().iter().filter(|t| OLD_TAGS.contains(&t.as_str())).cloned().collect();
         if workflow && !tags.is_empty() {

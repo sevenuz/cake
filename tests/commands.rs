@@ -720,6 +720,21 @@ fn higher_prio_comes_first_and_old_priorities_are_read_reversed() {
 }
 
 #[test]
+fn migrate_prio_rewrites_the_old_priority_key() {
+    let env = Env::new();
+    let d = env.plain_store();
+    std::fs::write(d.join(".cake/items/old.md"), "---\nid: old\nstatus: task\npriority: 1\n---\n# old high\n").unwrap();
+    env.cake_ok(&d, &["add", "new", "--task", "--prio", "2", "-m", "# new"]);
+    let dry = env.cake_ok(&d, &["migrate", "--only", "prio"]);
+    assert!(dry.contains("old: priority → prio 3") && !dry.contains("new:"), "{}", dry);
+    assert!(read_item(&d, "old").contains("priority: 1\n"), "dry run writes nothing");
+    env.cake_ok(&d, &["migrate", "--only", "prio", "--apply"]);
+    let old = read_item(&d, "old");
+    assert!(old.contains("prio: 3\n") && !old.contains("priority:"), "{}", old);
+    assert!(env.cake_ok(&d, &["migrate", "--only", "prio"]).contains("Nothing to migrate"));
+}
+
+#[test]
 fn edit_sets_and_clears_priority_and_due() {
     let env = Env::new();
     let d = env.plain_store();
