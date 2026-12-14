@@ -30,7 +30,7 @@ const DEFAULT: &str = r##"// cake colors: names (red, lightgreen, gray, darkgray
   mine: "#fe8019"
   // #tags in the tree and the details
   tag: "#8ec07c"
-  // item ids: the unique prefix bold in this color, the rest dim
+  // item ids, the unique prefix bold
   id: "#83a598"
   ok: "#b8bb26"
   error: "#fb4934"
@@ -196,8 +196,8 @@ pub fn paint(text: &str, s: Style) -> String {
     out.to_string()
 }
 
-/// an item id as spans: its unique prefix `short` bold in the id color,
-/// the rest dim, so ids never look like the grey around them
+/// an item id as spans in the id color, its unique prefix `short` bold,
+/// so ids never look like the grey around them
 pub fn id_spans(id: &str, short: &str) -> Vec<ratatui::text::Span<'static>> {
     use ratatui::text::Span;
     let t = t();
@@ -205,7 +205,7 @@ pub fn id_spans(id: &str, short: &str) -> Vec<ratatui::text::Span<'static>> {
     let head = if rest.is_empty() { id } else { short };
     let mut spans = vec![Span::styled(head.to_string(), Style::default().fg(t.id).add_modifier(Modifier::BOLD))];
     if !rest.is_empty() {
-        spans.push(Span::styled(rest.to_string(), Style::default().fg(t.dim)));
+        spans.push(Span::styled(rest.to_string(), Style::default().fg(t.id)));
     }
     spans
 }
@@ -240,7 +240,7 @@ mod tests {
         let spans = id_spans("ls-id-header", "ls-i");
         assert_eq!(spans.iter().map(|s| s.content.to_string()).collect::<Vec<_>>(), vec!["ls-i", "d-header"]);
         assert_eq!(spans[0].style, Style::default().fg(t().id).add_modifier(Modifier::BOLD));
-        assert_eq!(spans[1].style.fg, Some(t().dim));
+        assert_eq!(spans[1].style, Style::default().fg(t().id), "the rest in the same color, not bold");
         assert_eq!(id_spans("ab", "ab").len(), 1, "a whole id that is its prefix: one bold span");
     }
 }
