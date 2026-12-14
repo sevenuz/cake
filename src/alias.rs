@@ -21,32 +21,49 @@ pub struct Pre {
     pub cmd: Option<usize>,
 }
 
-/// global options that take a value as the next argument
-const VALUE_FLAGS: &[&str] = &["--store", "--fields"];
+/// every flag of cake and its commands that takes a value as the next
+/// argument (`--fields`, `-m`, `--message`, …)
+fn value_flags() -> std::collections::HashSet<String> {
+    fn walk(cmd: &clap::Command, out: &mut std::collections::HashSet<String>) {
+        for arg in cmd.get_arguments().filter(|a| !a.is_positional() && a.get_action().takes_values()) {
+            out.extend(arg.get_long().map(|l| format!("--{}", l)));
+            out.extend(arg.get_short().map(|s| format!("-{}", s)));
+        }
+        for sub in cmd.get_subcommands() {
+            walk(sub, out);
+        }
+    }
+    let mut out = std::collections::HashSet::new();
+    walk(&Cli::command(), &mut out);
+    out
+}
 
 impl Pre {
     pub fn parse(args: &[String]) -> Pre {
         let mut pre = Pre { json: args.iter().any(|a| a == "--json"), ..Pre::default() };
+        let takes_value = value_flags();
         let mut i = 1;
         while i < args.len() {
             let a = args[i].as_str();
+            let after = pre.cmd.is_some();
             match a {
-                "--debug" => pre.debug = true,
+                // the rest are values (`cake add -- -g`)
+                "--" => break,
+                "--debug" if !after => pre.debug = true,
                 "--global" => pre.global = true,
                 "--store" => pre.store = args.get(i + 1).map(PathBuf::from),
                 _ if a.starts_with("--store=") => pre.store = Some(PathBuf::from(&a["--store=".len()..])),
+                "-g" if after => pre.global = true,
                 // -d, -dd, -g, -gd
-                _ if a.len() > 1 && a.starts_with('-') && !a.starts_with("--") && a[1..].chars().all(|c| c == 'd' || c == 'g') => {
+                _ if !after && a.len() > 1 && a.starts_with('-') && !a.starts_with("--") && a[1..].chars().all(|c| c == 'd' || c == 'g') => {
                     pre.debug |= a.contains('d');
                     pre.global |= a.contains('g');
                 }
-                _ if !a.starts_with('-') => {
-                    pre.cmd = Some(i);
-                    break;
-                }
+                _ if !after && !a.starts_with('-') => pre.cmd = Some(i),
                 _ => (),
             }
-            i += if VALUE_FLAGS.contains(&a) { 2 } else { 1 };
+            // skip the value of a flag, so `-m --store` is a message
+            i += if a == "--store" || takes_value.contains(a) { 2 } else { 1 };
         }
         pre
     }
@@ -149,6 +166,19 @@ mod tests {
         let pre = Pre::parse(&s(&["cake", "-gd", "--fields", "ready", "--json", "x"]));
         assert_eq!(pre, Pre { json: true, debug: true, store: None, global: true, cmd: Some(5) });
         assert_eq!(Pre::parse(&s(&["cake", "--store", "dir", "ls"])).store, Some(PathBuf::from("dir")));
+    }
+
+    #[test]
+    fn store_and_global_count_after_the_command_but_not_as_values() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let pre = Pre::parse(&s(&["cake", "init", "--store", "dir"]));
+        assert_eq!((pre.store, pre.cmd), (Some(PathBuf::from("dir")), Some(1)));
+        assert_eq!(Pre::parse(&s(&["cake", "ls", "--store=d"])).store, Some(PathBuf::from("d")));
+        assert!(Pre::parse(&s(&["cake", "ls", "-g"])).global);
+        let quoted = Pre::parse(&s(&["cake", "add", "-m", "--store", "-p", "-g"]));
+        assert_eq!((quoted.store, quoted.global), (None, false), "values of -m and -p");
+        assert_eq!(Pre::parse(&s(&["cake", "add", "--", "--store", "x"])).store, None, "after --");
+        assert!(!Pre::parse(&s(&["cake", "ls", "-d"])).debug, "-d after the command is not cake's");
     }
 
     #[test]

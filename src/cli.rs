@@ -16,11 +16,11 @@ use std::path::{Path, PathBuf};
 pub struct Cli {
     /// store: a dir with a .cake or the .cake itself; default: nearest .cake,
     /// else a linked dir (stores.json), else the global store
-    #[arg(long, value_name = "DIR", env = "CAKE_STORE")]
+    #[arg(long, global = true, value_name = "DIR", env = "CAKE_STORE")]
     pub store: Option<PathBuf>,
 
     /// use the global store, also inside a project
-    #[arg(short, long, conflicts_with = "store")]
+    #[arg(short, long, global = true, conflicts_with = "store")]
     pub global: bool,
 
     /// print debug output (stderr)

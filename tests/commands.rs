@@ -405,6 +405,25 @@ fn stores_of_the_old_layout_move_into_a_cake_dir_on_first_use() {
 }
 
 #[test]
+fn store_and_global_flags_work_after_the_command() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let help = env.cake_ok(&d, &["init", "--help"]);
+    assert!(help.contains("--store <DIR>") && help.contains("--global"), "{}", help);
+    std::fs::write(d.join(".cake/config.hjson"), "{ aliases: { mine: \"ls -s child\" } }").unwrap();
+    env.cake_ok(&d, &["add", "c", "--task", "-m", "# child"]);
+    let here = env.path("here");
+    std::fs::create_dir_all(&here).unwrap();
+    env.cake_ok(&here, &["init", "--store", d.to_str().unwrap()]);
+    assert_eq!(json_ids(&env, &here, &["ls"]), vec!["c"], "init --store links the dir");
+    let other = env.path("other");
+    std::fs::create_dir_all(&other).unwrap();
+    assert_eq!(json_ids(&env, &other, &["mine", "--store", d.to_str().unwrap()]), vec!["c"], "the store's alias");
+    env.cake_ok(&other, &["add", "g", "--note", "-g", "-m", "# global"]);
+    assert_eq!(json_ids(&env, &other, &["ls", "-g"]), vec!["g"]);
+}
+
+#[test]
 fn add_prints_the_parent_only_in_the_header() {
     let env = Env::new();
     let d = env.plain_store();
