@@ -405,6 +405,17 @@ fn stores_of_the_old_layout_move_into_a_cake_dir_on_first_use() {
 }
 
 #[test]
+fn add_prints_the_parent_only_in_the_header() {
+    let env = Env::new();
+    let d = env.plain_store();
+    env.cake_ok(&d, &["add", "goal", "--note", "-m", "# goal"]);
+    let out = env.cake(&d, &["add", "kid", "-p", "goal", "-m", "# kid"]);
+    let (text, err) = (String::from_utf8(out.stdout.clone()).unwrap(), stderr(&out));
+    assert!(text.starts_with("*kid*") && text.lines().next().unwrap().contains("parent goal"), "{}", text);
+    assert!(!text.contains("kid → goal") && !err.contains("→"), "{} / {}", text, err);
+}
+
+#[test]
 fn ascii_style_replaces_every_special_character() {
     let env = Env::new();
     let d = env.plain_store();

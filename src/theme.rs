@@ -30,6 +30,8 @@ const DEFAULT: &str = r##"// cake colors: names (red, lightgreen, gray, darkgray
   mine: "#fe8019"
   // #tags in the tree and the details
   tag: "#8ec07c"
+  // item ids: the unique prefix bold in this color, the rest dim
+  id: "#83a598"
   ok: "#b8bb26"
   error: "#fb4934"
 }
@@ -49,6 +51,7 @@ struct Raw {
     hint: String,
     mine: String,
     tag: String,
+    id: String,
     ok: String,
     error: String,
 }
@@ -69,6 +72,7 @@ impl Default for Raw {
             hint: s("#83a598"),
             mine: s("#fe8019"),
             tag: s("#8ec07c"),
+            id: s("#83a598"),
             ok: s("#b8bb26"),
             error: s("#fb4934"),
         }
@@ -88,6 +92,7 @@ pub struct Theme {
     pub hint: Color,
     pub mine: Color,
     pub tag: Color,
+    pub id: Color,
     pub ok: Color,
     pub error: Color,
 }
@@ -129,6 +134,7 @@ impl TryFrom<&Raw> for Theme {
             hint: parse("hint", &raw.hint)?,
             mine: parse("mine", &raw.mine)?,
             tag: parse("tag", &raw.tag)?,
+            id: parse("id", &raw.id)?,
             ok: parse("ok", &raw.ok)?,
             error: parse("error", &raw.error)?,
         })
@@ -190,6 +196,25 @@ pub fn paint(text: &str, s: Style) -> String {
     out.to_string()
 }
 
+/// an item id as spans: its unique prefix `short` bold in the id color,
+/// the rest dim, so ids never look like the grey around them
+pub fn id_spans(id: &str, short: &str) -> Vec<ratatui::text::Span<'static>> {
+    use ratatui::text::Span;
+    let t = t();
+    let rest = id.strip_prefix(short).unwrap_or("");
+    let head = if rest.is_empty() { id } else { short };
+    let mut spans = vec![Span::styled(head.to_string(), Style::default().fg(t.id).add_modifier(Modifier::BOLD))];
+    if !rest.is_empty() {
+        spans.push(Span::styled(rest.to_string(), Style::default().fg(t.dim)));
+    }
+    spans
+}
+
+/// `id_spans` as ANSI for printed output
+pub fn id(id: &str, short: &str) -> String {
+    id_spans(id, short).iter().map(|s| paint(&s.content, s.style)).collect()
+}
+
 /// shorthand: `text` in color `c`
 pub fn fg(text: &str, c: Color) -> String {
     paint(text, Style::default().fg(c))
@@ -208,5 +233,14 @@ mod tests {
         assert_eq!(parse("dim", "42").unwrap(), Color::Indexed(42));
         let err = parse("dim", "greyish").unwrap_err().to_string();
         assert!(err.contains("'greyish' for dim"), "{}", err);
+    }
+
+    #[test]
+    fn ids_mark_their_unique_prefix() {
+        let spans = id_spans("ls-id-header", "ls-i");
+        assert_eq!(spans.iter().map(|s| s.content.to_string()).collect::<Vec<_>>(), vec!["ls-i", "d-header"]);
+        assert_eq!(spans[0].style, Style::default().fg(t().id).add_modifier(Modifier::BOLD));
+        assert_eq!(spans[1].style.fg, Some(t().dim));
+        assert_eq!(id_spans("ab", "ab").len(), 1, "a whole id that is its prefix: one bold span");
     }
 }

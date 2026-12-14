@@ -104,12 +104,7 @@ pub fn add(config: &Config, store: &mut Store, content: Option<String>, options:
     item.set_content(content);
     out::debug(item.content());
     store.add(item);
-    view::print(config, store.get_item(&id).unwrap().print_long())?;
-    if let Some(p) = &parent {
-        if !out::json() {
-            eprintln!("{} → {}", id, p);
-        }
-    }
+    view::print_items(config, store, std::slice::from_ref(&id))?;
     Ok(Report::Items(vec![id]))
 }
 
@@ -294,7 +289,7 @@ fn edit_fields(
         item.set_owner(o.clone());
     }
     store.get_item_mut(id).unwrap().set(item);
-    view::print(config, store.get_item(id).unwrap().print_long())
+    view::print_items(config, store, &[id.to_string()])
 }
 
 /// the item as written in the editor, refused if it changed meanwhile
@@ -317,7 +312,7 @@ fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(
     }
     store.check_existence(&item, true)?;
     store.edit(item);
-    view::print(config, store.get_item(id).unwrap().print_long())
+    view::print_items(config, store, &[id.to_string()])
 }
 
 /// ids for commands that change items: refuses an empty selector (it would
@@ -743,12 +738,8 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
     let order = tree(store, &ids);
 
     if long {
-        let text = order
-            .iter()
-            .map(|(_, id)| store.get_item(id).unwrap().to_string())
-            .collect::<Vec<_>>()
-            .join("\n---\n");
-        view::print(config, text)?;
+        let ids: Vec<String> = order.iter().map(|(_, id)| id.clone()).collect();
+        view::print_items(config, store, &ids)?;
     } else if !out::json() {
         let color = style::color();
         let short = store.short_ids();
@@ -822,7 +813,8 @@ fn tree(store: &Store, ids: &HashSet<String>) -> Vec<(String, String)> {
     out
 }
 
-/// one list line: status marker, short id, title, tags
+/// one list line: status marker, id, title, tags; the short id without
+/// color, the whole id with its prefix marked with color
 fn line(item: &Item, short: &str, color: bool) -> String {
     let g = style::g();
     let marker = match item.status() {
@@ -849,7 +841,7 @@ fn line(item: &Item, short: &str, color: bool) -> String {
         _ => marker.to_string(),
     };
     let title = if open { item.title() } else { theme::fg(&item.title(), t.dim) };
-    let text = format!("{} {}", theme::fg(short, t.dim), title);
+    let text = format!("{} {}", theme::id(item.id(), short), title);
     format!("{} {}{}", marker, text, theme::fg(&tags, t.dim))
 }
 
@@ -858,7 +850,7 @@ pub fn show(config: &Config, store: &Store, target: &str) -> Result<Report, Box<
     out::debug(&format!("show: {:?}", target));
     let data = match store.get_item(target) {
         Some(item) => {
-            view::print(config, item.print_long())?;
+            view::print_items(config, store, &[target.to_owned()])?;
             let ids: HashSet<String> = item.children().iter().cloned().collect();
             let children = tree(store, &ids);
             if !children.is_empty() && !out::json() {

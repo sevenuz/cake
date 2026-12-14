@@ -343,10 +343,14 @@ impl Item {
 
     /// one meta line (id, status, owner, dates, time, links) above the body
     pub fn print_long(&self) -> String {
-        let mut meta = vec![
-            format!("*{}*", self.id),
-            self.status().map_or("note", |s| s.as_str()).to_string(),
-        ];
+        let mut meta = vec![format!("*{}*", self.id)];
+        meta.extend(self.meta());
+        format!("{}\n\n{}", meta.join(crate::style::g().sep), self.content)
+    }
+
+    /// the header line of `print_long` without the id
+    pub fn meta(&self) -> Vec<String> {
+        let mut meta = vec![self.status().map_or("note", |s| s.as_str()).to_string()];
         if !self.tags.is_empty() {
             meta.push(self.tags.iter().map(|t| format!("#{}", t)).collect::<Vec<_>>().join(" "));
         }
@@ -389,7 +393,7 @@ impl Item {
         if !self.blocked_by.is_empty() {
             meta.push(format!("blocked by {}", self.blocked_by.join(", ")));
         }
-        format!("{}\n\n{}", meta.join(crate::style::g().sep), self.content)
+        meta
     }
 
     pub fn id(&self) -> &String {
