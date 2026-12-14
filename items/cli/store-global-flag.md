@@ -1,11 +1,12 @@
 ---
 id: store-global-flag
-status: review
+status: done
 parent: "[[cli]]"
 created: 2026-11-19T13:42:04+01:00
 by: claude-code
 commits: [235b602]
 sessions: [59209220-8a77-4046-9145-aa74c0881358, 035d564d-a24a-4461-aca6-587f1e2d60f9]
+closed: 2026-12-15T00:50:35+01:00
 assignee: claude-code
 owner: sevenuz
 estimate: 1h

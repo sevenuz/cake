@@ -1,11 +1,12 @@
 ---
 id: docs-states
-status: review
+status: done
 parent: "[[cli]]"
 created: 2026-11-19T14:02:30+01:00
 by: sevenuz
 commits: [14e4576]
 sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, 035d564d-a24a-4461-aca6-587f1e2d60f9]
+closed: 2026-12-15T00:50:35+01:00
 assignee: ai
 owner: sevenuz
 time:

@@ -1,11 +1,12 @@
 ---
 id: migrate-removal
-status: review
+status: done
 parent: "[[cli]]"
 created: 2026-12-15T00:47:21+01:00
 by: claude-code
 commits: [604e658]
 sessions: [035d564d-a24a-4461-aca6-587f1e2d60f9]
+closed: 2026-12-15T00:50:35+01:00
 assignee: claude-code
 owner: sevenuz
 time:

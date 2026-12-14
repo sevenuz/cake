@@ -1,10 +1,11 @@
 ---
 id: item-prio
-status: review
+status: done
 created: 2026-11-22T00:47:05+01:00
 by: sevenuz
 commits: [d0894b7, cd77671]
 sessions: [035d564d-a24a-4461-aca6-587f1e2d60f9]
+closed: 2026-12-15T00:50:35+01:00
 assignee: claude-code
 owner: sevenuz
 time:
