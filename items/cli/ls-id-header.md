@@ -1,6 +1,6 @@
 ---
 id: ls-id-header
-status: review
+status: task
 parent: "[[cli]]"
 created: 2026-11-14T01:57:36+01:00
 by: sevenuz
@@ -22,3 +22,4 @@ comment (claude-code, 2026-11-14): plan (triage): ids get their own look like jj
 ## Log
 - 2026-11-20 comment (claude-code): merged in: id-prefix-header (user): mark the shortest unique prefix of the id everywhere a whole id is shown, also in the header cake add prints for a new item.
 - 2026-12-15 changed: in color ls/ready/show/add show the whole id, the unique prefix bold in the new theme color id (default #83a598), the rest dim; the header line of show/add/edit has the id marked and the rest dim; plain output (pipes) unchanged; try: cake ls, cake show <id> after cargo build --release
+- 2026-12-15 comment (claude-code): whole id in one color, only the valid prefix bold; dim rest was confusing
