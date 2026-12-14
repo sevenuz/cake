@@ -426,17 +426,6 @@ pub enum Commands {
         #[arg(long, value_name = "ID")]
         at: Option<String>,
     },
-    /// move a store from the tag based workflow to inbox/task/review with
-    /// assignees; shows the changes, --apply makes them
-    #[command(hide = true)]
-    Migrate {
-        #[arg(long)]
-        apply: bool,
-        /// only this step: usage (old tokens per model into token fields), workflow (old tags)
-        /// or prio (the old priority 1 high .. 3 low into prio, higher first)
-        #[arg(long, value_name = "STEP")]
-        only: Option<String>,
-    },
     /// the session log: activity without a timer, e.g. from an agent harness adapter
     Log {
         #[command(subcommand)]
@@ -617,7 +606,6 @@ impl Commands {
                 | Commands::Mv { .. }
                 | Commands::Rename { .. }
                 | Commands::Archive { dry_run: false, .. }
-                | Commands::Migrate { apply: true, .. }
         )
     }
 }

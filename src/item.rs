@@ -23,12 +23,12 @@ pub enum Status {
 }
 
 impl Status {
-    /// a status name; `note` (or none) is no status, todo is the old task
+    /// a status name; `note` (or none) is no status
     pub fn parse(s: &str) -> Result<Option<Status>, String> {
         match s {
             "note" | "none" => Ok(None),
             "inbox" => Ok(Some(Status::Inbox)),
-            "task" | "todo" => Ok(Some(Status::Task)),
+            "task" => Ok(Some(Status::Task)),
             "doing" => Ok(Some(Status::Doing)),
             "review" => Ok(Some(Status::Review)),
             "done" => Ok(Some(Status::Done)),
@@ -102,8 +102,8 @@ impl fmt::Display for Item {
 
 /// header keys cake reads itself; every other key is a free field
 pub const CORE_KEYS: &[&str] = &[
-    "id", "kind", "status", "assignee", "owner", "tags", "parent", "blocked_by", "created", "by", "sessions", "commits",
-    "closed", "due", "deadline", "prio", "priority", "estimate", "time",
+    "id", "status", "assignee", "owner", "tags", "parent", "blocked_by", "created", "by", "sessions", "commits",
+    "closed", "due", "deadline", "prio", "estimate", "time",
 ];
 
 /// a value from the command line: a number or bool if it reads as one,
@@ -217,7 +217,6 @@ impl Item {
             serde_yaml_ng::from_str(&front).map_err(|e| err(e.to_string()))?
         };
         let id = take_str(&mut m, "id")?.unwrap_or(fallback_id.to_string());
-        m.shift_remove("kind"); // written by older versions, a status replaces it
         let status = take_str(&mut m, "status")?
             .map(|s| Status::parse(&s).map_err(err))
             .transpose()?
@@ -234,14 +233,12 @@ impl Item {
         let closed = take_time(&mut m, "closed")?;
         let due = take_str(&mut m, "due")?;
         let deadline = take_str(&mut m, "deadline")?;
-        // `prio`: higher first; the old `priority` was 1 (high) .. 3 (low)
-        let number = |key: &str, v: Option<Value>| match v {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::Number(n)) if n.as_u64().is_some() => Ok(n.as_u64().filter(|p| *p > 0)),
-            Some(_) => Err(err(format!("'{}' must be a number", key))),
+        // higher first
+        let priority = match m.shift_remove("prio") {
+            None | Some(Value::Null) => None,
+            Some(Value::Number(n)) if n.as_u64().is_some() => n.as_u64().filter(|p| *p > 0),
+            Some(_) => return Err(err("'prio' must be a number".to_string())),
         };
-        let old = number("priority", m.shift_remove("priority"))?.map(|p| if p <= 3 { 4 - p } else { p });
-        let priority = number("prio", m.shift_remove("prio"))?.or(old);
         let estimate = match take_str(&mut m, "estimate")? {
             None => None,
             Some(e) => Some(util::parse_duration(&e).map_err(|_| err(format!("'estimate' {} is no duration like 2h30m", e)))?),
@@ -633,13 +630,6 @@ impl Item {
     pub fn set_deadline(&mut self, deadline: Option<String>) -> Result<(), String> {
         self.deadline = deadline.map(|d| util::parse_date(&d).map_err(|e| format!("deadline: {}", e))).transpose()?;
         Ok(())
-    }
-
-    /// appends `text` as a new paragraph (only for migrations; events go
-    /// to the log, `append_log`), e.g. the answer to a question
-    pub fn append_content(&mut self, text: &str) {
-        let body = self.content.trim_end();
-        self.content = format!("{}\n\n{}\n", body, text.trim());
     }
 
     /// `- <date> <text>` under the body's `## Log` heading (added at the end

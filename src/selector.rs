@@ -319,7 +319,7 @@ mod tests {
 
         assert_eq!(filtered(Some("meeting notes"), None, false, false).get(&store, false), vec!["n"]);
         assert_eq!(filtered(None, Some("none"), false, false).get(&store, false), vec!["n"]);
-        assert_eq!(sorted(filtered(None, Some("todo,done"), false, false).get(&store, false)), vec!["d", "t"]);
+        assert_eq!(sorted(filtered(None, Some("task,done"), false, false).get(&store, false)), vec!["d", "t"]);
     }
 
     #[test]

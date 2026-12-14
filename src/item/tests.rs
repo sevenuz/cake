@@ -10,7 +10,7 @@ related: ["[[a81hfq]]"]
 created: 2026-10-22T09:12:00+02:00
 closed: 2026-10-23T18:00:00+02:00
 due: 2026-10-30
-priority: 2
+prio: 2
 time:
   - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00
   - 2026-10-22T14:00:00+02:00/
@@ -77,18 +77,8 @@ fn done_stops_timer_and_sets_closed_reopen_clears_it() {
 }
 
 #[test]
-fn note_from_old_kind_field_becomes_a_task_with_a_status() {
-    let mut item = Item::from_markdown("---\nkind: note\n---\nx\n", "n", 0).unwrap();
-    assert_eq!(item.status(), None);
-    assert!(!item.to_markdown().contains("kind"), "old key dropped");
-    item.set_status(Status::Task);
-    assert!(item.to_markdown().contains("status: task\n"));
-}
-
-#[test]
 fn status_parse_rejects_unknown() {
     assert_eq!(Status::parse("dropped"), Ok(Some(Status::Dropped)));
-    assert_eq!(Status::parse("todo"), Ok(Some(Status::Task)), "old name");
     assert_eq!(Status::parse("note"), Ok(None));
     assert!(Status::parse("closed").is_err());
 }
@@ -108,8 +98,6 @@ fn add_fields_validate_and_serialize() {
     assert!(!md.contains("status:"), "{}", md);
     assert!(md.contains("blocked_by: [\"[[b]]\"]\n"), "{}", md);
     assert!(md.contains("due: \"2026-10-30T12:00:00+01:00\"\nprio: 12\n"), "{}", md);
-    let old = |p: u64| Item::from_markdown(&format!("---\nid: o\npriority: {}\n---\n", p), "x", 0).unwrap().priority();
-    assert_eq!((old(1), old(2), old(3)), (Some(3), Some(2), Some(1)), "the old priority: 1 high .. 3 low");
 }
 
 #[test]
@@ -177,7 +165,7 @@ fn header_values_are_read_leniently() {
     assert_eq!(item.blocked_by(), &["x", "y"]);
     assert_eq!(item.parent(), Some("p"));
     assert_eq!(item.timestamp(), 5, "no created: the fallback");
-    assert!(Item::from_markdown("---\npriority: high\n---\n", "x", 0).is_err());
+    assert!(Item::from_markdown("---\nprio: high\n---\n", "x", 0).is_err());
     assert!(Item::from_markdown("---\ntags: {a: 1}\n---\n", "x", 0).is_err());
     assert!(Item::from_markdown("---\nid: [a]\n---\n", "x", 0).is_err());
 }

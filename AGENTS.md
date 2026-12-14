@@ -13,6 +13,10 @@ rules about developing cake, it is used on other machines and stores too.
   the skill, stats for them are config.
 - Plans, designs and findings go into the cake store of this repo
   (`.cake/`, branch `cake/main`), never as files in the repo.
+- A change of the file format: migrate the user's stores (all in
+  `~/.config/cake/stores.json` and the global one) with a one-off script
+  or the normal CLI, then the code reads only the new format. No
+  migration code stays in cake.
 
 ## Git
 

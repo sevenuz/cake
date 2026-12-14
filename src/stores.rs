@@ -174,11 +174,7 @@ pub fn resolve(stores: &Stores, target: &str) -> Result<PathBuf, Box<dyn Error>>
 /// (name, store) of every known store that exists, the global one last
 pub fn all() -> Result<Vec<(String, PathBuf)>, Box<dyn Error>> {
     let stores = load()?;
-    for e in stores.values() {
-        util::upgrade_layout(&e.store)?;
-    }
     let global = util::global_store()?;
-    util::upgrade_layout(&global)?;
     let mut out: Vec<(String, PathBuf)> = stores
         .into_iter()
         .filter(|(_, e)| e.store.join("items").is_dir())

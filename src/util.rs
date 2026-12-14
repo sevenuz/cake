@@ -278,31 +278,6 @@ pub fn store_dir(p: &Path) -> PathBuf {
     }
 }
 
-/// moves a store of the old layout (items/ right in its dir, as the global
-/// store and `cake --store DIR init` made them) with its git repo into
-/// <dir>/.cake. Only the global dir and stores listed in stores.json move:
-/// any other dir with an items/ folder may be a code repo.
-pub fn upgrade_layout(store: &Path) -> Result<(), Box<dyn Error>> {
-    let Some(dir) = store.parent().filter(|_| store.file_name().is_some_and(|n| n == STORE_DIR)) else {
-        return Ok(());
-    };
-    if store.exists() || !dir.join("items").is_dir() {
-        return Ok(());
-    }
-    let same = |a: &Path| fs::canonicalize(a).ok() == fs::canonicalize(dir).ok();
-    let listed = crate::stores::load()?.values().any(|e| e.store.parent().is_some_and(same));
-    if !listed && !same(&global_dir()?) {
-        return Ok(());
-    }
-    let mut tmp = dir.as_os_str().to_owned();
-    tmp.push(".cake-move");
-    fs::rename(dir, &tmp)?;
-    fs::create_dir(dir)?;
-    fs::rename(&tmp, store)?;
-    eprintln!("moved the store {} into {} (all stores live in a .cake now)", dir.display(), store.display());
-    Ok(())
-}
-
 /// the nearest .cake with an items dir, else a listed store whose dirs hold
 /// `path` (stores.json), else the global store; and how it was found (`-d`)
 pub fn find_store_how(path: &Path) -> Result<(PathBuf, String), Box<dyn Error>> {

@@ -63,4 +63,4 @@ A task with work children is a plan. When all of its children are closed, the pl
 - the priority,
 - the age.
 
-The priority is a number, and a higher number comes first: `--prio 3` comes before `--prio 1`, and any number works. A child without its own priority takes the nearest parent's. Each step is worth `score.per_prio` points (default 10). Stores from before this change used `priority: 1` (high) to `3` (low). cake reads those reversed, as `prio` 3 to 1, and writes `prio` from then on.
+The priority is a number, and a higher number comes first: `--prio 3` comes before `--prio 1`, and any number works. A child without its own priority takes the nearest parent's. Each step is worth `score.per_prio` points (default 10).

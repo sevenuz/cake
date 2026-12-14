@@ -15,7 +15,6 @@ mod insights;
 mod item;
 mod log;
 mod markdown;
-mod migrate;
 mod out;
 mod selector;
 mod session;
@@ -161,7 +160,6 @@ fn parse(args: &[String], pre: &alias::Pre, config: &Config, policy: &agent::Pol
 /// the store of this call, moved to the current layout and listed in
 /// stores.json
 fn open_root(root: PathBuf, how: &str) -> Result<PathBuf, Box<dyn Error>> {
-    util::upgrade_layout(&root)?;
     out::debug(&format!("store: {} ({})", root.display(), how));
     let store_config = root.join("config.hjson");
     out::debug(&format!(
@@ -310,7 +308,6 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         }
         Some(Commands::Sync { .. }) => unreachable!("handled before loading the store"),
         Some(Commands::Form { .. }) => unreachable!("handled before the lock"),
-        Some(Commands::Migrate { apply, only }) => crate::migrate::run(store, &config.user(root), *apply, only.as_deref())?,
         Some(Commands::Log { action: LogAction::Add { start, end, who, kind, session, item } }) => {
             let span = commands::LogSpan { start, end, who: who.as_deref(), kind, session: session.clone(), item: item.clone() };
             commands::log_add(config, root, span)?

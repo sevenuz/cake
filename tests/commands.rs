@@ -379,32 +379,6 @@ fn a_linked_store_is_found_from_its_dirs_and_subtrees_move_between_stores() {
 }
 
 #[test]
-fn stores_of_the_old_layout_move_into_a_cake_dir_on_first_use() {
-    let env = Env::new();
-    let old = env.path("stores/old");
-    std::fs::create_dir_all(old.join("items")).unwrap();
-    std::fs::write(old.join("items/x.md"), "---\ncreated: 2026-11-01T10:00:00+01:00\n---\n# X\n").unwrap();
-    std::fs::create_dir_all(env.path("config/cake")).unwrap();
-    let list = format!("{{\"old\": {{\"store\": \"{}\"}}}}", old.display());
-    std::fs::write(env.path("config/cake/stores.json"), list).unwrap();
-    let out = env.cake(&env.path(""), &["--store", "stores/old", "ls"]);
-    assert!(String::from_utf8_lossy(&out.stderr).contains("moved the store"));
-    assert!(old.join(".cake/items/x.md").is_file() && !old.join("items").exists());
-    assert_eq!(json_ids(&env, &old, &["ls"]), vec!["x"]);
-
-    let global = env.path("data/cake");
-    std::fs::create_dir_all(global.join("items")).unwrap();
-    std::fs::write(global.join("items/y.md"), "---\ncreated: 2026-11-01T10:00:00+01:00\n---\n# Y\n").unwrap();
-    assert_eq!(json_ids(&env, &env.path(""), &["-g", "ls"]), vec!["y"]);
-    assert!(global.join(".cake/items/y.md").is_file());
-
-    let code = env.path("code");
-    std::fs::create_dir_all(code.join("items")).unwrap();
-    env.cake(&env.path(""), &["--store", code.to_str().unwrap(), "ls"]);
-    assert!(code.join("items").is_dir() && !code.join(".cake").exists(), "an unlisted dir is not touched");
-}
-
-#[test]
 fn store_and_global_flags_work_after_the_command() {
     let env = Env::new();
     let d = env.plain_store();
@@ -570,34 +544,6 @@ fn agents_see_their_tasks_and_stop_when_reviews_are_full() {
 }
 
 #[test]
-fn migrate_moves_the_tag_workflow_and_is_idempotent() {
-    let env = Env::new();
-    let d = env.plain_store();
-    let ai = [("AI_AGENT", "claude-code")];
-    let items = d.join(".cake/items");
-    std::fs::write(items.join("w.md"), "---\nid: w\nstatus: todo\nby: claude-code\n---\n# Work\n").unwrap();
-    std::fs::create_dir_all(items.join("w")).unwrap();
-    std::fs::write(items.join("w/q.md"), "---\nid: q\nstatus: todo\ntags: [ask]\nby: claude-code\n---\n# Which?\n").unwrap();
-    std::fs::write(items.join("w/r.md"), "---\nid: r\nstatus: todo\ntags: [reply]\n---\n# shorter please\n").unwrap();
-    std::fs::write(items.join("p.md"), "---\nid: p\nby: claude-code\n---\n# Plan\n\n- done when: x\n").unwrap();
-    std::fs::write(items.join("idea.md"), "---\nid: idea\n---\n# raw idea\n").unwrap();
-    let dry = env.cake_ok(&d, &["migrate"]);
-    assert!(dry.contains("would change"), "{}", dry);
-    assert!(std::fs::read_to_string(items.join("w.md")).unwrap().contains("status: todo"), "dry run writes nothing");
-    env.cake_ok(&d, &["migrate", "--apply"]);
-    let w = read_item(&d, "w");
-    assert!(w.contains("status: task\n") && w.contains("assignee: claude-code\n") && w.contains("): shorter please"), "{}", w);
-    let q = read_item(&d, "q");
-    assert!(q.contains("assignee: ") && !q.contains("tags:"), "{}", q);
-    assert!(!items.join("w/r.md").exists(), "comment item removed");
-    assert!(read_item(&d, "p").contains("status: inbox\n"));
-    assert!(read_item(&d, "idea").contains("status: inbox\n"));
-    assert!(env.cake_env(&d, &["migrate"], &ai).status.success());
-    let again = env.cake_ok(&d, &["migrate"]);
-    assert!(again.contains("Nothing to migrate"), "{}", again);
-}
-
-#[test]
 fn assignees_are_checked_against_the_store_config() {
     let env = Env::new();
     let d = env.plain_store();
@@ -707,31 +653,13 @@ fn edit_with_message_replaces_only_the_body() {
 }
 
 #[test]
-fn higher_prio_comes_first_and_old_priorities_are_read_reversed() {
+fn higher_prio_comes_first() {
     let env = Env::new();
     let d = env.plain_store();
     env.cake_ok(&d, &["add", "two", "--todo", "--prio", "2", "-m", "# two"]);
     env.cake_ok(&d, &["add", "ten", "--todo", "--prio", "10", "-m", "# ten"]);
-    std::fs::write(d.join(".cake/items/old.md"), "---\nid: old\nstatus: task\npriority: 1\n---\n# old high\n").unwrap();
-    assert_eq!(json_ids(&env, &d, &["ready"]), vec!["ten", "old", "two"]);
-    env.cake_ok(&d, &["edit", "old", "--due", "2099-01-01"]);
-    let old = read_item(&d, "old");
-    assert!(old.contains("prio: 3\n") && !old.contains("priority:"), "{}", old);
-}
-
-#[test]
-fn migrate_prio_rewrites_the_old_priority_key() {
-    let env = Env::new();
-    let d = env.plain_store();
-    std::fs::write(d.join(".cake/items/old.md"), "---\nid: old\nstatus: task\npriority: 1\n---\n# old high\n").unwrap();
-    env.cake_ok(&d, &["add", "new", "--task", "--prio", "2", "-m", "# new"]);
-    let dry = env.cake_ok(&d, &["migrate", "--only", "prio"]);
-    assert!(dry.contains("old: priority → prio 3") && !dry.contains("new:"), "{}", dry);
-    assert!(read_item(&d, "old").contains("priority: 1\n"), "dry run writes nothing");
-    env.cake_ok(&d, &["migrate", "--only", "prio", "--apply"]);
-    let old = read_item(&d, "old");
-    assert!(old.contains("prio: 3\n") && !old.contains("priority:"), "{}", old);
-    assert!(env.cake_ok(&d, &["migrate", "--only", "prio"]).contains("Nothing to migrate"));
+    env.cake_ok(&d, &["add", "none", "--todo", "-m", "# none"]);
+    assert_eq!(json_ids(&env, &d, &["ready"]), vec!["ten", "two", "none"]);
 }
 
 #[test]
@@ -1028,7 +956,7 @@ fn estimate_round_trips_and_clears() {
 }
 
 #[test]
-fn stats_sum_configured_formulas_and_migrate_turns_usage_into_fields() {
+fn stats_sum_configured_formulas() {
     let env = Env::new();
     let d = env.plain_store();
     std::fs::create_dir_all(env.path("config/cake")).unwrap();
@@ -1038,13 +966,7 @@ fn stats_sum_configured_formulas_and_migrate_turns_usage_into_fields() {
     )
     .unwrap();
     env.cake_ok(&d, &["add", "t", "--todo", "-m", "# task"]);
-    // an item from before: tokens per model under `usage`
-    let file = d.join(".cake/items/t.md");
-    let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, text.replacen("---\n# task", "usage: {m1: {in: 10, out: 5, cache_read: 0, cache_write: 0}, m2: {in: 1, out: 4}}\n---\n# task", 1)).unwrap();
-    env.cake_ok(&d, &["migrate", "--apply", "--only", "usage"]);
-    let item = read_item(&d, "t");
-    assert!(item.contains("tokens_in: 11") && item.contains("tokens_out: 9") && !item.contains("usage"), "{}", item);
+    env.cake_ok(&d, &["edit", "t", "--set", "tokens_in=11", "--set", "tokens_out=9"]);
     env.cake_ok(&d, &["done", "t"]);
     let v = json_value(&env, &d, &["stats", "-p", "week"]);
     let s = &v["stores"][0]["stats"];
