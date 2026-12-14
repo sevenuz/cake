@@ -1,14 +1,15 @@
 ---
 id: add-output-parent
-status: doing
+status: review
 parent: "[[cli]]"
 created: 2026-11-19T14:01:38+01:00
 by: sevenuz
+commits: [a619506]
 sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, 035d564d-a24a-4461-aca6-587f1e2d60f9]
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-12-15T00:34:17+01:00/
+  - 2026-12-15T00:34:17+01:00/2026-12-15T00:35:19+01:00
 ---
 i added a new item:
 
@@ -26,3 +27,4 @@ what i dont like here is the last line, the relation. its already in the header 
 
 ## Log
 - 2026-11-20 comment (claude-code): plan (triage): plain cake add output ends after the header and body; the 'id → parent' line goes, the parent stays in the header; done when: the CLI test for add shows no relation line.
+- 2026-12-15 changed: cake add no longer prints 'id → parent' after the item, the parent stays in the header; try: cake add x -p <goal> -m '# x'
