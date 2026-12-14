@@ -103,7 +103,7 @@ impl fmt::Display for Item {
 /// header keys cake reads itself; every other key is a free field
 pub const CORE_KEYS: &[&str] = &[
     "id", "kind", "status", "assignee", "owner", "tags", "parent", "blocked_by", "created", "by", "sessions", "commits",
-    "closed", "due", "deadline", "priority", "estimate", "time",
+    "closed", "due", "deadline", "prio", "priority", "estimate", "time",
 ];
 
 /// a value from the command line: a number or bool if it reads as one,
@@ -234,11 +234,14 @@ impl Item {
         let closed = take_time(&mut m, "closed")?;
         let due = take_str(&mut m, "due")?;
         let deadline = take_str(&mut m, "deadline")?;
-        let priority = match m.shift_remove("priority") {
-            None | Some(Value::Null) => None,
-            Some(Value::Number(n)) if n.as_u64().is_some() => n.as_u64(),
-            Some(_) => return Err(err("'priority' must be a number".to_string())),
+        // `prio`: higher first; the old `priority` was 1 (high) .. 3 (low)
+        let number = |key: &str, v: Option<Value>| match v {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Number(n)) if n.as_u64().is_some() => Ok(n.as_u64().filter(|p| *p > 0)),
+            Some(_) => Err(err(format!("'{}' must be a number", key))),
         };
+        let old = number("priority", m.shift_remove("priority"))?.map(|p| if p <= 3 { 4 - p } else { p });
+        let priority = number("prio", m.shift_remove("prio"))?.or(old);
         let estimate = match take_str(&mut m, "estimate")? {
             None => None,
             Some(e) => Some(util::parse_duration(&e).map_err(|_| err(format!("'estimate' {} is no duration like 2h30m", e)))?),
@@ -320,7 +323,7 @@ impl Item {
             s += &format!("owner: {}\n", yaml_str(o));
         }
         if let Some(p) = self.priority {
-            s += &format!("priority: {}\n", p);
+            s += &format!("prio: {}\n", p);
         }
         if let Some(e) = self.estimate {
             s += &format!("estimate: {}\n", util::timestamp_to_hms(e));
@@ -720,8 +723,8 @@ impl Item {
 
     /// 1 (high) .. 3 (low)
     pub fn set_priority(&mut self, priority: Option<u64>) -> Result<(), String> {
-        if priority.is_some_and(|p| !(1..=3).contains(&p)) {
-            return Err("priority must be 1 (high) .. 3 (low)".to_string());
+        if priority == Some(0) {
+            return Err("prio is a number from 1, higher first".to_string());
         }
         self.priority = priority;
         Ok(())

@@ -78,7 +78,7 @@ pub fn fields(i: &Item, store: &Store, user: &str, since: i64, news: bool, conte
         None => (),
     }
     match i.priority() {
-        Some(1) => parts.push(("p1".into(), Style::default().fg(t.error))),
+        Some(p @ 3..) => parts.push((format!("p{}", p), Style::default().fg(t.error))),
         Some(2) => parts.push(("p2".into(), Style::default().fg(t.doing))),
         Some(p) => parts.push((format!("p{}", p), Style::default())),
         // from a parent: dim, so own values stand out

@@ -20,7 +20,8 @@ pub struct ScoreWeights {
     pub due_per_day: i64,
     pub due_max: i64,
     pub per_waiting: i64,
-    pub prio: [i64; 3],
+    /// per prio step: prio 3 gets 3 times this
+    pub per_prio: i64,
     pub age_max: i64,
 }
 
@@ -34,7 +35,7 @@ impl Default for ScoreWeights {
             due_per_day: 5,
             due_max: 100,
             per_waiting: 10,
-            prio: [30, 20, 10],
+            per_prio: 10,
             age_max: 20,
         }
     }
@@ -95,10 +96,7 @@ impl Store {
             score += (w.due_today - w.due_per_day * d).clamp(0, w.due_max);
         }
         score += w.per_waiting * self.waiting_on(id) as i64;
-        score += match self.effective_priority(id).map(|(p, _)| p) {
-            Some(p @ 1..=3) => w.prio[p as usize - 1],
-            _ => 0,
-        };
+        score += self.effective_priority(id).map_or(0, |(p, _)| w.per_prio.saturating_mul(p.min(i64::MAX as u64) as i64));
         score + ((now - i.timestamp()) / 86400).clamp(0, w.age_max)
     }
 

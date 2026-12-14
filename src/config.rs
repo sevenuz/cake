@@ -133,8 +133,8 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
     due_max: 100
     // per open item waiting on it (blocked_by), transitively
     per_waiting: 10
-    // priority 1, 2, 3
-    prio: [30, 20, 10]
+    // per prio step (higher prio first): prio 3 gets 30
+    per_prio: 10
     // one point per day of age, up to
     age_max: 20
   }

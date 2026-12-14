@@ -269,7 +269,7 @@ pub enum Commands {
         #[arg(long, value_name = "DATE")]
         deadline: Option<String>,
 
-        /// priority, 1 (high) .. 3 (low)
+        /// priority: a number, higher first
         #[arg(long, value_name = "N")]
         prio: Option<u64>,
 
@@ -292,7 +292,7 @@ pub enum Commands {
         #[arg(short, long)]
         message: Option<String>,
 
-        /// priority 1 (high) .. 3 (low), 0 clears
+        /// priority: a number, higher first; 0 clears
         #[arg(long, value_name = "N")]
         prio: Option<u64>,
 

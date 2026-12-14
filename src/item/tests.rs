@@ -101,13 +101,15 @@ fn add_fields_validate_and_serialize() {
     assert!(item.due().unwrap().len() == 10, "stored as YYYY-MM-DD");
     item.set_due(Some("2026-10-30".into())).unwrap();
     item.set_due(Some("2026-10-30T12:00:00+01:00".into())).unwrap();
-    assert!(item.set_priority(Some(4)).is_err());
-    item.set_priority(Some(1)).unwrap();
+    assert!(item.set_priority(Some(0)).is_err());
+    item.set_priority(Some(12)).unwrap();
     item.set_blocked_by(vec!["b".into()]);
     let md = item.to_markdown();
     assert!(!md.contains("status:"), "{}", md);
     assert!(md.contains("blocked_by: [\"[[b]]\"]\n"), "{}", md);
-    assert!(md.contains("due: \"2026-10-30T12:00:00+01:00\"\npriority: 1\n"), "{}", md);
+    assert!(md.contains("due: \"2026-10-30T12:00:00+01:00\"\nprio: 12\n"), "{}", md);
+    let old = |p: u64| Item::from_markdown(&format!("---\nid: o\npriority: {}\n---\n", p), "x", 0).unwrap().priority();
+    assert_eq!((old(1), old(2), old(3)), (Some(3), Some(2), Some(1)), "the old priority: 1 high .. 3 low");
 }
 
 #[test]
@@ -135,7 +137,7 @@ fn written_header_bytes_stay_the_same() {
         "---\nid: k3f9a2\nstatus: review\ntags: [cake, \"two words\", -dash]\nparent: \"[[p0x7qe]]\"\nblocked_by: [\"[[m2k8zz]]\", \"[[a b]]\"]\n\
          created: 2026-10-22T09:12:00+02:00\nby: jul\ncommits: [abc123]\nsessions: [s-1, \"s 2\"]\n\
          closed: 2026-10-23T18:00:00+02:00\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\n\
-         priority: 2\nestimate: 2h30m\ntime:\n  - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00\n\
+         prio: 2\nestimate: 2h30m\ntime:\n  - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00\n\
          custom: kept\nlist: [1, two]\nnested: {a: 1}\n---\n# Title\n\nbody\n",
         "x",
         0,
@@ -145,7 +147,7 @@ fn written_header_bytes_stay_the_same() {
     let want = format!(
         "---\nid: k3f9a2\nstatus: review\ntags: [cake, \"two words\", \"-dash\"]\nparent: \"[[p0x7qe]]\"\n\
          blocked_by: [\"[[m2k8zz]]\", \"[[a b]]\"]\ncreated: {}\nby: jul\ncommits: [abc123]\nsessions: [s-1, \"s 2\"]\n\
-         closed: {}\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\npriority: 2\n\
+         closed: {}\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\nprio: 2\n\
          estimate: 2h30m\ntime:\n  - {}/{}\ncustom: kept\nlist:\n- 1\n- two\nnested:\n  a: 1\n---\n# Title\n\nbody\n",
         t("2026-10-22T09:12:00+02:00"),
         t("2026-10-23T18:00:00+02:00"),

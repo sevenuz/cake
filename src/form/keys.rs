@@ -71,7 +71,7 @@ pub const ACTIONS: &[(&str, Act, &str, &str)] = &[
     ("complete", Act::Complete, "c", "done"),
     ("timer", Act::Timer, "s", "start or stop the timer"),
     ("who", Act::Who, "w", "who: you, ai, agents, people"),
-    ("prio", Act::Prio, "P", "priority 1, 2, 3, none"),
+    ("prio", Act::Prio, "P", "priority 1, 2, 3, none; higher first"),
     ("undo", Act::Undo, "u", "undo the row's decision"),
     ("next", Act::Next, "n J", "next item that waits for a decision"),
     ("previous", Act::Previous, "p K", "previous item that waits for a decision"),

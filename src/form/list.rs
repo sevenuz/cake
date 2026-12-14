@@ -221,9 +221,9 @@ fn parse_command(module: Module, line: &str, root: &Path, user: &str, stores: &[
             Err(e) => Err(e.to_string()),
         },
         "prio" => match arg.parse::<u64>() {
-            Ok(p) if (1..=3).contains(&p) => Ok(Change::Prio(Some(p))),
+            Ok(p) if p > 0 => Ok(Change::Prio(Some(p))),
             _ if arg.is_empty() || arg == "-" || arg == "0" => Ok(Change::Prio(None)),
-            _ => Err("prio is 1, 2, 3 or - for none".into()),
+            _ => Err("prio is a number, higher first, or - for none".into()),
         },
         "est" => Ok(Change::Est(if arg.is_empty() { "-".into() } else { arg.to_string() })),
         "tag" if !arg.is_empty() => Ok(Change::Tags(arg.split([',', ' ']).filter(|t| !t.is_empty()).map(|t| t.trim_start_matches('#')).collect::<Vec<_>>().join(","))),
@@ -820,7 +820,8 @@ mod tests {
         let parse = |m: Module, line: &str| parse_command(m, line, root, "jul", &["phd".to_string()]);
         assert!(matches!(parse(Module::Review, "prio 2"), Ok(Change::Prio(Some(2)))));
         assert!(matches!(parse(Module::Review, "prio -"), Ok(Change::Prio(None))));
-        assert_eq!(parse(Module::Review, "prio 7").err().unwrap(), "prio is 1, 2, 3 or - for none");
+        assert!(matches!(parse(Module::Review, "prio 7"), Ok(Change::Prio(Some(7)))));
+        assert_eq!(parse(Module::Review, "prio x").err().unwrap(), "prio is a number, higher first, or - for none");
         assert!(matches!(parse(Module::Review, "tag #doc ~x"), Ok(Change::Tags(t)) if t == "doc,~x"));
         assert!(matches!(parse(Module::Inbox, "move phd"), Ok(Change::Move(s)) if s == "phd"));
         assert!(parse(Module::Inbox, "move nowhere").unwrap_err().starts_with("no store 'nowhere'"));

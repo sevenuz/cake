@@ -166,24 +166,24 @@ fn expected_work_is_the_estimate_else_the_median_of_done_tasks() {
 fn priority_and_deadline_come_from_the_nearest_parent() {
     let mut s = empty_store();
     let mut goal = item("goal", None, vec![]);
-    goal.set_priority(Some(1)).unwrap();
+    goal.set_priority(Some(3)).unwrap();
     goal.set_deadline(Some("2026-12-01".into())).unwrap();
     s.add(goal);
     s.add(item("plan", Some("goal"), vec![]));
     let mut low = item("low", Some("plan"), vec![]);
-    low.set_priority(Some(3)).unwrap();
+    low.set_priority(Some(1)).unwrap();
     s.add(low);
     s.add(item("task", Some("plan"), vec![]));
     s.add(item("alone", None, vec![]));
-    assert_eq!(s.effective_priority("goal"), Some((1, false)));
-    assert_eq!(s.effective_priority("task"), Some((1, true)));
-    assert_eq!(s.effective_priority("low"), Some((3, false)), "own value wins");
+    assert_eq!(s.effective_priority("goal"), Some((3, false)));
+    assert_eq!(s.effective_priority("task"), Some((3, true)));
+    assert_eq!(s.effective_priority("low"), Some((1, false)), "own value wins");
     assert_eq!(s.effective_priority("alone"), None);
     assert_eq!(s.effective_deadline("task"), Some(("2026-12-01".to_string(), true)));
     let now = s.get_item("task").unwrap().timestamp();
     assert!(s.score("task", now) > s.score("alone", now));
     assert!(s.score("task", now) > s.score("low", now));
-    assert_eq!(s.item_json("task").unwrap()["inherited"]["priority"], 1);
+    assert_eq!(s.item_json("task").unwrap()["inherited"]["priority"], 3);
     assert!(s.item_json("goal").unwrap().get("inherited").is_none());
 }
 

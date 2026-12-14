@@ -93,7 +93,7 @@ fn add_with_all_fields_and_body_from_stdin() {
     );
     let a = read_item(&d, "a");
     assert!(a.contains("blocked_by: [\"[[b]]\"]\n"), "{}", a);
-    assert!(a.contains("due: 2026-10-30\n") && a.contains("priority: 1\n") && a.contains("owner: "), "{}", a);
+    assert!(a.contains("due: 2026-10-30\n") && a.contains("prio: 1\n") && a.contains("owner: "), "{}", a);
     assert!(a.ends_with("---\n# from stdin\n\nbody\n"), "{}", a);
 
     assert!(a.contains("status: task\n"), "{}", a);
@@ -112,7 +112,7 @@ fn add_rejects_bad_input_without_writing() {
     let env = Env::new();
     let d = env.plain_store();
     assert!(env.cake_err(&d, &["add", "x"]).contains("-m TEXT"));
-    assert!(env.cake_err(&d, &["add", "x", "-m", "x", "--prio", "5"]).contains("priority"));
+    assert!(env.cake_err(&d, &["add", "x", "-m", "x", "--prio", "0"]).contains("prio"));
     assert!(env.cake_err(&d, &["add", "x", "-m", "x", "--due", "soon"]).contains("due"));
     assert!(env.cake_err(&d, &["add", "x", "-m", "x", "--blocked-by", "nope"]).contains("nope not found"));
     assert!(!d.join(".cake/items/x.md").exists());
@@ -642,7 +642,7 @@ fn block_unblock_and_ready() {
     assert!(read_item(&d, "ccc").contains("blocked_by: [\"[[aaa]]\", \"[[bbb]]\"]\n"));
     assert!(env.cake_err(&d, &["edit", "aaa", "--blocked-by", "ccc"]).contains("cycle"));
 
-    assert_eq!(json_ids(&env, &d, &["ready"]), vec!["bbb", "aaa"], "prio 1 first, no blocked, no notes");
+    assert_eq!(json_ids(&env, &d, &["ready"]), vec!["aaa", "bbb"], "prio 2 first, no blocked, no notes");
 
     env.cake_ok(&d, &["done", "aaa"]);
     env.cake_ok(&d, &["edit", "ccc", "--blocked-by", "~bbb"]);
@@ -707,18 +707,31 @@ fn edit_with_message_replaces_only_the_body() {
 }
 
 #[test]
+fn higher_prio_comes_first_and_old_priorities_are_read_reversed() {
+    let env = Env::new();
+    let d = env.plain_store();
+    env.cake_ok(&d, &["add", "two", "--todo", "--prio", "2", "-m", "# two"]);
+    env.cake_ok(&d, &["add", "ten", "--todo", "--prio", "10", "-m", "# ten"]);
+    std::fs::write(d.join(".cake/items/old.md"), "---\nid: old\nstatus: task\npriority: 1\n---\n# old high\n").unwrap();
+    assert_eq!(json_ids(&env, &d, &["ready"]), vec!["ten", "old", "two"]);
+    env.cake_ok(&d, &["edit", "old", "--due", "2099-01-01"]);
+    let old = read_item(&d, "old");
+    assert!(old.contains("prio: 3\n") && !old.contains("priority:"), "{}", old);
+}
+
+#[test]
 fn edit_sets_and_clears_priority_and_due() {
     let env = Env::new();
     let d = env.plain_store();
     env.cake_ok(&d, &["add", "a", "--todo", "-m", "# a"]);
     env.cake_ok(&d, &["edit", "a", "--prio", "1", "--due", "2026-10-30"]);
     let a = read_item(&d, "a");
-    assert!(a.contains("due: 2026-10-30\n") && a.contains("priority: 1\n"), "{}", a);
+    assert!(a.contains("due: 2026-10-30\n") && a.contains("prio: 1\n"), "{}", a);
     assert!(env.cake_err(&d, &["edit", "a", "--prio", "1", "--due", "soon"]).contains("due"));
-    assert!(read_item(&d, "a").contains("priority: 1\n"), "nothing written on error");
+    assert!(read_item(&d, "a").contains("prio: 1\n"), "nothing written on error");
     env.cake_ok(&d, &["edit", "a", "--prio", "0", "--due", "-"]);
     let a = read_item(&d, "a");
-    assert!(!a.contains("priority:") && !a.contains("due:") && a.ends_with("# a"), "{}", a);
+    assert!(!a.contains("prio:") && !a.contains("due:") && a.ends_with("# a"), "{}", a);
 }
 
 #[test]

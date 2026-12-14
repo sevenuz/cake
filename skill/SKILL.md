@@ -267,6 +267,7 @@ cake edit <ids> --json [-m BODY] [--prio N] [--due D] [--deadline D] [--est 2h|-
 # and derived ones ({ wh: { derive: "tokens_in * 0.00025" } }), shown under `fields` in json
 # -m replaces the body (your items only); --comment appends and gives it back to the assignee
 # dates: 2026-11-30, 30.11., today, tomorrow, mon..sun, +3d, 2w; stored as YYYY-MM-DD
+# --prio N: higher first, any number; 0 clears
 # who: me (the user), ai (any agent), an agent or person name, - nobody
 cake start|stop <id> --json             # timer; start sets doing
 cake mv <id> --to-store <name|global|path> --json   # with subtree, top-level there
