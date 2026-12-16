@@ -2,6 +2,8 @@
 
 cake keeps each item as a markdown file in a store. A store is always a `.cake` directory. cake looks for one in this order: the nearest `.cake` in the current directory or above it, then a directory linked in `~/.config/cake/stores.json`, then the global store in `~/.local/share/cake/.cake`.
 
+The paths here are the Linux ones. cake follows `XDG_CONFIG_HOME` and `XDG_DATA_HOME` when they are set, on every system. Without them, macOS keeps the config (`stores.json`, `config.hjson`, `theme.hjson`) in `~/Library/Application Support/net.sevenuz.cake/` and the global store in `~/Library/Application Support/cake/.cake`. Read `~/.config/cake` and `~/.local/share/cake` below as these.
+
 Wherever a command takes a store (`--store`, `CAKE_STORE`, `cake mv --to-store`), you can name the directory or its `.cake`. `~/git/work` and `~/git/work/.cake` mean the same store. `cake mv --to-store` also takes the name a store has in `stores.json`, or `global`.
 
 ## A project store
