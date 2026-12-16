@@ -823,9 +823,8 @@ fn piping_one_cake_command_into_another_does_not_deadlock() {
     env.cake_ok(&d, &["add", "x", "-m", "# old"]);
     let bin = env!("CARGO_BIN_EXE_cake");
     for _ in 0..2 {
-        let out = std::process::Command::new("timeout")
-            .arg("5")
-            .arg("sh")
+        // a deadlock fails the test after 5s instead of hanging it
+        let mut child = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!("(sleep 0.2; {b} show x --json) | jq -r .items[0].body | sed s/old/new/ | {b} edit x -m -", b = bin))
             .current_dir(&d)
@@ -834,8 +833,19 @@ fn piping_one_cake_command_into_another_does_not_deadlock() {
             .env_remove("AI_AGENT")
             .env_remove("CAKE_SESSION")
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() > deadline {
+                child.kill().ok();
+                panic!("pipe deadlocked");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", stderr(&out));
     }
     assert!(read_item(&d, "x").contains("---\n# new"), "{}", read_item(&d, "x"));

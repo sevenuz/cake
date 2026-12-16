@@ -215,13 +215,21 @@ pub fn config_file() -> Result<PathBuf, Box<dyn Error>> {
 
 pub fn config_path() -> Result<PathBuf, Box<dyn Error>> {
     // ProjectDirs qualifier/org: changing them moves the config dir
-    if let Some(proj_dirs) = ProjectDirs::from("net", "sevenuz", PKG_NAME) {
-        let path = proj_dirs.config_dir();
-        fs::create_dir_all(path)?;
-        Ok(path.to_path_buf())
-    } else {
-        Err("Could not find config directory".into())
-    }
+    let path = match xdg("XDG_CONFIG_HOME") {
+        Some(base) => base.join(PKG_NAME),
+        None => ProjectDirs::from("net", "sevenuz", PKG_NAME)
+            .ok_or("Could not find config directory")?
+            .config_dir()
+            .to_path_buf(),
+    };
+    fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+/// an XDG base dir set in the environment: honored on every platform
+/// (directories ignores them on macOS)
+pub fn xdg(var: &str) -> Option<PathBuf> {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 pub const STORE_DIR: &str = ".cake";
@@ -259,6 +267,9 @@ pub const STORE_GITIGNORE: &str = "index.sqlite\n.lock\n.*.md.tmp\n.obsidian/wor
 
 /// the dir of the global store, e.g. ~/.local/share/cake
 pub fn global_dir() -> Result<PathBuf, Box<dyn Error>> {
+    if let Some(base) = xdg("XDG_DATA_HOME") {
+        return Ok(base.join(PKG_NAME));
+    }
     let base_dirs = BaseDirs::new().ok_or("Could not find data directory")?;
     Ok(base_dirs.data_dir().join(PKG_NAME))
 }

@@ -59,7 +59,10 @@ def form(keys, timeout=30, args=()):
 
     read(1.5)
     for k in keys:
-        os.write(fd, k.encode())
+        try:
+            os.write(fd, k.encode())
+        except OSError:  # the form has quit: macOS refuses the write, Linux drops it
+            break
         read(0.4)
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -179,16 +182,9 @@ cake("add", "work", "--task", "--assignee", "claude-code", "-m", "# work", agent
 cake("add", "qa", "--task", "-p", "work", "--assignee", "jul", "-m", "# first?\n\n- a) one\n- b) two", agent=True)
 cake("add", "qb", "--task", "-p", "work", "--assignee", "jul", "-m", "# second?\n\n- a) one\n- b) two", agent=True)
 cake("edit", "work", "--blocked-by", "qa,qb", agent=True)
-pid, fd = pty.fork()
-if pid == 0:
-    os.chdir(STORE)
-    os.execve(CAKE, [CAKE, "form", "answer"], ENV)
-fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-time.sleep(1.5)
-for k in ["n", "\r", "j", "\r", "p", "1", "k", "o", ":q\r"]:
-    os.write(fd, k.encode())
-    time.sleep(0.5)
-os.waitpid(pid, 0)
+# form() reads the screen while typing: a pty left unread fills up (soon
+# on macOS) and blocks the form
+form(["n", "\r", "j", "\r", "p", "1", "k", "o", ":q\r"], args=("form", "answer"))
 check("answer tree: <cr> j <cr> gave option 2", "answer: b) two" in item("qb")["body"])
 check("answer tree: p and 1 answered the first", "answer: a) one" in item("qa")["body"])
 

@@ -234,7 +234,7 @@ mod tests {
     fn register_names_uniquely_and_merges_dirs() {
         let sandbox = Sandbox::new();
         let (a, b, d) = (sandbox.path().join("a/.cake"), sandbox.path().join("b/.cake"), sandbox.path().join("d"));
-        for p in [&a, &b, &d] {
+        for p in [&a, &b, &d.join("sub")] {
             std::fs::create_dir_all(p).unwrap();
         }
         register(&a, "paper", &[]).unwrap();

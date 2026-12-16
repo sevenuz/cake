@@ -302,8 +302,13 @@ fn summary(modules: &[Module], counts: &[usize]) -> Vec<String> {
 
 /// when the form last ran in a store (for news), in the local state dir
 fn last_run_file(root: &Path) -> Option<PathBuf> {
-    let base = directories::BaseDirs::new()?;
-    let dir = base.state_dir().unwrap_or(base.data_local_dir()).join("cake");
+    let dir = match crate::util::xdg("XDG_STATE_HOME") {
+        Some(base) => base.join("cake"),
+        None => {
+            let base = directories::BaseDirs::new()?;
+            base.state_dir().unwrap_or(base.data_local_dir()).join("cake")
+        }
+    };
     std::fs::create_dir_all(&dir).ok()?;
     let abs = std::fs::canonicalize(root).unwrap_or(root.to_path_buf());
     Some(dir.join(format!("form{}", abs.to_string_lossy().replace('/', "%"))))
