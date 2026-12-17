@@ -1,6 +1,6 @@
 ---
 id: layout-reformat
-status: task
+status: doing
 parent: "[[adoption]]"
 blocked_by: ["[[layout-format]]"]
 created: 2026-12-17T17:24:13+01:00
@@ -10,6 +10,8 @@ assignee: ai
 owner: sevenuz
 prio: 3
 estimate: 1h
+time:
+  - 2026-12-17T17:46:39+01:00/
 ---
 # Reformat existing agent items to the new layout
 
