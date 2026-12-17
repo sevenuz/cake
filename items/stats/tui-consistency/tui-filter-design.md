@@ -4,12 +4,13 @@ tags: [doc]
 parent: "[[tui-consistency]]"
 created: 2026-11-21T02:24:44+01:00
 by: claude-code
-sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d]
+sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 owner: sevenuz
 ---
 # Filter and search: one query for dashboard and form
 
 Context: proposal from the TUI consistency audit (2026-11-21), not decided yet. Today the form has `:filter <tag>` (one tag, dropped silently in a module without matches, cleared only by `:filter` alone), ALL `f` cycles open → +notes → +closed, `#` toggles tags; the dashboard has nothing; there is no text search.
+
 Why: filtering differs per screen, gets lost between modules and cannot search text.
 
 Proposed:
