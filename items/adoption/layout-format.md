@@ -12,6 +12,10 @@ prio: 3
 estimate: 1h
 time:
   - 2026-12-17T17:43:38+01:00/2026-12-17T17:46:39+01:00
+tokens_in: 38
+tokens_out: 8775
+tokens_cache_read: 1713938
+tokens_cache_write: 16407
 ---
 # Item layout: one paragraph per field
 
