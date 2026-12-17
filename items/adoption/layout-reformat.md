@@ -1,6 +1,6 @@
 ---
 id: layout-reformat
-status: doing
+status: review
 parent: "[[adoption]]"
 blocked_by: ["[[layout-format]]"]
 created: 2026-12-17T17:24:13+01:00
@@ -11,7 +11,7 @@ owner: sevenuz
 prio: 3
 estimate: 1h
 time:
-  - 2026-12-17T17:46:39+01:00/
+  - 2026-12-17T17:46:39+01:00/2026-12-17T17:46:39+01:00
 ---
 # Reformat existing agent items to the new layout
 
@@ -24,3 +24,6 @@ Change: a one-off script, run with the normal cake CLI over all stores in stores
 Done when: every agent item in the user's stores reads as one paragraph per field; the script's dry run was checked by the user first.
 
 Not: migration code in cake; touching the users' own text.
+
+## Log
+- 2026-12-17 changed: one-off script (not in the repo) put a blank line before each field label above ## Log, outside code fences, only in items by agents: cake 61, phd 164, bala 72, global 0; users' items untouched; statuses unchanged; try: cake show on any agent item, or a browser
