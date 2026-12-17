@@ -1,16 +1,17 @@
 ---
 id: layout-format
-status: doing
+status: review
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:13+01:00
 by: claude-code
+commits: [92e7c81]
 sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 assignee: ai
 owner: sevenuz
 prio: 3
 estimate: 1h
 time:
-  - 2026-12-17T17:43:38+01:00/
+  - 2026-12-17T17:43:38+01:00/2026-12-17T17:46:39+01:00
 ---
 # Item layout: one paragraph per field
 
@@ -23,3 +24,6 @@ Change: a blank line between the fields in the skill's layout and example, and i
 Done when: an item written by the new layout shows one paragraph per field in a markdown viewer and in the form.
 
 Not: an autoformatter in cake (users keep their own style).
+
+## Log
+- 2026-12-17 changed: blank line between fields in the skill layout and in wf-layout; labels stay plain; the form and show render line by line, so the blank lines show there too; try: cake show tui-filter
