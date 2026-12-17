@@ -1,6 +1,6 @@
 ---
 id: layout-format
-status: task
+status: doing
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:13+01:00
 by: claude-code
@@ -9,6 +9,8 @@ assignee: ai
 owner: sevenuz
 prio: 3
 estimate: 1h
+time:
+  - 2026-12-17T17:43:38+01:00/
 ---
 # Item layout: one paragraph per field
 
