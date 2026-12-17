@@ -6,7 +6,7 @@ blocked_by: ["[[fields-map]]"]
 created: 2026-11-18T16:46:24+01:00
 by: claude-code
 commits: [7ecb6f2, 4c878d6]
-sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657]
+sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 closed: 2026-11-18T23:27:39+01:00
 assignee: claude-code
 owner: sevenuz
@@ -21,7 +21,9 @@ tokens_cache_write: 38522
 # Fields: Claude Code adapter as a script
 
 Why: the transcript hook only fits Claude Code and lives in the core (`cake usage claude-hook`).
+
 Change: `hooks/claude-code.py` in the skill dir writes tokens_in/out and session via `cake edit`; pending state in its own file; the key contract in the skill; `cake usage` removed.
+
 Done when: one chat session records tokens through the script, the command is gone.
 
 ## Log
