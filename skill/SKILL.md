@@ -52,9 +52,13 @@ Short full sentences, bullets only for real lists. Fields in this order:
 # Merge driver for sync conflicts
 
 Context: two clones editing one item end in a git conflict cake cannot read.
+
 Why: sync stops and the user has to fix markdown by hand.
+
 Change: a git merge driver that merges front matter per key, bodies per line.
+
 Done when: the two-clone test syncs without a conflict marker.
+
 Not: rebasing the store branch (rewrites history others pulled).
 
 ## Log
@@ -65,6 +69,8 @@ Not: rebasing the store branch (rewrites history others pulled).
 - `Context:` 1–3 sentences, readable cold; `Why:` the problem in plain
   words; `Change:` what gets done; `Done when:` a checkable state; `Not:`
   rejected options or out of scope (optional).
+- **A blank line between fields** (and between any paragraphs): markdown
+  joins consecutive lines, so without it every viewer shows one blob.
 - Notes (docs, rules, goals) use the fields that fit; docs add `Decided:`,
   formats, edge cases, examples.
 - **Above `## Log` is the current state.** On your own items rewrite it
