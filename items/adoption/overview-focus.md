@@ -8,6 +8,7 @@ by: claude-code
 sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: sevenuz
 owner: sevenuz
+prio: 4
 ---
 # Overview: fold notes, show what comes next
 
