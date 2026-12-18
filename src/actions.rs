@@ -44,7 +44,7 @@ pub enum Change {
     /// under another item, `-` the top level
     Parent(String),
     Timer(bool),
-    /// news: back to you; a started item waits as a task
+    /// news: back to you; its timer stops
     Hold,
     /// answer: an option's text or own words
     Answer(String),
@@ -85,6 +85,9 @@ fn set(config: &Config, store: &mut Store, id: &str, status: &str, note: Option<
         Some(Status::Task) => {
             let report = commands::set_status(store, one(id), Status::Task, note, &[])?;
             commands::default_owner(store, &report, &config.user(store.root()));
+        }
+        Some(Status::Dropped) => {
+            commands::archive_items(store, one(id), note, &[], false)?;
         }
         Some(st) => {
             commands::set_status(store, one(id), st, note, &[])?;
@@ -130,8 +133,15 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
     let user = config.user(root);
     let mut session = StoreSession::open(config, root, true)?;
     let store = &mut session.store;
+    if store.is_archived(id) {
+        store.include_archive();
+        // another decision on an item just dropped
+        if matches!(change, Change::Status(_) | Change::Undo(_)) && store.get_item(id).is_some_and(|i| i.status() == Some(Status::Dropped)) {
+            store.restore_tree(id);
+        }
+    }
     let item = store.get_item(id).ok_or_else(|| error::not_found(id))?;
-    let (inbox, unassigned, doing) = (item.status() == Some(Status::Inbox), item.assignee().is_none(), item.status() == Some(Status::Doing));
+    let (inbox, unassigned, running) = (item.status() == Some(Status::Inbox), item.assignee().is_none(), item.is_started());
     let now_tags = item.tags().clone();
     let to_task = |store: &mut Store| -> Result<(), Box<dyn Error>> {
         if inbox {
@@ -214,8 +224,8 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
         }
         Change::Hold => {
             edit(config, store, id, EditOptions { assignee: Some(user.clone()), ..Default::default() })?;
-            if doing {
-                set(config, store, id, "task", None)?;
+            if running {
+                store.get_item_mut(id).ok_or_else(|| error::not_found(id))?.stop_side(&user);
             }
             "stopped: back to you".into()
         }

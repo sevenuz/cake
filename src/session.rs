@@ -43,7 +43,8 @@ impl<'a> StoreSession<'a> {
     pub fn finish(mut self, message: &str) -> Result<Store, Box<dyn Error>> {
         let (root, config) = (&self.root, self.config);
         if self.writes {
-            self.store.settle();
+            let flow = Config::store(root)?.flow;
+            self.store.settle(&flow);
         }
         if let Some(session) = config.session() {
             self.store.add_session(&session);

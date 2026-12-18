@@ -1,4 +1,4 @@
-//! the archive: old closed subtrees under items/archive/, out of the
+//! the archive: dropped items and old closed subtrees under items/archive/, out of the
 //! views until they are needed
 
 use std::collections::HashSet;
@@ -82,17 +82,52 @@ impl Store {
         ids
     }
 
-    /// archived items opened again leave the archive with their
-    /// archived ancestors
+    /// closes `id` for good: it and everything below go to the archive,
+    /// what was still open there as dropped
+    pub fn drop_tree(&mut self, id: &str) {
+        let ids: Vec<String> = std::iter::once(id.to_string()).chain(self.descendants(id).into_iter().map(|i| i.id().clone())).collect();
+        for i in ids {
+            let item = self.get_item_mut(&i).expect("an item of the store");
+            // notes below just go along
+            if item.status() != Some(Status::Done) && (i == id || item.is_open()) {
+                item.set_status(Status::Dropped);
+            }
+            self.archived.insert(i);
+        }
+        self.relayout = true;
+    }
+
+    /// back from the archive, with everything below and its archived
+    /// ancestors; what was dropped along with it is open again
+    pub fn restore_tree(&mut self, id: &str) {
+        let closed = self.items.get(id).and_then(|i| i.closed());
+        let below: Vec<String> = self.descendants(id).into_iter().map(|i| i.id().clone()).collect();
+        self.unarchive(id);
+        for i in std::iter::once(id.to_string()).chain(below) {
+            self.archived.remove(&i);
+            if self.items.get(&i).is_some_and(|x| x.status() == Some(Status::Dropped) && x.closed() == closed) {
+                self.get_item_mut(&i).expect("an item of the store").restore();
+            }
+        }
+        self.relayout = true;
+    }
+
+    /// `id` and its archived ancestors leave the archive
+    pub fn unarchive(&mut self, id: &str) {
+        let chain: Vec<String> = std::iter::once(id.to_string()).chain(self.ancestors(id).map(|a| a.id().clone())).collect();
+        for c in chain {
+            if !self.archived.remove(&c) {
+                break;
+            }
+            self.relayout = true;
+        }
+    }
+
+    /// archived items opened again leave the archive
     pub(super) fn reopen_archived(&mut self) {
         let open: Vec<String> = self.archived.iter().filter(|id| self.items.get(*id).is_some_and(|i| i.is_open())).cloned().collect();
         for id in open {
-            let chain: Vec<String> = std::iter::once(id.clone()).chain(self.ancestors(&id).map(|a| a.id().clone())).collect();
-            for c in chain {
-                if !self.archived.remove(&c) {
-                    break;
-                }
-            }
+            self.unarchive(&id);
         }
     }
 }

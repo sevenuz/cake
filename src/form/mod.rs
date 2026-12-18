@@ -60,7 +60,9 @@ impl Cake<'_> {
         if self.config.git_store(self.root) && crate::git::merge_in_progress(self.root)? {
             skip = crate::git::conflicted_files(self.root)?.iter().map(|f| self.root.join(f)).collect();
         }
-        let store = Store::new_except(self.root, &skip)?;
+        let mut store = Store::new_except(self.root, &skip)?;
+        // items dropped in this run stay on the screen
+        store.include_archive();
         let order = crate::commands::ordered(&store, true);
         Ok(list::Snapshot { store, order })
     }
@@ -481,6 +483,18 @@ pub fn run(root: &Path, config: &Config, user: &str, o: Options) -> Result<(), B
             }
         }
     }
+    // a module for a state no store uses, unless something is in it
+    let flows: Vec<_> = stores.iter().map(|(_, r)| crate::config::Config::store(r).map(|c| c.flow)).collect::<Result<_, _>>()?;
+    let state = |m: &Module| match m {
+        Module::Inbox => Some("inbox"),
+        Module::Review => Some("review"),
+        _ => None,
+    };
+    let keep: Vec<bool> = modules.iter().zip(&per_module).map(|(m, n)| *n > 0 || state(m).is_none_or(|s| flows.iter().any(|f| f.uses(s)))).collect();
+    let mut kept = keep.iter();
+    modules.retain(|_| kept.next() == Some(&true));
+    let mut kept = keep.iter();
+    per_module.retain(|_| kept.next() == Some(&true));
     // the progress counts what needs a decision; news is only read
     let total = modules.iter().zip(&per_module).filter(|(m, _)| **m != Module::News).map(|(_, c)| c).sum();
     let waiting: usize = per_module.iter().sum();

@@ -120,23 +120,30 @@ No depth limit; nest by meaning.
 ## States
 
 ```
- cake add ──► inbox ──(user sorts in `cake`)──► note | task | dropped
+ cake add ──► inbox ──(user sorts in `cake`)──► note | task
                                                      │ assignee, owner, due, deadline, prio
-                         task ──start──► doing ──review──► review ──► done
-                           ▲                                 │ (owner checks)
-                           └──── comment (change request) ◄──┘
+                         task ──review──► review ──► done
+                           ▲                 │ (owner checks)
+                           └──── comment ◄───┘ (change request)
 ```
 
 | status | meaning |
 |---|---|
 | `inbox` | new, not sorted; only the user sorts it |
 | (none) | a note: knowledge, idea, goal, rule; nothing to do |
-| `task` | to do; `assignee` does it, `owner` reviews it |
-| `doing` | in progress, timer runs |
+| `task` | to do or in progress; `assignee` does it, `owner` reviews it |
 | `review` | finished; the owner checks it |
-| `done`, `dropped` | closed |
+| `done` | closed |
 
-- **Ready** = task (or doing) without open blockers and without open work
+- **Running and paused** follow from the timer: `cake ls --started`, `cake ls
+  --paused` (begun, no timer). Finish your paused tasks before new ones.
+- **Dropped** = closed without being done, in the archive (`cake drop <id> -m
+  "why"`, everything below goes along; `cake archive --back <id>` restores).
+  Commits of dropped items stay unless the user asks for a revert.
+- **A store's `flow`** may leave out inbox or review: `cake review` then
+  closes the item. Use the same commands.
+
+- **Ready** = task without open blockers and without open work
   children. A parent waits for its children and goes to `review` by itself
   when all are closed.
 - **Questions are tasks:** assigned to the user, blocking your task, options
@@ -171,10 +178,6 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
    chat, never rework them unasked; after the talk either the user closes them, or you
    rework and remove the tag (`cake edit <id> --tag ~discuss --assignee
    <you>`).
-   Dropped items with `commits` and without the tag `reverted`: the
-   user threw the work away. Add a task under the same parent that
-   reverts those commits (assignee you, owner the user, `--blocked-by`
-   nothing), then `cake edit <dropped> --tag reverted`.
 4. Garden (triage and agent runs): keep the tree filed and lean, per goal,
    deepest goals first (in a scoped dir only that goal's subtree).
    - top-level items that are not goal notes: move under the matching
@@ -218,7 +221,7 @@ While the user is in the chat, the chat is the work loop and cake the
 record. Nothing is asked or answered twice.
 
 - **Session start:** a session-start hook may hand you a brief of the
-  store (doing, questions, review, ready, inbox): show it as is, at most 5
+  store (running, paused, questions, review, ready, inbox): show it as is, at most 5
   lines, at the top of your first answer. Read the handoff of the goal you work in
   (`<goal>-handoff` and its children) and `cake rules <goal> --json`;
   bring up `discuss` items first.
@@ -267,8 +270,8 @@ cake show <id> --json                   # one item with body
 cake show <id> --diff [WHO|DATE] --json # + "diff": git diff since WHO's last change (default: you) or DATE
 cake rules [<id>] --json                # alias: rule and goal notes that apply to it
 cake add [ID] --json [--task|--note] [-p ID] [--assignee WHO] [-t TAGS] [--blocked-by IDS] [--prio N] [--due D] [--deadline D] [--est 2h] -m TEXT
-cake set <status> <ids> [-m TEXT] [--commit H1,H2] --json   # inbox note task doing review done dropped; -m appends
-# aliases: done, drop, do (task), note, review: `cake review <id> -m "changed …"`
+cake set <status> <ids> [-m TEXT] [--commit H1,H2] --json   # inbox note task review done; -m appends
+# aliases: done, do (task), note, review: `cake review <id> -m "changed …"`
 cake edit <ids> --json [-m BODY] [--prio N] [--due D] [--deadline D] [--est 2h|-] [--commit H1,H2] [--assignee WHO] [--owner WHO]
           [--tag a,~b] [--blocked-by x,~y] [--parent ID|-] [--comment TEXT]
           [--set key=value] [--add key=value] [--unset key]   # free header fields
@@ -278,7 +281,9 @@ cake edit <ids> --json [-m BODY] [--prio N] [--due D] [--deadline D] [--est 2h|-
 # dates: 2026-11-30, 30.11., today, tomorrow, mon..sun, +3d, 2w; stored as YYYY-MM-DD
 # --prio N: higher first, any number; 0 clears
 # who: me (the user), ai (any agent), an agent or person name, - nobody
-cake start|stop <id> --json             # timer; start sets doing
+cake start|stop <id> --json             # timer; starting an open task makes it your user's
+cake give <id> <who> --json             # hand over: assignee and owner, your timer stops
+cake drop <ids> [-m WHY] --json         # to the archive with everything below; cake archive --back <ids>
 cake mv <id> --to-store <name|global|path> --json   # with subtree, top-level there
 cake rename <id> <new> --json           # new id; children, blockers, [[links]] follow
 cake rm <ids> --json
@@ -287,13 +292,13 @@ cake archive [--older 3m] [-n] --json   # -n: only list; closed subtrees → ite
 
 Ids: any unique prefix (≥ 2 chars); several ids space or comma separated.
 Selectors (and; `--or`): `-s TEXT`,
-`--status inbox,note,task,doing,review,done,dropped`, `-t tag,~not,a/b`
+`--status inbox,note,task,review,done`, `--started`, `--paused`, `-t tag,~not,a/b`
 (a/b: either), `--along ID` (top level, the path down to ID and the
 children on it; only the matches), `--new-for WHO` (someone else changed
 it after WHO's last change),
 `--where key=value`, `--has key` (free fields),
 `-p PARENT`, `--assignee WHO`, `--mine`, `--by NAME`, `--ready`,
-`--blocked`, `--childless`, `-A` (with done/dropped), `--archive` (also
+`--blocked`, `--childless`, `-A` (with done), `--archive` (also
 archived items; `show` finds them by id anyway).
 
 ## Harness adapters

@@ -1,4 +1,5 @@
 use crate::util;
+use crate::item::Status;
 use std::error::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -81,10 +82,10 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   // (days in a row with time or a done item), review, tag:<name>
   status: ["mine", "others", "ready", "today", "week", "streak", "review"]
   // own commands, may override built-ins for you (not for agents); the
-  // rest of the line is appended. A line starting with ! is a shell
+  // rest of the line is appended, or put where $1, $2 stand. A line starting with ! is a shell
   // command, like in git, getting the rest as "$@". Example:
   //   aliases: {
-  //     mine: "ls --mine --status task,doing"
+  //     mine: "ls --mine --status task"
   //     week: "ls -A --after 1w"
   //     standup: "!git -C .cake log --since=yesterday --format='%ar %s'"
   //   }
@@ -187,6 +188,13 @@ pub const STORE_TEMPLATE: &str = r##"// config of this store (hjson), committed 
   // while this many items wait in review, agents get no new work (cake
   // ready is empty, cake start fails); -1 off
   max_review: 8
+  // the states in use, for people and for agents. Leave out inbox (new items
+  // are tasks right away) or review (finished work is done right away), e.g.
+  // people: ["task", "done"]
+  flow: {
+    people: ["inbox", "task", "review", "done"]
+    agents: ["inbox", "task", "review", "done"]
+  }
   // free header fields: types (number, list, date, duration, text) and
   // derived ones, e.g. { tokens_in: { type: "number" }, wh: { derive: "tokens_in * 0.00025" } }
   fields: {}
@@ -206,11 +214,63 @@ pub struct StoreConfig {
     pub max_review: i64,
     /// free header fields: types and derived formulas (see fields.rs)
     pub fields: crate::fields::Defs,
+    pub flow: Flow,
+}
+
+/// the states in use, for people and for agents; a state left out is
+/// skipped, `task` and `done` are always there
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Flow {
+    pub people: Vec<String>,
+    pub agents: Vec<String>,
+}
+
+impl Default for Flow {
+    fn default() -> Self {
+        let all = || ["inbox", "task", "review", "done"].iter().map(|s| s.to_string()).collect();
+        Flow { people: all(), agents: all() }
+    }
+}
+
+impl Flow {
+    fn has(&self, agent: bool, state: &str) -> bool {
+        (if agent { &self.agents } else { &self.people }).iter().any(|s| s == state)
+    }
+
+    /// what a new item is when nothing else is said
+    pub fn first(&self, agent: bool) -> Status {
+        if self.has(agent, "inbox") { Status::Inbox } else { Status::Task }
+    }
+
+    /// what finished work is
+    pub fn finished(&self, agent: bool) -> Status {
+        if self.has(agent, "review") { Status::Review } else { Status::Done }
+    }
+
+    /// is the state (inbox, review) in use at all
+    pub fn uses(&self, state: &str) -> bool {
+        self.has(false, state) || self.has(true, state)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        for (who, list) in [("people", &self.people), ("agents", &self.agents)] {
+            if let Some(s) = list.iter().find(|s| !matches!(s.as_str(), "inbox" | "task" | "review" | "done")) {
+                return Err(format!("flow.{}: unknown state '{}', use inbox, task, review, done", who, s));
+            }
+            for s in ["task", "done"] {
+                if !list.iter().any(|l| l == s) {
+                    return Err(format!("flow.{}: '{}' cannot be left out", who, s));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for StoreConfig {
     fn default() -> Self {
-        StoreConfig { aliases: BTreeMap::new(), people: vec![], agents: vec![], max_review: 8, fields: Default::default() }
+        StoreConfig { flow: Flow::default(), aliases: BTreeMap::new(), people: vec![], agents: vec![], max_review: 8, fields: Default::default() }
     }
 }
 
@@ -224,7 +284,8 @@ impl Config {
             // the rule and goal notes that apply to an item: rules [ID]
             ("rules", "ls -l --status note -t rule/goal --along"),
             ("done", "set done"),
-            ("drop", "set dropped"),
+            ("drop", "archive $1"),
+            ("give", "edit $1 --assignee $2 --owner $2"),
             ("do", "set task"),
             ("task", "set task"),
             ("todo", "set task"),
@@ -246,7 +307,9 @@ impl Config {
         if !file.is_file() {
             return Ok(StoreConfig::default());
         }
-        Ok(deser_hjson::from_str(&fs::read_to_string(&file)?).map_err(|e| format!("{}: {}", file.display(), e))?)
+        let config: StoreConfig = deser_hjson::from_str(&fs::read_to_string(&file)?).map_err(|e| format!("{}: {}", file.display(), e))?;
+        config.flow.check().map_err(|e| format!("{}: {}", file.display(), e))?;
+        Ok(config)
     }
 
     /// `me` is you, `ai` any agent, `-` nobody; when the store config names

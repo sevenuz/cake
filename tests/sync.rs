@@ -405,3 +405,16 @@ fn sync_asks_for_a_new_id_when_two_items_share_one() {
     assert!(read("new.md").contains("# from a") && read("mine.md").contains("# from b"));
     assert!(read("mine/sub.md").contains("see [[mine]]"), "{}", read("mine/sub.md"));
 }
+
+#[test]
+fn dropped_on_one_side_and_moved_on_the_other_is_archived() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    env.cake_ok(&a, &["drop", "two"]);
+    env.cake_ok(&b, &["edit", "two", "--parent", "box", "--tag", "x"]);
+    env.cake_ok(&a, &["sync"]);
+    let out = env.cake_ok(&b, &["sync"]);
+    assert!(!env.cake_ok(&b, &["ls"]).contains("two"), "{}", out);
+    let gone = env.cake_ok(&b, &["ls", "--archive", "--status", "dropped"]);
+    assert!(gone.contains("two") && gone.contains("#x"), "{}", gone);
+}

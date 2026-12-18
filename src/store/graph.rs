@@ -219,7 +219,7 @@ impl Store {
                 .iter()
                 .filter(|c| !i.blocked_by().contains(c))
                 .filter_map(|c| self.items.get(c))
-                .filter(|c| c.status().is_some())
+                .filter(|c| c.status().is_some_and(|s| s != Status::Dropped))
                 .collect()
         })
     }
@@ -229,9 +229,9 @@ impl Store {
         self.work_children(id).iter().filter(|c| c.is_open()).count()
     }
 
-    /// a task (or started one) without open blockers and open children
+    /// a task without open blockers and open children
     pub fn is_ready(&self, id: &str) -> bool {
-        self.items.get(id).is_some_and(|i| matches!(i.status(), Some(Status::Task) | Some(Status::Doing)))
+        self.items.get(id).is_some_and(|i| i.status() == Some(Status::Task))
             && !self.is_blocked(id)
             && self.open_children(id) == 0
     }
@@ -254,12 +254,31 @@ impl Store {
             })
     }
 
-    /// tasks whose work children are all closed go to review by themselves
-    pub fn settle(&mut self) -> Vec<String> {
+    /// did an agent work on or below `id`
+    fn by_agents(&self, id: &str) -> bool {
+        let agents = |i: &Item| i.workers().any(|w| w.contains('/'));
+        self.items.get(id).is_some_and(agents) || self.descendants(id).into_iter().any(agents)
+    }
+
+    /// tasks whose work children are all closed go to review by themselves,
+    /// or are done where the flow has no review
+    pub fn settle(&mut self, flow: &crate::config::Flow) -> Vec<String> {
+        let mut settled = vec![];
+        loop {
+            let ids = self.settle_once(flow);
+            // a done one may be the last part of the next
+            if ids.is_empty() {
+                return settled;
+            }
+            settled.extend(ids);
+        }
+    }
+
+    fn settle_once(&mut self, flow: &crate::config::Flow) -> Vec<String> {
         let ids: Vec<String> = self
             .items
             .values()
-            .filter(|i| matches!(i.status(), Some(Status::Task) | Some(Status::Doing)))
+            .filter(|i| i.status() == Some(Status::Task))
             .filter(|i| {
                 let work = self.work_children(i.id());
                 !work.is_empty() && work.iter().all(|c| !c.is_open())
@@ -267,7 +286,8 @@ impl Store {
             .map(|i| i.id().to_owned())
             .collect();
         for id in &ids {
-            self.get_item_mut(id).unwrap().set_status(Status::Review);
+            let status = flow.finished(self.by_agents(id));
+            self.get_item_mut(id).unwrap().set_status(status);
         }
         ids
     }

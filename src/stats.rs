@@ -612,7 +612,7 @@ mod tests {
         s.add(a);
         // the user's own task without a goal: a running timer for 30 min
         let mut u = item("mine", None);
-        u.set_status(Status::Doing);
+        u.set_status(Status::Task);
         u.set_assignee(Some("jul".into()));
         u.add_time("jul", vec![now - h / 2]);
         s.add(u);

@@ -171,9 +171,12 @@ pub fn flow(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>>
         let items: Vec<&Item> = s.store.get().values().collect();
         for i in &items {
             let g = goal_name(s.store, i.id());
+            if i.status().is_none() && s.store.is_archived(i.id()) {
+                continue;
+            }
             let slot = match i.status() {
                 Some(Status::Inbox) => 0,
-                Some(Status::Task | Status::Doing | Status::Review) => 1,
+                Some(Status::Task | Status::Review) => 1,
                 Some(Status::Done) => 2,
                 Some(Status::Dropped) => 3,
                 None => 4,

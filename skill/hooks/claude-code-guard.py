@@ -3,7 +3,7 @@
 
 - SessionStart: in a dir with a cake store (a .cake dir here or above),
   tells the agent to load the cake skill first and hands it a brief of
-  the store (doing, questions, review, ready, inbox) to show the user.
+  the store (running, paused, questions, review, ready, inbox) to show the user.
 - PreToolUse on Edit|Write|NotebookEdit: refuses changes to files inside a
   .cake dir; items change only through the cake CLI.
 
@@ -32,9 +32,9 @@ def brief(cwd):
     """at most 5 lines on the store's state, empty if cake is not reachable"""
     ids = lambda items, n=3: ", ".join(i["id"] for i in items[:n]) + (f" (+{len(items) - n})" if len(items) > n else "")
     lines = []
-    doing = cake(cwd, "ls", "--status", "doing", "--fields", "id")
-    if doing:
-        lines.append(f"doing: {ids(doing)}")
+    begun = [f"{name}: {ids(items)}" for name, flag in (("running", "--started"), ("paused", "--paused")) if (items := cake(cwd, "ls", flag, "--fields", "id"))]
+    if begun:
+        lines.append(" · ".join(begun))
     questions = [i for i in cake(cwd, "ls", "--assignee", "me", "--status", "task", "--fields", "blocks") if i.get("blocks")]
     if questions:
         lines.append(f"questions for you: {ids(questions)}")

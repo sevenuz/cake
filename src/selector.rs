@@ -22,6 +22,7 @@ pub struct Selector {
     pub after: Option<i64>,  // time in seconds relative to now
     pub started: bool,
     pub stopped: bool,
+    pub paused: bool,
     pub rparents: bool,  // recursive for parents
     pub rchildren: bool, // recursive for children
     pub or: bool,        // combine selectors with or
@@ -62,6 +63,7 @@ impl Selector {
             self.after.map(After),
             self.started.then_some(Started),
             self.stopped.then_some(Stopped),
+            self.paused.then_some(Paused),
             self.search.as_deref().map(Search),
             (!self.status.is_empty()).then_some(Status(&self.status)),
             self.ready.then_some(Ready),
@@ -117,7 +119,7 @@ impl Selector {
         if let Some(b) = &self.by {
             parts.push(format!("by={}", b));
         }
-        for (on, name) in [(self.ready, "ready"), (self.blocked, "blocked"), (self.childless, "childless"), (self.started, "started"), (self.stopped, "stopped"), (self.or, "or")] {
+        for (on, name) in [(self.ready, "ready"), (self.blocked, "blocked"), (self.childless, "childless"), (self.started, "started"), (self.stopped, "stopped"), (self.paused, "paused"), (self.or, "or")] {
             if on {
                 parts.push(name.to_string());
             }
@@ -169,6 +171,7 @@ enum Criterion<'a> {
     After(i64),
     Started,
     Stopped,
+    Paused,
     /// lowercase
     Search(&'a str),
     Status(&'a [Option<Status>]),
@@ -201,6 +204,7 @@ impl Criterion<'_> {
             Criterion::Before(t) => item.timestamp() < *t,
             Criterion::After(t) => item.timestamp() > *t,
             Criterion::Started => item.is_started(),
+            Criterion::Paused => item.is_paused(),
             Criterion::Stopped => !item.is_started(),
             Criterion::Search(s) => item.content().to_lowercase().contains(s),
             Criterion::Status(s) => s.contains(&item.status()),
@@ -330,7 +334,7 @@ mod tests {
         unblocked.set_blocked_by(vec!["d".into()]);
         let store = store_with(vec![
             blocked,
-            task("b", Status::Doing),
+            task("b", Status::Task),
             unblocked,
             task("d", Status::Done),
             tagged("note", &[]),

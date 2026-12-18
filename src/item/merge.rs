@@ -98,17 +98,18 @@ fn header(b: &Item, o: &Item, t: &Item, notes: &mut Vec<String>) -> Item {
     m.commits = union(&b.commits, &o.commits, &t.commits);
     m.sessions = union(&b.sessions, &o.sessions, &t.sessions);
 
-    let theirs_wins = if o.status == b.status {
-        t.status != b.status || o.closed == b.closed
-    } else if t.status == b.status {
+    let state = |i: &Item| (i.status, i.closed);
+    let theirs_wins = if state(o) == state(b) {
+        true
+    } else if state(t) == state(b) {
         false
     } else {
         // closed over open, the later close, else the one further along
-        let wins = (rank(t.status), t.closed) > (rank(o.status), o.closed);
-        if o.status != t.status {
+        let wins = (rank(t.status()), t.closed) > (rank(o.status()), o.closed);
+        if o.status() != t.status() {
             let name = |s: Option<Status>| Some(s.map_or("note", |s| s.as_str()).to_string());
             let (kept, lost) = if wins { (t, o) } else { (o, t) };
-            note("status", name(kept.status), name(lost.status));
+            note("status", name(kept.status()), name(lost.status()));
         }
         wins
     };
@@ -121,7 +122,7 @@ fn header(b: &Item, o: &Item, t: &Item, notes: &mut Vec<String>) -> Item {
     for i in dropped {
         note("time", Some(format!("the first running timer of {}", i.who)), Some(format!("the one since {}", util::format_timestamp(i.start))));
     }
-    if !matches!(m.status, Some(Status::Task | Status::Doing)) {
+    if m.status() != Some(Status::Task) {
         for i in m.timetrack.iter_mut().filter(|i| i.end.is_none()) {
             i.end = Some(m.closed.unwrap_or_else(util::timestamp).max(i.start));
         }
@@ -159,9 +160,8 @@ fn rank(s: Option<Status>) -> u8 {
         None => 0,
         Some(Status::Inbox) => 1,
         Some(Status::Task) => 2,
-        Some(Status::Doing) => 3,
-        Some(Status::Review) => 4,
-        Some(Status::Done | Status::Dropped) => 5,
+        Some(Status::Review) => 3,
+        Some(Status::Done | Status::Dropped) => 4,
     }
 }
 
@@ -314,10 +314,10 @@ mod tests {
     #[test]
     fn status_closed_wins_then_the_one_further_along() {
         let done = "status: done\nclosed: 2026-12-18T12:00:00+01:00\n";
-        let dropped = "status: dropped\nclosed: 2026-12-18T13:00:00+01:00\n";
-        let status = |b, o, t| headers(b, o, t).0.status.unwrap();
-        assert_eq!(status("status: task\n", "status: doing\n", done), Status::Done);
-        assert_eq!(status("status: task\n", done, "status: doing\n"), Status::Done);
+        let dropped = "status: task\nclosed: 2026-12-18T13:00:00+01:00\n";
+        let status = |b, o, t| headers(b, o, t).0.status().unwrap();
+        assert_eq!(status("status: task\n", "status: review\n", done), Status::Done);
+        assert_eq!(status("status: task\n", done, "status: review\n"), Status::Done);
         assert_eq!(status("status: task\n", done, dropped), Status::Dropped);
         assert_eq!(status("status: inbox\n", "status: review\n", "status: task\n"), Status::Review);
         // reopened on one side
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn time_keeps_both_and_one_running_timer_each() {
-        let t = |v: &[&str]| format!("status: doing\ntime:\n  jul:\n{}", v.iter().map(|i| format!("    - {}\n", i)).collect::<String>());
+        let t = |v: &[&str]| format!("status: task\ntime:\n  jul:\n{}", v.iter().map(|i| format!("    - {}\n", i)).collect::<String>());
         let (a, a_end) = ("2026-12-18T10:00:00+01:00/", "2026-12-18T10:00:00+01:00/2026-12-18T10:30:00+01:00");
         let b_end = "2026-12-18T11:00:00+01:00/2026-12-18T11:10:00+01:00";
         let b = "2026-12-18T11:00:00+01:00/";
@@ -338,14 +338,14 @@ mod tests {
         let (m, _) = headers(&t(&[a]), &t(&[a]), &t(&[a_end, b_end]));
         assert_eq!(m.tracked_seconds(), 40 * 60);
         // a running one goes last, else the parser loses what follows
-        let (m, notes) = headers("status: doing\n", &t(&[a]), &t(&[b_end]));
+        let (m, notes) = headers("status: task\n", &t(&[a]), &t(&[b_end]));
         assert_eq!(m.timetrack.len(), 2);
         assert!(m.is_started() && notes.is_empty());
-        let (m, notes) = headers("status: doing\n", &t(&[b]), &t(&[a]));
+        let (m, notes) = headers("status: task\n", &t(&[b]), &t(&[a]));
         assert_eq!(m.timetrack.len(), 1);
         assert!(notes[0].contains("timer"), "{:?}", notes);
         // two people at once: both timers run on
-        let bo = format!("status: doing\ntime:\n  bo:\n    - {}\n", b);
+        let bo = format!("status: task\ntime:\n  bo:\n    - {}\n", b);
         let (m, notes) = headers("status: task\n", &t(&[a]), &bo);
         assert_eq!(m.running(), ["jul", "bo"]);
         assert!(notes.is_empty());

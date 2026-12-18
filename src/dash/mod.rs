@@ -74,7 +74,8 @@ fn load(here: &Path, config: &Config) -> Result<Vec<Loaded>, Box<dyn Error>> {
         .map(|(n, (name, root))| {
             // stamped before reading: a change meanwhile shows at the next look
             let at = stamp(&root);
-            let (store, user, config) = (Store::new_except(&root, &[])?, config.user(&root), Config::store(&root).unwrap_or_default());
+            let (mut store, user, config) = (Store::new_except(&root, &[])?, config.user(&root), Config::store(&root).unwrap_or_default());
+            store.include_archive();
             Ok(Loaded { stamp: at, ..Loaded::new(n, name, root, store, config, &user) })
         })
         .collect()

@@ -2,7 +2,7 @@ use crate::item::*;
 
 const FULL: &str = r#"---
 id: k3f9a2
-status: doing
+status: review
 tags: [cake, "two words"]
 parent: "[[p0x7qe]]"
 blocked_by: ["[[m2k8zz]]"]
@@ -56,12 +56,26 @@ fn malformed_known_field_is_an_error() {
 }
 
 #[test]
-fn start_sets_doing_and_stop_closes_interval() {
+fn start_makes_a_task_and_stop_closes_interval() {
     let mut item = Item::new("id3".to_string(), vec![], None, vec![]);
     item.start("jul").unwrap();
-    assert!(item.to_markdown().contains("status: doing\n"));
+    assert!(item.to_markdown().contains("status: task\n"));
     item.stop("jul").unwrap();
-    assert!(!item.is_started());
+    assert!(!item.is_started() && item.is_paused());
+}
+
+#[test]
+fn dropped_keeps_the_status_next_to_closed() {
+    let mut item = Item::new("a".into(), vec![], None, vec![]);
+    item.set_status(Status::Inbox);
+    item.set_status(Status::Dropped);
+    let text = item.to_markdown();
+    assert!(text.contains("status: inbox\n") && text.contains("\nclosed: "), "{}", text);
+    let mut item = Item::from_markdown(&text, "a", 0).unwrap();
+    assert_eq!((item.status(), item.is_open()), (Some(Status::Dropped), false));
+    item.restore();
+    assert_eq!((item.status(), item.closed()), (Some(Status::Inbox), None));
+    assert!(Item::from_markdown("---\nstatus: dropped\n---\n", "x", 0).is_err());
 }
 
 #[test]
@@ -107,7 +121,7 @@ fn title_and_json_fields() {
     let mut item = Item::from_markdown(FULL, "x", 0).unwrap();
     assert_eq!(item.title(), "File per item");
     let json = item.to_json();
-    assert_eq!(json["status"], "doing");
+    assert_eq!(json["status"], "dropped");
     assert_eq!(json["parent"], "p0x7qe");
     assert_eq!(json["running"], true);
     assert_eq!((json["time"][0]["who"].as_str(), json["time"][1]["who"].as_str()), (Some("jul"), Some("jul/codex")));

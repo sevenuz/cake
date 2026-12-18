@@ -422,7 +422,7 @@ impl Keymap {
         // the legend of the marks in the tree, first
         let g = crate::style::g();
         let legend = [
-            (format!("{} {} {} {}", g.inbox, g.todo, g.doing, g.review), "marks: inbox, task, doing, review".to_string()),
+            (format!("{} {} {} {}", g.inbox, g.todo, g.doing, g.review), "marks: inbox, task, begun, review".to_string()),
             (format!("{} {} {}", g.note, g.done, g.dropped), format!("marks: note, done, dropped; {} before a title: changed this run", g.check)),
             (format!("? +N {} {}", g.ellipsis, g.select), "a question for you; N children hidden (o shows); parents above cut".to_string()),
             ("ALL".to_string(), "your own items in their own color (theme `mine`), agents' plain".to_string()),

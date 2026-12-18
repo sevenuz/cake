@@ -85,7 +85,7 @@ pub fn add(config: &Config, store: &mut Store, content: Option<String>, options:
     } else if options.note {
         None
     } else {
-        Some(Status::Inbox)
+        Some(Config::store(&root)?.flow.first(config.agent().is_some()))
     };
     if let Some(st) = status {
         item.set_status(st);
@@ -291,6 +291,14 @@ fn edit_fields(
     if let Some(o) = owner {
         item.set_owner(o.clone());
     }
+    // now someone else's: your timer and your agents' stop
+    let me = config.user(store.root());
+    let sc = Config::store(store.root())?;
+    let given = owner.as_ref().is_some_and(|o| o.as_ref().is_some_and(|o| *o != me))
+        || assignee.as_ref().is_some_and(|a| a.as_ref().is_some_and(|a| *a != me && store.is_person(a, &sc)));
+    if given {
+        item.stop_side(&me);
+    }
     store.get_item_mut(id).unwrap().set(item);
     view::print_items(config, store, &[id.to_string()])
 }
@@ -416,6 +424,27 @@ pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn 
     Ok(Report::Items(vec![new.to_owned()]))
 }
 
+/// `cake drop`: the items with everything below go to the archive, what was
+/// open there as dropped; with `back` they return as they were
+pub fn archive_items(store: &mut Store, selector: Selector, note: Option<String>, commits: &[String], back: bool) -> Result<Report, Box<dyn Error>> {
+    out::debug(&format!("archive {:?} back {}", selector, back));
+    let ids = select(store, &selector)?;
+    for id in &ids {
+        if back {
+            store.restore_tree(id);
+        } else {
+            store.drop_tree(id);
+        }
+        let item = store.get_item_mut(id).ok_or_else(|| error::not_found(id))?;
+        if let Some(n) = &note {
+            item.append_log(n);
+        }
+        item.add_commits(commits);
+    }
+    say!("{} {}.", ids.len(), if back { "back from the archive" } else { "archived" });
+    Ok(Report::Items(ids))
+}
+
 /// moves closed subtrees closed for at least `older` into items/archive/
 /// (with `dry_run` only lists them)
 pub fn archive(store: &mut Store, older: &str, dry_run: bool) -> Result<Report, Box<dyn Error>> {
@@ -533,18 +562,19 @@ pub fn to_note(store: &mut Store, selector: Selector, commits: &[String]) -> Res
         let item = store.get_item_mut(id).unwrap();
         item.set_note();
         item.add_commits(commits);
+        store.unarchive(id);
     }
     say!("{} note.", ids.len());
     Ok(Report::Items(ids))
 }
 
 
-/// logs "comment (user): text"; work in review or doing goes back to its
+/// logs "comment (user): text"; work in review goes back to its
 /// assignee as a task
 pub fn comment(store: &mut Store, id: &str, user: &str, text: &str) -> Result<Report, Box<dyn Error>> {
     let item = store.get_item_mut(id).ok_or_else(|| error::not_found(id))?;
     item.append_log(&format!("comment ({}): {}", user, text.trim()));
-    if matches!(item.status(), Some(Status::Review) | Some(Status::Doing)) {
+    if item.status() == Some(Status::Review) {
         item.set_status(Status::Task);
     }
     say!("{} commented.", id);
@@ -575,7 +605,8 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
     let here = listed.next().map_or("this store".to_string(), |(n, _)| n);
     let mut rows: Vec<(String, stats::StoreStats)> = vec![(here, stats::of_store(store, &crate::log::read(store.root(), from, now), &user, period, now))];
     for (name, path) in listed {
-        let s = Store::new_except(&path, &[])?;
+        let mut s = Store::new_except(&path, &[])?;
+        s.include_archive();
         rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &config.user(&path), period, now)));
     }
     if !out::json() {
@@ -745,7 +776,7 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
             say!("{}", msg);
             return Ok(Report::Brief(vec![]));
         }
-    } else if selector.along.is_none() && selector.only.is_none() {
+    } else if selector.along.is_none() && selector.only.is_none() && !selector.started && !selector.paused {
         selector.rchildren = true;
     }
     let (long, all, scope) = (options.long, options.all, scope.as_deref());
@@ -852,10 +883,10 @@ fn line(item: &Item, short: &str, color: bool) -> String {
     let marker = match item.status() {
         None => g.note,
         Some(Status::Inbox) => g.inbox,
+        Some(Status::Task) if item.is_started() => g.running,
+        Some(Status::Task) if item.is_paused() => g.doing,
         Some(Status::Task) => g.todo,
         Some(Status::Review) => g.review,
-        Some(Status::Doing) if item.is_started() => g.running,
-        Some(Status::Doing) => g.doing,
         Some(Status::Done) => g.done,
         Some(Status::Dropped) => g.dropped,
     };
@@ -865,12 +896,12 @@ fn line(item: &Item, short: &str, color: bool) -> String {
         return format!("{} {} {}{}", marker, short, item.title(), tags);
     }
     let t = theme::t();
-    let marker = match item.status() {
-        Some(Status::Doing) if item.is_started() => {
-            theme::paint(marker, Style::default().fg(t.running).add_modifier(Modifier::BOLD))
-        }
-        Some(Status::Doing) => theme::fg(marker, t.doing),
-        _ => marker.to_string(),
+    let marker = if item.is_started() {
+        theme::paint(marker, Style::default().fg(t.running).add_modifier(Modifier::BOLD))
+    } else if item.is_paused() {
+        theme::fg(marker, t.doing)
+    } else {
+        marker.to_string()
     };
     let title = if open { item.title() } else { theme::fg(&item.title(), t.dim) };
     let text = format!("{} {}", theme::id(item.id(), short), title);

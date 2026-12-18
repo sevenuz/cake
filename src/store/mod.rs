@@ -150,6 +150,11 @@ impl Store {
         if archive_dir.is_dir() {
             Self::load_dir(&archive_dir, None, skip, &mut archive, &mut paths)?;
         }
+        // dropped on one side of a sync, moved on the other: into the archive
+        let gone: Vec<String> = items.values().filter(|i| i.status() == Some(crate::item::Status::Dropped)).map(|i| i.id().clone()).collect();
+        for id in gone {
+            archive.extend(items.remove_entry(&id));
+        }
         let mut store = Store {
             root: root.to_path_buf(),
             items,
@@ -404,11 +409,14 @@ impl Store {
     /// full id for an exact id or a unique prefix (at least 2 chars);
     /// unknown input is returned unchanged, so the caller reports not_found
     pub fn resolve(&self, input: &str) -> Result<String, Box<dyn Error>> {
-        if self.items.contains_key(input) || input.chars().count() < 2 {
+        if self.items.contains_key(input) {
             return Ok(input.to_string());
         }
         if self.archive.contains_key(input) {
             self.archive_hit.set(true);
+            return Ok(input.to_string());
+        }
+        if input.chars().count() < 2 {
             return Ok(input.to_string());
         }
         let mut matches: Vec<&String> = self.items.keys().filter(|k| k.starts_with(input)).collect();

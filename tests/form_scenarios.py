@@ -163,6 +163,21 @@ if back is None:
 else:
     check("sticky: still shown after h/l", "✓ sticky one" in back and "sticky two" in back)
 
+# a dropped item stays on the screen with a check; u brings it back with
+# what was below it
+cake("add", "d1", "--task", "--assignee", "me", "-m", "# drop me")
+cake("add", "d2", "--task", "-p", "d1", "--assignee", "ai", "-m", "# below")
+form(["x", ":q\r"], args=("form", "all", "--at", "d1"))
+check("drop: in the archive with its subtask", item("d1")["archived"] and item("d2")["status"] == "dropped")
+cake("archive", "--back", "d1")
+gone = tmux_screen(["x"], args=("form", "all", "--at", "d1"))
+if gone is not None:
+    check("drop: still shown", "drop me" in gone)
+cake("archive", "--back", "d1")
+form(["x", "u", ":q\r"], args=("form", "all", "--at", "d1"))
+check("undo: the dropped item and its subtask are back", item("d1")["status"] == "task" and "archived" not in item("d1") and item("d2")["status"] == "task")
+cake("drop", "d1")
+
 # q closes the form (form() fails if it hangs)
 form(["q"])
 check("q: closes the form", True)

@@ -272,7 +272,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
     )
     .unwrap_or(900);
     // open work: tasks with a status (not inbox), plans apart
-    let work = |i: &Item| matches!(i.status(), Some(Status::Task | Status::Doing | Status::Review));
+    let work = |i: &Item| matches!(i.status(), Some(Status::Task | Status::Review));
     let kids = |id: &str| -> Vec<String> { items.get(id).map_or(vec![], |i| i.children().iter().filter(|c| !i.blocked_by().contains(c)).filter(|c| items.get(*c).is_some_and(&work)).cloned().collect()) };
     let plans: HashSet<String> = items.values().filter(|i| work(i) && !kids(i.id()).is_empty()).map(|i| i.id().clone()).collect();
     // the jobs that wait for an id: its leaves (a plan), else its last step
@@ -484,7 +484,7 @@ pub fn targets(store: &Store) -> Vec<Target> {
     let sort = |v: &mut Vec<Target>| v.sort_by_key(|t| (day(t), !t.goal, t.date(), t.id.clone()));
     let mut outer: Vec<Target> = vec![];
     let mut inner: Vec<(String, Target)> = vec![];
-    for i in store.get().values().filter(|i| live(i)) {
+    for i in store.get().values().filter(|i| live(i) && !store.is_archived(i.id())) {
         let (deadline, due) = (ts(i.deadline()), ts(i.due()));
         if deadline.is_none() && due.is_none() {
             continue;

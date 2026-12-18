@@ -18,15 +18,15 @@ pub(super) struct Snapshot {
 impl Snapshot {
     /// the items in order, closed ones only with `closed` or when in `keep`
     fn items(&self, closed: bool, keep: &HashSet<String>) -> Vec<&Item> {
-        self.order.iter().filter_map(|id| self.store.get_item(id)).filter(|i| closed || !is_closed(i) || keep.contains(i.id())).collect()
+        self.order.iter().filter_map(|id| self.store.get_item(id)).filter(|i| keep.contains(i.id()) || (!self.store.is_archived(i.id()) && (closed || !is_closed(i)))).collect()
     }
 }
 
 /// an item of the ALL tab at filter `level`: 0 open work (inbox, task,
-/// doing, review), 1 also notes, 2 also done and dropped
+/// review), 1 also notes, 2 also done
 fn in_all(i: &Item, level: u8) -> bool {
     match status_of(i) {
-        "inbox" | "task" | "doing" | "review" => true,
+        "inbox" | "task" | "review" => true,
         "done" | "dropped" => level >= 2,
         _ => level >= 1,
     }
@@ -39,7 +39,7 @@ fn is_closed(i: &Item) -> bool {
 /// is `i` one of the module's items
 pub(super) fn matches(kind: Module, i: &Item, store: &Store, user: &str, since: i64) -> bool {
     let status = status_of(i);
-    let open = |id: &String| store.get_item(id).is_some_and(|x| matches!(status_of(x), "inbox" | "task" | "doing" | "review"));
+    let open = |id: &String| store.get_item(id).is_some_and(|x| matches!(status_of(x), "inbox" | "task" | "review"));
     let blocks_open = store.blocks(i.id()).iter().any(open);
     let is = |who: Option<&String>| who.is_some_and(|w| w == user);
     match kind {
@@ -49,7 +49,7 @@ pub(super) fn matches(kind: Module, i: &Item, store: &Store, user: &str, since: 
         // a task for you that someone else's work waits on
         Module::Answer => status == "task" && is(i.assignee()) && blocks_open,
         Module::Review => status == "review" && (is(i.owner()) || i.owner().is_none()),
-        Module::Mine => is(i.assignee()) && matches!(status, "task" | "doing") && !blocks_open,
+        Module::Mine => is(i.assignee()) && status == "task" && !blocks_open,
         Module::All => !is_closed(i),
         Module::Dump => false,
     }
@@ -562,7 +562,17 @@ fn handle_act(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Sc
             st.cur_id = new.clone();
         }
         if ok && then_next {
-            st.cur_id = v.id_at(v.step(cur, true));
+            let mut next = v.step(cur, true);
+            // what lies below a dropped item is gone with it
+            let gone = |n: usize| {
+                let id = v.id_at(n);
+                matches!(c, Change::Status("dropped")) && v.all.iter().any(|i| *i.id() == id && has_ancestor(v.all, i, v.item.id()))
+            };
+            while gone(next) {
+                let after = v.step(next, true);
+                next = if after == next { cur } else { after };
+            }
+            st.cur_id = v.id_at(next);
             st.in_box = false;
         }
     }
@@ -774,7 +784,7 @@ mod tests {
         let mut n = it("n", Some(Status::Task), Some("ai"));
         n.set_by("claude-code".into());
         let ids = ["in", "t0", "q", "w", "m", "r", "n"];
-        let store = store_of(vec![it("in", Some(Status::Inbox), None), it("t0", Some(Status::Task), None), it("q", Some(Status::Task), Some("jul")), w, it("m", Some(Status::Doing), Some("jul")), r, n]);
+        let store = store_of(vec![it("in", Some(Status::Inbox), None), it("t0", Some(Status::Task), None), it("q", Some(Status::Task), Some("jul")), w, it("m", Some(Status::Task), Some("jul")), r, n]);
         let of = |k: Module| -> Vec<&str> { ids.into_iter().filter(|id| matches(k, store.get_item(id).unwrap(), &store, "jul", 1)).collect() };
         assert_eq!(of(Module::Inbox), ["in", "t0"]);
         assert_eq!(of(Module::Answer), ["q"]);
@@ -789,7 +799,7 @@ mod tests {
 
     #[test]
     fn all_filter_levels() {
-        let statuses = [Some(Status::Inbox), Some(Status::Task), Some(Status::Doing), Some(Status::Review), None, Some(Status::Done), Some(Status::Dropped)];
+        let statuses = [Some(Status::Inbox), Some(Status::Task), Some(Status::Task), Some(Status::Review), None, Some(Status::Done), Some(Status::Dropped)];
         let count = |level: u8| statuses.iter().filter(|s| in_all(&it("x", **s, None), level)).count();
         assert_eq!((count(0), count(1), count(2)), (4, 5, 7));
     }
@@ -803,7 +813,7 @@ mod tests {
         assert!(line(Module::Review).contains("c ok  dd drop  i not ok"), "{}", line(Module::Review));
         assert!(line(Module::All).contains("f more  c/dd/N/t done drop note task"), "{}", line(Module::All));
         assert!(line(Module::News).contains("read only:  s stop agent"), "{}", line(Module::News));
-        let mut item = it("a", Some(Status::Doing), Some("jul"));
+        let mut item = it("a", Some(Status::Task), Some("jul"));
         item.set_priority(Some(3)).unwrap();
         item.add_time("jul/claude-code", vec![0]);
         let whos = vec!["jul".to_string(), "ai".to_string()];

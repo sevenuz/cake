@@ -209,13 +209,14 @@ fn parent_of(i: &Item) -> &str {
     i.parent().unwrap_or("")
 }
 
-/// the status mark of an item (inbox ◇, task ○, doing ◐, review ◈, …)
+/// the status mark of an item (inbox ◇, task ○, begun ◐, review ◈, …)
 pub(super) fn status_glyph(i: &Item) -> &'static str {
     let g = style::g();
     match status_of(i) {
         "inbox" => g.inbox,
+        "task" if i.is_started() => g.running,
+        "task" if i.is_paused() => g.doing,
         "task" => g.todo,
-        "doing" => g.doing,
         "review" => g.review,
         "done" => g.done,
         "dropped" => g.dropped,

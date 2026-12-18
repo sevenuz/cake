@@ -98,9 +98,25 @@ pub fn expand(args: &[String], pre: &Pre, aliases: &BTreeMap<String, String>) ->
         return Ok(args.to_vec());
     };
     let words = shlex::split(line).ok_or_else(|| error::invalid(format!("alias {}: bad quoting", args[i])))?;
-    let expanded = [&args[..i], &words[..], &args[i + 1..]].concat();
+    let (words, rest) = fill(&args[i], words, args[i + 1..].to_vec())?;
+    let expanded = [&args[..i], &words[..], &rest[..]].concat();
     out::debug(&format!("alias {} = {} → cake {}", args[i], line, expanded[1..].join(" ")));
     Ok(expanded)
+}
+
+/// puts the arguments where `$1`, `$2` stand in the words of alias `name`;
+/// the others (and flags, wherever they are) are appended
+fn fill(name: &str, words: Vec<String>, mut rest: Vec<String>) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    let place = |w: &String| w.strip_prefix('$').and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
+    let Some(n) = words.iter().filter_map(place).max() else { return Ok((words, rest)) };
+    let mut values = vec![];
+    while values.len() < n {
+        let Some(at) = rest.iter().position(|a| !a.starts_with('-')) else {
+            return Err(error::invalid(format!("{} needs {} argument{}: cake {}", name, n, if n == 1 { "" } else { "s" }, words.join(" "))));
+        };
+        values.push(rest.remove(at));
+    }
+    Ok((words.into_iter().map(|w| place(&w).map_or(w, |n| values[n - 1].clone())).collect(), rest))
 }
 
 /// drops aliases named like a built-in command, so agents and the form get
@@ -145,6 +161,18 @@ mod tests {
             s(&["cake", "ls", "--status", "task", "-t", "x"]),
             "an alias may override a built-in, expanded once"
         );
+    }
+
+    #[test]
+    fn numbered_arguments_go_to_their_place() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let aliases: BTreeMap<String, String> = [("give".to_string(), "edit $1 --owner $2 --assignee $2".to_string())].into();
+        assert_eq!(
+            expand_args(&s(&["cake", "give", "--json", "a", "anna", "--prio", "2"]), &aliases),
+            s(&["cake", "edit", "a", "--owner", "anna", "--assignee", "anna", "--json", "--prio", "2"])
+        );
+        let args = s(&["cake", "give", "a"]);
+        assert!(expand(&args, &Pre::parse(&args), &aliases).unwrap_err().to_string().contains("give needs 2 arguments"));
     }
 
     fn expand_args(args: &[String], aliases: &BTreeMap<String, String>) -> Vec<String> {

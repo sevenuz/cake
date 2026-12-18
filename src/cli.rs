@@ -85,6 +85,10 @@ pub struct SelectorArgs {
     #[arg(long)]
     pub(crate) started: bool,
 
+    /// begun tasks whose timer does not run
+    #[arg(long)]
+    pub(crate) paused: bool,
+
     /// timer not running
     #[arg(long)]
     pub(crate) stopped: bool,
@@ -101,7 +105,7 @@ pub struct SelectorArgs {
     #[arg(short, long, value_name = "TEXT")]
     pub(crate) search: Option<String>,
 
-    /// inbox|task|doing|review|done|dropped|note
+    /// inbox|task|review|done|note, dropped with --archive
     #[arg(long)]
     pub(crate) status: Option<String>,
 
@@ -180,6 +184,7 @@ impl SelectorArgs {
             after: util::parse_time(self.after.as_deref())?,
             started: self.started,
             stopped: self.stopped,
+            paused: self.paused,
             rparents: self.recursive > 1,                       // -rr only parents, -rrr both
             rchildren: self.recursive == 1 || self.recursive > 2, // -r only children, -rrr both
             or: self.or,
@@ -358,13 +363,13 @@ pub enum Commands {
         #[arg(long, value_name = "WHO|DATE", num_args = 0..=1, default_missing_value = "")]
         diff: Option<String>,
     },
-    /// list items as a tree; done and dropped only with -a, --status or ids
+    /// list items as a tree; done ones only with -A, --status or ids
     #[command(visible_alias("ls"))]
     List {
         #[command(flatten)]
         selector: SelectorArgs,
 
-        /// also done and dropped items; with --ready: everyone's tasks
+        /// also done items; with --ready: everyone's tasks
         #[arg(short = 'A', long)]
         all: bool,
 
@@ -372,7 +377,7 @@ pub enum Commands {
         #[arg(short, long)]
         long: bool,
 
-        /// also the archived items (implies -A)
+        /// also the archived items, where dropped ones are (implies -A)
         #[arg(long)]
         archive: bool,
 
@@ -392,7 +397,7 @@ pub enum Commands {
         #[arg(short, long)]
         all: bool,
     },
-    /// start the timer, sets status doing
+    /// start your timer; an inbox item or note becomes a task, one nobody owns yours
     Start {
         #[command(flatten)]
         selector: SelectorArgs,
@@ -402,7 +407,7 @@ pub enum Commands {
         #[command(flatten)]
         selector: SelectorArgs,
     },
-    /// set the status: inbox, note, task, doing, review, done, dropped;
+    /// set the status: inbox, note, task, review, done;
     /// -m appends (an answer, a reason, what changed); see `cake --help` for aliases
     Set {
         #[arg(value_name = "STATUS")]
@@ -432,9 +437,18 @@ pub enum Commands {
         #[command(subcommand)]
         action: LogAction,
     },
-    /// move done and dropped subtrees closed long ago to items/archive/;
-    /// views skip them, `ls --archive` and `show` find them
+    /// move items with everything below to items/archive/, open ones are dropped
+    /// (cake drop); without ids: done subtrees closed long ago. Views skip the
+    /// archive, `ls --archive` and `show` find it
     Archive {
+        #[command(flatten)]
+        selector: SelectorArgs,
+        /// appended to the body, e.g. why it is dropped; - reads stdin
+        #[arg(short, long)]
+        message: Option<String>,
+        /// back from the archive, as they were
+        #[arg(long)]
+        back: bool,
         /// closed at least this long ago: 3m (months), 2w, 10d, 1y
         #[arg(long, default_value = "3m")]
         older: String,
@@ -544,6 +558,7 @@ impl Commands {
             | Commands::Start { selector }
             | Commands::Stop { selector }
             | Commands::Set { selector, .. }
+            | Commands::Archive { selector, .. }
             | Commands::List { selector, .. } => selector.resolve(store)?,
             _ => (),
         }
@@ -558,6 +573,7 @@ impl Commands {
                 *ids = ids.iter().flat_map(|i| util::split_list(i)).collect();
             }
             Commands::Remove { selector }
+            | Commands::Archive { selector, .. }
             | Commands::Start { selector }
             | Commands::Stop { selector }
             | Commands::Set { selector, .. }

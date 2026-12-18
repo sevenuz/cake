@@ -230,7 +230,7 @@ fn read_inputs(cli: &Cli, ctx: &Ctx) -> Result<Inputs, Box<dyn Error>> {
                 inputs.comment = read_message(k)?;
             }
         }
-        Some(Commands::Set { message: m, .. }) => inputs.message = read_message(m)?,
+        Some(Commands::Set { message: m, .. } | Commands::Archive { message: m, .. }) => inputs.message = read_message(m)?,
         _ => (),
     }
     Ok(inputs)
@@ -241,7 +241,7 @@ fn read_inputs(cli: &Cli, ctx: &Ctx) -> Result<Inputs, Box<dyn Error>> {
 fn resolve_ids(store: &mut Store, command: Option<&mut Commands>) -> Result<(), Box<dyn Error>> {
     if let Some(command) = command {
         command.resolve_ids(store)?;
-        if store.archive_hit() || matches!(command, Commands::List { archive: true, .. }) {
+        if store.archive_hit() || matches!(command, Commands::List { archive: true, .. } | Commands::Stats { .. } | Commands::Status {}) {
             store.include_archive();
         }
     }
@@ -291,7 +291,8 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         }
         Some(Commands::Mv { .. }) => unreachable!("clap requires a parent or --to-store"),
         Some(Commands::Rename { id, new }) => commands::rename(store, id, new)?,
-        Some(Commands::Archive { older, dry_run }) => commands::archive(store, older, *dry_run)?,
+        Some(Commands::Archive { selector: s, message: _, back, .. }) if *back || !selector(s)?.is_empty() => commands::archive_items(store, selector(s)?, message, &[], *back)?,
+        Some(Commands::Archive { older, dry_run, .. }) => commands::archive(store, older, *dry_run)?,
         Some(Commands::Set { to, selector: s, commit, .. }) => {
             let selector = selector(s)?;
             let commits = util::split_list(commit.as_deref().unwrap_or_default());
@@ -302,6 +303,11 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
                     let report = commands::set_status(store, selector, Status::Task, message, &commits)?;
                     commands::default_owner(store, &report, &config.user(root));
                     report
+                }
+                Some(Status::Dropped) => commands::archive_items(store, selector, message, &commits, false)?,
+                Some(Status::Review) => {
+                    let finished = Config::store(root)?.flow.finished(config.agent().is_some());
+                    commands::set_status(store, selector, finished, message, &commits)?
                 }
                 Some(st) => commands::set_status(store, selector, st, message, &commits)?,
             }

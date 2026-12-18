@@ -63,7 +63,7 @@ pub fn fields(i: &Item, store: &Store, user: &str, since: i64, news: bool, conte
     }
     let status = match (status_of(i), i.is_started()) {
         (_, true) => Some(("running", t.doing)),
-        ("doing", _) => Some(("doing", t.doing)),
+        _ if i.is_paused() => Some(("paused", t.doing)),
         ("review", _) => Some(("review", t.code)),
         ("done", _) => Some(("done", t.ok)),
         ("dropped", _) => Some(("dropped", t.dim)),
@@ -90,7 +90,7 @@ pub fn fields(i: &Item, store: &Store, user: &str, since: i64, news: bool, conte
     }
     // expected work of open items: own estimate, ~ from history (dim)
     let hours = |s: i64| if s >= 3600 { format!("{}h{}", s / 3600, if s % 3600 >= 60 { format!("{:02}", s % 3600 / 60) } else { String::new() }) } else { format!("{}m", (s / 60).max(1)) };
-    if matches!(status_of(i), "inbox" | "task" | "doing") {
+    if matches!(status_of(i), "inbox" | "task") {
         if let Some(e) = i.estimate() {
             parts.push((hours(e), Style::default()));
         } else if let Some((e, true)) = store.expected(i.id()) {

@@ -16,10 +16,11 @@ pub enum Status {
     Inbox,
     /// to do, has an assignee
     Task,
-    Doing,
     /// finished, the owner checks it
     Review,
     Done,
+    /// closed without being done: lives in the archive. Not written as a
+    /// status, the file keeps the one it had next to `closed`
     Dropped,
 }
 
@@ -30,17 +31,16 @@ impl Status {
             "note" | "none" => Ok(None),
             "inbox" => Ok(Some(Status::Inbox)),
             "task" => Ok(Some(Status::Task)),
-            "doing" => Ok(Some(Status::Doing)),
             "review" => Ok(Some(Status::Review)),
             "done" => Ok(Some(Status::Done)),
             "dropped" => Ok(Some(Status::Dropped)),
-            _ => Err(format!("unknown status '{}', use inbox|note|task|doing|review|done|dropped", s)),
+            _ => Err(format!("unknown status '{}', use inbox|note|task|review|done", s)),
         }
     }
 
     /// not closed: still needs someone (blocks, counts in the score)
     pub fn is_open(&self) -> bool {
-        matches!(self, Status::Inbox | Status::Task | Status::Doing | Status::Review)
+        matches!(self, Status::Inbox | Status::Task | Status::Review)
     }
 
     pub fn as_str(&self) -> &'static str {
@@ -48,7 +48,6 @@ impl Status {
             Status::Inbox => "inbox",
             Status::Task => "task",
             Status::Review => "review",
-            Status::Doing => "doing",
             Status::Done => "done",
             Status::Dropped => "dropped",
         }
@@ -253,7 +252,7 @@ impl Item {
         };
         let id = take_str(&mut m, "id")?.unwrap_or(fallback_id.to_string());
         let status = take_str(&mut m, "status")?
-            .map(|s| Status::parse(&s).map_err(err))
+            .map(|s| if s == "dropped" { Err(err("'dropped' is no status, such items are closed in the archive".into())) } else { Status::parse(&s).map_err(err) })
             .transpose()?
             .flatten();
         let assignee = take_str(&mut m, "assignee")?;
@@ -557,7 +556,8 @@ impl Item {
             return Err(format!("{} runs already since {}", self.id, util::format_timestamp(t.start)));
         }
         self.timetrack.push(Interval { who: who.to_string(), start: util::timestamp(), end: None });
-        self.status = Some(Status::Doing);
+        self.status = Some(Status::Task);
+        self.closed = None;
         Ok(())
     }
 
@@ -578,6 +578,11 @@ impl Item {
         }
         self.stop_running(|w| stop.iter().any(|s| s == w));
         Ok(())
+    }
+
+    /// stops the timers of `person` and their agents, if any run
+    pub fn stop_side(&mut self, person: &str) {
+        self.stop_running(|w| w == person || is_agent_of(w, person));
     }
 
     /// ends the running intervals of those `pick` takes
@@ -645,21 +650,44 @@ impl Item {
         self.closed = None;
     }
 
-    /// todo or doing
+    /// still needs someone
     pub fn is_open(&self) -> bool {
-        self.status.is_some_and(|s| s.is_open())
+        self.status().is_some_and(|s| s.is_open())
     }
 
+    /// a task someone began, no timer runs
+    pub fn is_paused(&self) -> bool {
+        self.status() == Some(Status::Task) && !self.timetrack.is_empty() && !self.is_started()
+    }
+
+    /// Dropped for a closed item that is not done, see `restore`
     pub fn status(&self) -> Option<Status> {
-        self.status
+        match self.status {
+            Some(Status::Done) => self.status,
+            _ if self.closed.is_some() => Some(Status::Dropped),
+            s => s,
+        }
     }
 
-    /// sets the status: review, done and dropped stop a running timer,
-    /// done and dropped set `closed`
+    /// a dropped item is again what it was before
+    pub fn restore(&mut self) {
+        if self.status() == Some(Status::Dropped) {
+            self.closed = None;
+        }
+    }
+
+    /// sets the status: all but task stop a running timer, done and
+    /// dropped set `closed`
     pub fn set_status(&mut self, status: Status) {
         // the timer only runs while someone works on it
-        if !matches!(status, Status::Task | Status::Doing) {
+        if status != Status::Task {
             self.stop_running(|_| true);
+        }
+        if status == Status::Dropped {
+            if self.closed.is_none() {
+                self.closed = Some(util::timestamp());
+            }
+            return;
         }
         self.closed = (!status.is_open()).then(util::timestamp);
         self.status = Some(status);
@@ -817,7 +845,7 @@ impl Item {
             .collect();
         let json = serde_json::json!({
             "id": self.id,
-            "status": self.status.map(|s| s.as_str()),
+            "status": self.status().map(|s| s.as_str()),
             "tags": self.tags,
             "parent": self.parent,
             "blocked_by": self.blocked_by,

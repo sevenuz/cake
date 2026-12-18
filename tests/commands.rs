@@ -30,7 +30,9 @@ fn done_drop_reopen_set_status_and_closed() {
     assert!(!a.contains("/\n"), "timer stopped: {}", a);
 
     env.cake_ok(&d, &["drop", "b"]);
-    assert!(read_item(&d, "b").contains("status: dropped\n"));
+    let b = read_item(&d, "b");
+    assert!(b.contains("status: inbox\n") && b.contains("closed: "), "{}", b);
+    assert!(d.join(".cake/items/archive/b.md").is_file());
 
     env.cake_ok(&d, &["reopen", "a,b"]); // alias of todo
     for id in ["a", "b"] {
@@ -63,7 +65,7 @@ fn changing_commands_refuse_empty_selector_and_unknown_ids() {
     let d = env.plain_store();
     env.cake_ok(&d, &["add", "a", "-m", "# a"]);
 
-    for cmd in ["rm", "done", "drop", "reopen", "start"] {
+    for cmd in ["rm", "done", "reopen", "start"] {
         assert!(env.cake_err(&d, &[cmd]).contains("No items selected"), "{}", cmd);
         assert!(env.cake_err(&d, &[cmd, "nope"]).contains("nope not found"), "{}", cmd);
     }
@@ -598,6 +600,124 @@ fn ready_shows_your_own_your_agents_and_open_tasks() {
     run(&anna, &["review", "anna-ai"]);
     assert_eq!(ready(&anna_ai, &[]), "");
     assert_eq!(ready(&jul_ai, &[]), "below jul-ai open");
+}
+
+#[test]
+fn drop_archives_a_subtree_and_back_restores_it() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let items = d.join(".cake/items");
+    env.cake_ok(&d, &["add", "plan", "--task", "-m", "# plan"]);
+    env.cake_ok(&d, &["add", "open", "--task", "-p", "plan", "-m", "# open"]);
+    env.cake_ok(&d, &["add", "ready", "--task", "-p", "plan", "-m", "# finished"]);
+    env.cake_ok(&d, &["add", "know", "--note", "-p", "plan", "-m", "# know"]);
+    env.cake_ok(&d, &["add", "other", "--task", "--blocked-by", "plan", "-m", "# other"]);
+    env.cake_ok(&d, &["review", "ready"]);
+    env.cake_ok(&d, &["start", "open"]);
+
+    assert!(env.cake_err(&d, &["drop"]).contains("drop needs 1 argument"));
+    let out = json_value(&env, &d, &["drop", "plan", "-m", "no longer needed"]);
+    assert_eq!((out["items"][0]["status"].as_str(), out["items"][0]["archived"].as_bool()), (Some("dropped"), Some(true)));
+    for f in ["plan", "plan/open", "plan/ready", "plan/know"] {
+        assert!(items.join(format!("archive/{}.md", f)).is_file(), "{}", f);
+    }
+    assert!(read_item(&d, "plan").contains("no longer needed"));
+    assert!(!read_item(&d, "open").contains("/\n"), "its timer stopped");
+    assert_eq!(json_ids(&env, &d, &["ls"]), vec!["other"]);
+    assert_eq!(json_ids(&env, &d, &["ready"]), vec!["other"], "a dropped item blocks nothing");
+    let mut gone = json_ids(&env, &d, &["ls", "--archive", "--status", "dropped"]);
+    gone.sort();
+    assert_eq!(gone, vec!["know", "open", "plan", "ready"], "with what lies below");
+
+    env.cake_ok(&d, &["archive", "--back", "plan"]);
+    assert!(!items.join("archive").exists());
+    assert!(read_item(&d, "ready").contains("status: review\n") && read_item(&d, "open").contains("status: task\n"));
+    assert_eq!(json_ids(&env, &d, &["ls", "--paused"]), vec!["open"]);
+
+    // reopened or made a note: only the item itself
+    env.cake_ok(&d, &["drop", "plan"]);
+    env.cake_ok(&d, &["do", "open"]);
+    assert!(items.join("plan/open.md").is_file() && items.join("archive/plan/ready.md").is_file(), "with the plan above it");
+    env.cake_ok(&d, &["drop", "other"]);
+    env.cake_ok(&d, &["note", "other"]);
+    assert!(items.join("other.md").is_file() && !read_item(&d, "other").contains("closed:"));
+}
+
+#[test]
+fn stats_count_the_time_of_dropped_items() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let now = chrono_now();
+    env.cake_ok(&d, &["add", "x", "--task", "-m", "# x"]);
+    let file = d.join(".cake/items/x.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replacen("owner:", &format!("time:\n  jul:\n    - {}/{}\nowner:", now.0, now.1), 1)).unwrap();
+    env.cake_ok(&d, &["drop", "x"]);
+    let out = env.cake_env(&d, &["stats", "--period", "year", "--json"], &[("CAKE_AUTHOR", "jul")]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["stores"][0]["stats"]["you"].as_i64().or(v["stores"][0]["stats"]["numbers"]["you"].as_i64()), Some(60), "{}", v);
+}
+
+/// a minute that ended two seconds ago
+fn chrono_now() -> (String, String) {
+    let end = chrono::Local::now() - chrono::Duration::seconds(2);
+    let f = |t: chrono::DateTime<chrono::Local>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    (f(end - chrono::Duration::seconds(60)), f(end))
+}
+
+#[test]
+fn give_hands_an_item_over_and_stops_your_timers() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let (jul, ai) = ([("CAKE_AUTHOR", "jul")], [("CAKE_AUTHOR", "jul"), ("AI_AGENT", "claude-code")]);
+    for (e, args) in [(&jul[..], &["add", "x", "--task", "-m", "# x"][..]), (&jul, &["start", "x"]), (&ai, &["start", "x"]), (&jul, &["give", "x", "anna"])] {
+        let out = env.cake_env(&d, args, e);
+        assert!(out.status.success(), "{:?}: {}", args, stderr(&out));
+    }
+    let x = read_item(&d, "x");
+    assert!(x.contains("owner: anna\n") && x.contains("assignee: anna\n") && !x.contains("/\n"), "{}", x);
+    assert!(env.cake_err(&d, &["give", "x"]).contains("give needs 2 arguments"));
+}
+
+#[test]
+fn the_flow_of_a_store_leaves_states_out() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let ai = [("AI_AGENT", "claude-code")];
+    std::fs::write(d.join(".cake/config.hjson"), "{ flow: { people: [\"task\", \"done\"] } }").unwrap();
+    let status = |id: &str, s: &str| assert!(read_item(&d, id).contains(&format!("status: {}\n", s)), "{}", read_item(&d, id));
+    let agent = |args: &[&str]| assert!(env.cake_env(&d, args, &ai).status.success(), "{:?}", args);
+
+    // people: no inbox, no review
+    env.cake_ok(&d, &["add", "a", "-m", "# a"]);
+    status("a", "task");
+    assert!(read_item(&d, "a").contains("owner: "));
+    env.cake_ok(&d, &["review", "a"]);
+    status("a", "done");
+    // agents as ever
+    agent(&["add", "b", "-m", "# b"]);
+    status("b", "inbox");
+    agent(&["review", "b"]);
+    status("b", "review");
+
+    // plans: done with the last part, review when an agent worked on one
+    for (top, plan, part) in [("t1", "p1", "c1"), ("t2", "p2", "c2")] {
+        env.cake_ok(&d, &["add", top, "-m", "# top"]);
+        env.cake_ok(&d, &["add", plan, "-p", top, "-m", "# plan"]);
+        env.cake_ok(&d, &["add", part, "-p", plan, "-m", "# part"]);
+    }
+    env.cake_ok(&d, &["done", "c1"]);
+    status("p1", "done");
+    status("t1", "done");
+    agent(&["start", "c2"]);
+    env.cake_ok(&d, &["done", "c2"]);
+    status("p2", "review");
+    status("t2", "task");
+
+    for (flow, error) in [("{ people: [\"task\"] }", "'done' cannot be left out"), ("{ agents: [\"task\", \"doing\", \"done\"] }", "unknown state 'doing'")] {
+        std::fs::write(d.join(".cake/config.hjson"), format!("{{ flow: {} }}", flow)).unwrap();
+        assert!(env.cake_err(&d, &["add", "-m", "# x"]).contains(error));
+    }
 }
 
 #[test]
