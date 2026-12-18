@@ -9,6 +9,7 @@ sessions: [69b1d969-f2c3-4f41-b58d-a996441f99e2, 81954e9f-9185-4d55-a366-5581de2
 assignee: sevenuz
 owner: sevenuz
 prio: 3
+estimate: 30m
 ---
 # Merge driver for sync conflicts
 
