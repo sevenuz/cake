@@ -37,3 +37,6 @@ flow: {
 Done when: the proposal is confirmed; then tasks to build it.
 
 Not: freely named states as in Emacs Org mode: ready, timer, score, review brake and form modules depend on what a state means, and agents could not rely on the skill. A tag such as `waiting` covers own labels.
+
+## Log
+- 2026-12-18 comment (claude-code): agreed in chat 2026-12-18: the status doing goes, running and paused come from the tracked time; stores migrate once, together with the flow setting. Dropped is still being discussed: cake drop archives at once, stats count the archive, agents no longer revert commits of dropped items.
