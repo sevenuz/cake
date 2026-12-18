@@ -15,34 +15,24 @@ time:
 ---
 # Merge driver for sync conflicts
 
-Context: two people who change the same item between syncs often get a git conflict, also when the changes have nothing to do with each other. Checked 2026-12-18 with two clones: a tag against a close, and two comments on one item, both stop the sync with conflict markers.
+Context: two people who changed the same item between syncs often got a git conflict, also when the changes had nothing to do with each other.
 
-Why: normal teamwork breaks `cake sync`, and markers in the header make the item unreadable for cake until someone repairs it by hand.
+Why: normal teamwork broke `cake sync`, and markers in the header made the item unreadable for cake.
 
-Change (proposal, open points below): cake merges item files itself. `cake sync` calls `git merge` with `-c merge.cake.driver=…` (its own binary, a hidden subcommand `cake merge-driver BASE OURS THEIRS`) and `-c core.attributesFile=…` (item files use that driver). Nothing is written to the store or the git config, so nobody has to set anything up beyond a current cake. Checked with git 2.56: works, also when one side moved the file.
+Change: `cake sync` merges item files itself. It names its own hidden subcommand `merge-driver` as git's merge driver on the command line of that one merge, so nobody sets anything up beyond a current cake.
 
 Header, per field (a field only one side changed takes that side):
 
-- `tags`, `blocked_by`, `commits`, `sessions`: adds and removes of both sides apply.
-- `status` and `closed` together: closed wins over open; both closed: the later one; both open: the one further along (inbox, task, doing, review). A closed item has no running timer.
-- `time`: union by start; the same start stopped on one side: stopped. At most one running interval, always last (the parser requires it).
-- numbers in free fields (tokens): the increases of both sides are added. Free lists: like `tags`.
-- other fields (`assignee`, `owner`, `due`, `deadline`, `prio`, `estimate`, `parent`, free text), changed differently: the side that syncs second wins, and sync prints the value it replaced.
-- `id`, `created`, `by`: never change.
+- `tags`, `blocked_by`, `commits`, `sessions`, free lists: adds and removes of both sides apply.
+- `status`: closed wins over open, the later close over the earlier, else the one further along.
+- `time`: both sides are kept. At most one timer runs: with two, the one started first stays and sync says so.
+- numbers in free fields (tokens): the increases of both sides are added.
+- other fields changed on both sides: the side that syncs second wins, sync prints the value it did not keep.
 
-Body:
+Body: new entries under `## Log` of both sides stay, by date. Text above is merged by lines.
 
-- below `## Log`: entries of both sides are kept, new ones sorted by date. If a side edited old entries, the normal text merge is used.
-- above `## Log`: `git merge-file`. Only an overlap there leaves markers, in the body only, so the header stays readable. The error names the item and the next step.
+Still a conflict: both changed the same lines above the log, edited old log entries in an overlapping way, created two items with the same id, or moved one item under two parents.
 
-Edge cases:
+Removed on one side and changed on the other: the changed item stays, sync says so.
 
-- removed on one side, changed on the other (git does not call the driver): the changed item stays, sync says so.
-- two different items created with the same id (no base, different `created`): a conflict, never blended.
-- moved under two different parents: a conflict at first; solve it only if it happens.
-- a file that does not parse: the normal text merge.
-- someone with an older cake, or a plain `git merge`: text merge as today, no damage.
-
-Done when: the two-clone scenarios in tests/sync.rs (tag/done, comment/comment, time/time, remove/tag, done/start) sync without a conflict, an overlapping body edit still conflicts, and each field rule has a unit test.
-
-Not: driver setup in `cake init` or a committed `.gitattributes` (every clone would need a step); automatic resolution of overlapping body text (loses someone's words); rebase (rewrites history).
+Not: setup in `cake init` or a committed `.gitattributes`; automatic resolution of overlapping text; rebase.
