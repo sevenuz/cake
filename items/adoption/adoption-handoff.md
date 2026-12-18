@@ -8,7 +8,7 @@ sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e
 ---
 # Adoption and collaboration: handoff
 
-State (2026-12-19): cake is being made ready for several people in one store. Rule 2 is built and accepted (rule-parts): a task stays open while a task in it is open. Waiting for the user's review: [[rules-alias]] (fewer default aliases, `cake rules` lists only rules, the session-start hook names them). The live cake is built from 81b8793, all tests passed.
+State (2026-12-19): cake is being made ready for several people in one store. Rule 2 is built and accepted (rule-parts): a task stays open while a task in it is open. Waiting for the user's review: [[rules-alias]], [[review-limit]] (off by default, own config or store config), [[hook-linked]] (session-start hook in linked dirs). The live cake is built from 248517c, all tests passed.
 
 Next: discuss [[rule-owner]] with the user, then build it after their go. Then [[note-due]], [[no-goal-tag]], ls-find and short-help, quickstart last. The design with all edge cases is [[six-rules]].
 
@@ -25,8 +25,7 @@ Open questions:
 - `cake review` refuses while a task in it is still to do. The agent added this without asking. Keep it?
 - The README example labels two tasks "a goal" and "a subgoal". Remove the labels?
 - New dates for `osdi` and `xurkat`?
-- Review limit off by default, set per store or in the user's own config? Proposed by the user on 2026-12-19, not decided.
-- The session-start hook says nothing in a dir that is only linked to a store (like gkfs_hybrid). Extend it?
+- Plan dates without a review limit: all agent tasks start at once. Proposed on 2026-12-19: take from past timers how many agents run at once, how far estimates are off and how many hours per day are worked. Not decided.
 - `cake note <id>` on a task with open tasks says nothing. The agent would leave it so.
 - The skill tells agents to list what is new with `-A`: about 100 rows, nearly all closed items. Shorten?
 
