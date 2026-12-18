@@ -18,12 +18,12 @@ Why: often it is not clear yet whether an idea is a note or becomes a task.
 
 Decided (user, 2026-12-18):
 
-- A note with a due date comes back to the inbox on that day. A goal does not, its date is a target. What makes a note a goal is being discussed (tag, or tasks below it).
+- A note with a due date comes back to the inbox on that day. There is no exception for goals: what can be finished is a task, see [[six-rules]]. Goal notes with a date (`osdi`, `xurkat` in phd) must be tasks first.
 - The form gets the key L in the inbox: asks for a date, makes the item a note with it.
 - Sorting it again (task, note, drop, L) removes the old date.
 - The inbox stays shared by everyone in the store; the form shows who added an item when it was not you.
 - Plain `cake add` keeps creating inbox items, also with an assignee, priority or date.
 
-Done when: a note due today is in the form's inbox and in `cake inbox`, a goal is not; tests for L and for sorting it again.
+Done when: a note due today is in the form's inbox and in `cake inbox`; tests for L and for sorting it again.
 
 Not: a field and a command of its own for later; an inbox per person; old notes coming back without a date.
