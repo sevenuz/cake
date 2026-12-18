@@ -1,6 +1,6 @@
 ---
 id: simple-flow
-status: task
+status: doing
 tags: [idea, collab]
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:32+01:00
@@ -9,6 +9,9 @@ sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb, 3486ed8a-03dc-4296-9221-40e3c64
 assignee: sevenuz
 owner: sevenuz
 prio: 6
+time:
+  sevenuz/claude-code:
+    - 2026-12-18T22:14:29+01:00/
 ---
 # Flow per store: which states people and agents use
 
