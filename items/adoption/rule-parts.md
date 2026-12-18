@@ -25,4 +25,5 @@ Change: refuse closing with open parts, look through notes, ignore inbox items, 
 Done when: tests cover each edge case listed in the design, and `docs/states.md` and the skill describe it.
 
 ## Log
-- 2026-12-19 changed: closing a task with open parts fails and names them, at any depth and through notes; a parent no longer finishes by itself but is ready again; a new open part opens a closed parent, also after a sync; unassigned parents leave the form's inbox until their parts are closed. cake review also refuses while a part is still to do (not in the design). Try: cake done adoption-sized plan with an open part
+- 2026-12-19 changed: closing a task with open parts fails and names them, at any depth and through notes; a parent no longer finishes by itself but is ready again; a new open part opens a closed parent, also after a sync; unassigned parents leave the form's inbox until their parts are closed. cake review also refuses while a part is still to do (not in the design). try: cake done <id> on a task with an open part
+
