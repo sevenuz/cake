@@ -15,6 +15,10 @@ time:
   sevenuz/claude-code:
     - 2026-12-18T20:38:38+01:00/2026-12-18T20:42:06+01:00
     - 2026-12-18T20:44:53+01:00/2026-12-18T20:44:53+01:00
+tokens_in: 10
+tokens_out: 16850
+tokens_cache_read: 1178779
+tokens_cache_write: 42841
 ---
 # Tracked time per participant
 
