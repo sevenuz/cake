@@ -8,6 +8,7 @@ by: sevenuz
 sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: ai
 owner: sevenuz
+prio: 3
 ---
 if i run cake in a random directory, it opens the dashboard with 'this store' instead of global store
 
