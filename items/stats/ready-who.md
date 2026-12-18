@@ -1,6 +1,6 @@
 ---
 id: ready-who
-status: task
+status: doing
 tags: [collab]
 parent: "[[stats]]"
 created: 2026-12-18T21:50:52+01:00
@@ -9,6 +9,9 @@ sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: claude-code
 owner: sevenuz
 prio: 10
+time:
+  sevenuz/claude-code:
+    - 2026-12-18T21:50:52+01:00/
 ---
 # Ready list per person: own, own agents and open tasks
 
