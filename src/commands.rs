@@ -85,7 +85,7 @@ pub fn add(config: &Config, store: &mut Store, content: Option<String>, options:
     } else if options.note {
         None
     } else {
-        Some(Config::store(&root)?.flow.first(config.agent().is_some()))
+        Some(Status::Inbox)
     };
     if let Some(st) = status {
         item.set_status(st);
@@ -532,6 +532,24 @@ pub fn set_status(
         item.add_commits(commits);
     }
     say!("{} {}.", ids.len(), status.as_str());
+    Ok(Report::Items(ids))
+}
+
+/// finished work: to its owner for review, done when the owner did it alone
+pub fn review(config: &Config, store: &mut Store, selector: Selector, note: Option<String>, commits: &[String]) -> Result<Report, Box<dyn Error>> {
+    let ids = select(store, &selector)?;
+    let user = config.user(store.root());
+    let (own, others): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| {
+        config.agent().is_none() && store.get_item(id).is_some_and(|i| i.is_open_to(&user)) && store.finished(id) == Status::Done
+    });
+    let of = |ids: Vec<String>| Selector { ids, ..Default::default() };
+    if !others.is_empty() {
+        set_status(store, of(others), Status::Review, note.clone(), commits)?;
+    }
+    if !own.is_empty() {
+        set_status(store, of(own), Status::Done, note, commits)?;
+        say!("Your own work needs no review.");
+    }
     Ok(Report::Items(ids))
 }
 

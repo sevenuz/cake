@@ -140,12 +140,12 @@ No depth limit; nest by meaning.
 - **Dropped** = closed without being done, in the archive (`cake drop <id> -m
   "why"`, everything below goes along; `cake archive --back <id>` restores).
   Commits of dropped items stay unless the user asks for a revert.
-- **A store's `flow`** may leave out inbox or review: `cake review` then
-  closes the item. Use the same commands.
+- **Review is for others' work:** your `cake review` always goes to the
+  owner; what the owner did alone is done right away.
 
 - **Ready** = task without open blockers and without open work
-  children. A parent waits for its children and goes to `review` by itself
-  when all are closed.
+  children. A parent waits for its children; when the last one is closed it
+  goes to `review` by itself, or is done if its owner did everything.
 - **Questions are tasks:** assigned to the user, blocking your task, options
   in the body. The user's answer closes it ("answer: …" appended).
 - **Comments** (the user's change requests, remarks) are appended to the

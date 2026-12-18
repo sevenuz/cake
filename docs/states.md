@@ -7,7 +7,7 @@ Every item is in one of five states:
 | `inbox` | new, not sorted yet | `cake add` |
 | note (no status) | knowledge, an idea, a goal, a rule; nothing to do | `cake add --note`, `cake note <id>` |
 | `task` | to do or in progress | `cake add --task`, `cake do <id>`, `cake start <id>` |
-| `review` | finished, the owner checks it | `cake review <id>` |
+| `review` | finished by someone other than the owner, who checks it | `cake review <id>` |
 | `done` | finished and accepted | `cake done <id>` |
 
 ```
@@ -26,7 +26,7 @@ There is no state for work in progress. It follows from the timer: a task is **r
 
 ## The usual ways through
 
-**You do it yourself.** The timer is optional.
+**You do it yourself.** The timer is optional. Your own work needs no review: `cake review` closes it too.
 
 ```sh
 cake add tax --task -m "# Tax return"
@@ -59,7 +59,7 @@ cake edit parser --assignee anna    # anna does it, you still check it
 cake give parser anna               # anna's from now on, also for checking
 ```
 
-**A bigger task has parts.** Add them with `-p <id>`. The parts are worked on, the parent waits. When all of them are closed, the parent goes to `review` by itself.
+**A bigger task has parts.** Add them with `-p <id>`. The parts are worked on, the parent waits. When all of them are closed, the parent is finished by itself: `done` if you did it all, `review` if someone else worked on it.
 
 **It won't be done.** `cake drop parser -m "the library does it now"`
 
@@ -133,16 +133,3 @@ time:
 - the age.
 
 The priority is a number, and a higher number comes first: `--prio 3` comes before `--prio 1`, and any number works. A child without its own priority takes the nearest parent's. Each step is worth `score.per_prio` points (default 10).
-
-## A shorter flow
-
-A store can leave out `inbox` and `review`, separately for people and agents, in its config (`cake config --store`):
-
-```hjson
-flow: {
-  people: ["task", "done"]
-  agents: ["inbox", "task", "review", "done"]
-}
-```
-
-Without `inbox`, new items are tasks right away. Without `review`, `cake review` closes the item. A plan whose children are all closed goes to review if an agent tracked time in it, else it follows the flow for people. `task` and `done` cannot be left out.

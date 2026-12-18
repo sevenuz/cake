@@ -306,8 +306,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
                 }
                 Some(Status::Dropped) => commands::archive_items(store, selector, message, &commits, false)?,
                 Some(Status::Review) => {
-                    let finished = Config::store(root)?.flow.finished(config.agent().is_some());
-                    commands::set_status(store, selector, finished, message, &commits)?
+                    commands::review(config, store, selector, message, &commits)?
                 }
                 Some(st) => commands::set_status(store, selector, st, message, &commits)?,
             }

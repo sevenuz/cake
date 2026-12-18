@@ -254,18 +254,21 @@ impl Store {
             })
     }
 
-    /// did an agent work on or below `id`
-    fn by_agents(&self, id: &str) -> bool {
-        let agents = |i: &Item| i.workers().any(|w| w.contains('/'));
-        self.items.get(id).is_some_and(agents) || self.descendants(id).into_iter().any(agents)
+    /// what `id` is once finished: review when someone other than its owner
+    /// worked on or below it (an agent, another person), else done
+    pub fn finished(&self, id: &str) -> Status {
+        let Some(item) = self.items.get(id) else { return Status::Done };
+        let owner = item.owner();
+        let others = |i: &Item| i.workers().map(Some).chain([i.assignee().map(String::as_str)]).flatten().any(|w| owner.is_some_and(|o| o != w));
+        if others(item) || self.descendants(id).into_iter().any(others) { Status::Review } else { Status::Done }
     }
 
-    /// tasks whose work children are all closed go to review by themselves,
-    /// or are done where the flow has no review
-    pub fn settle(&mut self, flow: &crate::config::Flow) -> Vec<String> {
+    /// tasks whose work children are all closed are finished by
+    /// themselves
+    pub fn settle(&mut self) -> Vec<String> {
         let mut settled = vec![];
         loop {
-            let ids = self.settle_once(flow);
+            let ids = self.settle_once();
             // a done one may be the last part of the next
             if ids.is_empty() {
                 return settled;
@@ -274,19 +277,21 @@ impl Store {
         }
     }
 
-    fn settle_once(&mut self, flow: &crate::config::Flow) -> Vec<String> {
+    fn settle_once(&mut self) -> Vec<String> {
         let ids: Vec<String> = self
             .items
             .values()
             .filter(|i| i.status() == Some(Status::Task))
             .filter(|i| {
                 let work = self.work_children(i.id());
-                !work.is_empty() && work.iter().all(|c| !c.is_open())
+                // a part closed just now: a parent opened again stays open
+                let now = i.children().iter().any(|c| self.dirty.contains(c));
+                now && !work.is_empty() && work.iter().all(|c| !c.is_open())
             })
             .map(|i| i.id().to_owned())
             .collect();
         for id in &ids {
-            let status = flow.finished(self.by_agents(id));
+            let status = self.finished(id);
             self.get_item_mut(id).unwrap().set_status(status);
         }
         ids
