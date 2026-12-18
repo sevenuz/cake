@@ -1,10 +1,11 @@
 ---
 id: ls-find
 status: task
+tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:31+01:00
 by: claude-code
-sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
+sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: sevenuz
 owner: sevenuz
 ---

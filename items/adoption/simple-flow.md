@@ -1,7 +1,7 @@
 ---
 id: simple-flow
 status: task
-tags: [idea]
+tags: [idea, collab]
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:32+01:00
 by: claude-code
