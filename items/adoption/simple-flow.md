@@ -1,6 +1,6 @@
 ---
 id: simple-flow
-status: review
+status: task
 tags: [idea, collab]
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:32+01:00
@@ -13,6 +13,7 @@ prio: 6
 time:
   sevenuz/claude-code:
     - 2026-12-18T22:14:29+01:00/2026-12-18T22:22:56+01:00
+    - 2026-12-18T22:37:36+01:00/
 tokens_in: 26
 tokens_out: 25462
 tokens_cache_read: 3665049
