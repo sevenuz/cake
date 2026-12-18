@@ -13,6 +13,10 @@ prio: 10
 time:
   sevenuz/claude-code:
     - 2026-12-18T21:50:52+01:00/2026-12-18T21:53:36+01:00
+tokens_in: 6
+tokens_out: 8705
+tokens_cache_read: 297825
+tokens_cache_write: 20400
 ---
 # Ready list per person: own, own agents and open tasks
 
