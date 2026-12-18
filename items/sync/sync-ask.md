@@ -1,6 +1,6 @@
 ---
 id: sync-ask
-status: task
+status: doing
 tags: [collab]
 parent: "[[sync]]"
 created: 2026-12-18T20:28:18+01:00
@@ -10,6 +10,9 @@ assignee: ai
 owner: sevenuz
 prio: 9
 estimate: 45m
+time:
+  sevenuz/claude-code:
+    - 2026-12-18T22:02:20+01:00/
 ---
 # Ask on a text conflict during sync
 
