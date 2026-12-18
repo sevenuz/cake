@@ -59,12 +59,11 @@ cake edit parser --assignee anna    # anna does it, you still check it
 cake give parser anna               # anna's from now on, also for checking
 ```
 
-**A bigger task contains tasks.** Add them with `-p <id>`. While one of them is open, the parent waits: `cake done` refuses to close it and names the open tasks. When all of them are closed, the parent is ready again and you close it yourself.
+**A task that contains tasks is a plan.** Add them with `-p <id>`. It stays open while a task in it is open, also one inside a note. After that it is ready again and you close it.
 
-- Every task below it counts, at any depth, also inside a note. Notes and inbox items don't.
-- `cake done plan step` closes both at once. `cake review` works once no task in it is left to do; those in `review` may be checked together with their parent.
-- A new or reopened task in a closed one opens that one again, also when it comes in with `cake sync`. cake says so.
-- `cake drop` takes the whole tree, open tasks included.
+- `cake done plan step` closes both at once.
+- `cake review` needs every task in it in `review` or closed.
+- A new open task in a closed plan opens the plan again, also after `cake sync`.
 
 **It won't be done.** `cake drop parser -m "the library does it now"`
 

@@ -522,7 +522,7 @@ fn check_open_tasks(store: &Store, id: &str, status: Status) -> Result<(), Box<d
     if open.is_empty() {
         return Ok(());
     }
-    Err(error::invalid(format!("{} has open tasks: {}. Close or drop them first.", id, open.join(", "))))
+    Err(error::invalid(format!("{} cannot be closed, tasks in it are open: {}", id, open.join(", "))))
 }
 
 pub fn set_status(

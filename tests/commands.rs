@@ -725,7 +725,7 @@ fn a_task_stays_open_while_a_task_in_it_is_open() {
     env.cake_ok(&d, &["add", "step", "--task", "-p", "doc", "-m", "# step"]);
     assert_eq!(ready(), vec!["step"]);
     for args in [["done", "plan"], ["review", "plan"]] {
-        assert!(env.cake_err(&d, &args).contains("plan has open tasks: step."));
+        assert!(env.cake_err(&d, &args).contains("plan cannot be closed, tasks in it are open: step"));
     }
     status("plan", "task");
 
