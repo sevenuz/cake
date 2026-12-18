@@ -104,7 +104,7 @@ No depth limit; nest by meaning.
   finished only when the child is. What touches several parents gets a
   `[[id]]` link or `--blocked-by`, not a place in the tree.
 - Goals are notes tagged `goal` and may nest (`phd` › `gekkofs` ›
-  `gekkofs-paper`); rules and goals apply down the tree.
+  `gekkofs-paper`); rules apply down the tree.
 - Tasks split as deep as needed; a task with tasks in it is a plan: work
   those first, then finish the plan itself.
 - Docs go under their plan. A big design: the `doc` note holds a short
@@ -167,9 +167,9 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
 
 1. `cake sync --json` (only in a routine or when asked).
 2. Read rules: `cake rules <id> --json` before working on an item (the
-   rule and goal notes on its way up), `cake rules --json` for the whole
-   store. They override defaults here. (`-t rule,goal` means both tags,
-   `-t rule/goal` either.)
+   notes tagged `rule` at the top level and on its way up). Without an id:
+   the rules for the goal this dir is linked to, else the top-level ones.
+   They override defaults here.
 3. Answers and comments: `cake ls --new-for <you> -A --json` lists what
    someone else changed since your last change; `cake show <id> --diff
    --json` shows exactly what. A new `comment (…)` line in `## Log` is a
@@ -194,7 +194,7 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
      own, ask "Merge <a> into <b>?" (a: merge, b: keep both, c: drop one);
    - ready tasks without `Why`/`Done when` that are not yours to plan
      (old ideas, vague dumps): ask "Plan or park <id>?" (park = `cake
-     note`, `cake do` brings it back);
+     note`, `cake task` brings it back);
    - a parent that only collects leftovers (many done children, few open):
      propose a small `<topic>-polish` task for the rest so it can close;
    - open tasks of a plan that build on each other without `blocked_by`
@@ -225,7 +225,8 @@ record. Nothing is asked or answered twice.
 
 - **Session start:** a session-start hook may hand you a brief of the
   store (running, paused, questions, review, ready, inbox): show it as is, at most 5
-  lines, at the top of your first answer. Read the handoff of the goal you work in
+  lines, at the top of your first answer. It may also name the rules by title:
+  read them with `cake rules --json` before working. Read the handoff of the goal you work in
   (`<goal>-handoff` and its children) and `cake rules <goal> --json`;
   bring up `discuss` items first.
 - **Session end** (the user leaves, or a big topic is done): rewrite that
@@ -271,10 +272,10 @@ cake ls --json [selectors]              # tree: matches with children; -l adds b
 cake ready --json                       # = ls --ready: ready tasks (agents: yours and ai)
 cake show <id> --json                   # one item with body
 cake show <id> --diff [WHO|DATE] --json # + "diff": git diff since WHO's last change (default: you) or DATE
-cake rules [<id>] --json                # alias: rule and goal notes that apply to it
+cake rules [<id>] --json                # alias: rules that apply to it; no id: to this dir
 cake add [ID] --json [--task|--note] [-p ID] [--assignee WHO] [-t TAGS] [--blocked-by IDS] [--prio N] [--due D] [--deadline D] [--est 2h] -m TEXT
 cake set <status> <ids> [-m TEXT] [--commit H1,H2] --json   # inbox note task review done; -m appends
-# aliases: done, do (task), note, review: `cake review <id> -m "changed …"`
+# aliases: done, task, reopen (task), note, review: `cake review <id> -m "changed …"`
 cake edit <ids> --json [-m BODY] [--prio N] [--due D] [--deadline D] [--est 2h|-] [--commit H1,H2] [--assignee WHO] [--owner WHO]
           [--tag a,~b] [--blocked-by x,~y] [--parent ID|-] [--comment TEXT]
           [--set key=value] [--add key=value] [--unset key]   # free header fields

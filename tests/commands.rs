@@ -103,7 +103,7 @@ fn add_with_all_fields_and_body_from_stdin() {
     env.cake_ok(&d, &["add", "n", "-m", "# a note"]);
     assert!(read_item(&d, "n").contains("status: inbox\n"), "default is the inbox");
 
-    env.cake_ok(&d, &["todo", "n"]);
+    env.cake_ok(&d, &["task", "n"]);
     assert!(read_item(&d, "n").contains("status: task\n"), "sorted as a task");
     env.cake_ok(&d, &["note", "n"]);
     assert!(!read_item(&d, "n").contains("status:"), "a note has no status");
@@ -489,7 +489,7 @@ fn workflow_v2_inbox_task_question_review_and_parent() {
     let ids = |args: &[&str]| json_ids(&env, &d, args);
     env.cake_ok(&d, &["add", "sync", "-m", "# Sync errors unclear"]);
     assert_eq!(ids(&["ls", "--status", "inbox"]), vec!["sync"]);
-    env.cake_ok(&d, &["do", "sync"]);
+    env.cake_ok(&d, &["task", "sync"]);
     env.cake_ok(&d, &["edit", "sync", "--assignee", "ai"]);
     let item = read_item(&d, "sync");
     assert!(item.contains("status: task\n") && item.contains("assignee: ai\n") && item.contains("owner: "), "{}", item);
@@ -637,7 +637,7 @@ fn drop_archives_a_subtree_and_back_restores_it() {
 
     // reopened or made a note: only the item itself
     env.cake_ok(&d, &["drop", "plan"]);
-    env.cake_ok(&d, &["do", "open"]);
+    env.cake_ok(&d, &["reopen", "open"]);
     assert!(items.join("plan/open.md").is_file() && items.join("archive/plan/ready.md").is_file(), "with the plan above it");
     env.cake_ok(&d, &["drop", "other"]);
     env.cake_ok(&d, &["note", "other"]);
@@ -745,7 +745,7 @@ fn a_task_stays_open_while_a_task_in_it_is_open() {
         status("plan", "done");
     };
     reopens(&["reopen", "step"], "step");
-    reopens(&["do", "idea"], "idea");
+    reopens(&["task", "idea"], "idea");
     reopens(&["add", "new", "--task", "-p", "doc", "-m", "# new"], "new");
     env.cake_ok(&d, &["add", "box", "--note", "-m", "# box"]);
     env.cake_ok(&d, &["add", "deep", "--task", "-p", "box", "-m", "# deep"]);
@@ -953,7 +953,9 @@ fn aliases_from_defaults_user_and_store_config() {
             .filter(|id| out.lines().any(|l| l.split_whitespace().any(|w| w == *id)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(ids(&["check"]), vec!["r"]);
+    for gone in ["check", "do", "todo"] {
+        assert!(env.cake_err(&d, &[gone, "r"]).contains("unrecognized subcommand"), "{}", gone);
+    }
     assert_eq!(ids(&["inbox"]), vec!["c"], "i is a note");
 
     let user = env.path("config/cake/config.hjson");
@@ -1100,9 +1102,9 @@ fn id_prefixes_work_everywhere_and_ls_shows_short_ids() {
     assert!(read_item(&d, "kmnpqr").contains("blocked_by: [\"[[abxyzq]]\"]"));
     assert!(env.cake_ok(&d, &["show", "km"]).starts_with("*kmnpqr*"));
 
-    let err = env.cake_err(&d, &["todo", "ab"]);
+    let err = env.cake_err(&d, &["task", "ab"]);
     assert!(err.contains("ab matches abcdef, abxyzq"), "{}", err);
-    let out = env.cake(&d, &["todo", "ab", "--json"]);
+    let out = env.cake(&d, &["task", "ab", "--json"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("\"ambiguous_id\""));
 }
 
@@ -1249,7 +1251,7 @@ fn commits_attach_on_review_and_edit() {
 }
 
 #[test]
-fn rules_lists_the_rule_and_goal_notes_on_the_way_up() {
+fn rules_lists_the_rules_on_the_way_up() {
     let env = Env::new();
     let d = env.plain_store();
     env.cake_ok(&d, &["add", "all", "--note", "-t", "rule", "-m", "# no new dependencies"]);
@@ -1262,16 +1264,23 @@ fn rules_lists_the_rule_and_goal_notes_on_the_way_up() {
     // a top-level goal, elsewhere sits off the path
     let mut ids = json_ids(&env, &d, &["rules", "fix"]);
     ids.sort();
-    assert_eq!(ids, ["all", "cite", "other", "paper"]);
+    assert_eq!(ids, ["all", "cite"], "no goals");
     let mut ids = json_ids(&env, &d, &["ls", "-t", "rule/goal", "--along", "fix"]);
     ids.sort();
     assert_eq!(ids, ["all", "cite", "other", "paper"], "matches only, no children");
     assert_eq!(json_ids(&env, &d, &["ls", "-t", "rule/goal", "-p", "other"]), ["elsewhere"], "either tag");
-    let mut ids = json_ids(&env, &d, &["rules"]);
-    ids.sort();
-    assert_eq!(ids, ["all", "other", "paper"], "without an id: the top level");
+    assert_eq!(json_ids(&env, &d, &["rules"]), ["all"], "without an id: the top level");
     assert!(env.cake_ok(&d, &["rules", "fi"]).contains("cite every system"), "a prefix, plain text");
     assert!(env.cake_err(&d, &["rules", "nope"]).contains("nope"));
+
+    // a dir linked to a goal: without an id the rules for that goal
+    let dir = env.path("paper-repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    env.cake_ok(&dir, &["--store", d.to_str().unwrap(), "init", "--parent", "paper"]);
+    let mut ids = json_ids(&env, &dir, &["rules"]);
+    ids.sort();
+    assert_eq!(ids, ["all", "cite"]);
+    assert_eq!(json_ids(&env, &dir, &["rules", "--wide"]), ["all"], "the top level");
 }
 
 #[test]

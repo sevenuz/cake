@@ -219,16 +219,13 @@ impl Config {
     pub fn aliases(&self, store: &std::path::Path) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
         let mut aliases: BTreeMap<String, String> = [
             ("inbox", "ls --status inbox"),
-            ("check", "ls --status review"),
             ("ready", "ls --ready"),
-            // the rule and goal notes that apply to an item: rules [ID]
-            ("rules", "ls -l --status note -t rule/goal --along"),
+            // the rules that apply to an item: rules [ID]
+            ("rules", "ls -l --status note -t rule --along"),
             ("done", "set done"),
             ("drop", "archive $1"),
             ("give", "edit $1 --assignee $2 --owner $2"),
-            ("do", "set task"),
             ("task", "set task"),
-            ("todo", "set task"),
             ("reopen", "set task"),
             ("note", "set note"),
             ("review", "set review"),

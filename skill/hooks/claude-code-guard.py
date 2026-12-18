@@ -3,7 +3,8 @@
 
 - SessionStart: in a dir with a cake store (a .cake dir here or above),
   tells the agent to load the cake skill first and hands it a brief of
-  the store (running, paused, questions, review, ready, inbox) to show the user.
+  the store (running, paused, questions, review, ready, inbox) to show the
+  user, and the titles of the rules that apply here.
 - PreToolUse on Edit|Write|NotebookEdit: refuses changes to files inside a
   .cake dir; items change only through the cake CLI.
 
@@ -50,6 +51,11 @@ def brief(cwd):
     return "\n".join(lines)
 
 
+def rules(cwd):
+    """the titles of the rules that apply in cwd, one per line"""
+    return "\n".join(f"- {i['title']}" for i in cake(cwd, "rules", "--fields", "title"))
+
+
 def store_above(cwd):
     """the nearest .cake dir at or above cwd, else None"""
     d = Path(cwd).resolve()
@@ -85,6 +91,9 @@ def main():
             b = brief(cwd)
             if b:
                 text += "\n\nBrief of the store; show it to the user as is in your first answer:\n" + b
+            r = rules(cwd)
+            if r:
+                text += "\n\nRules that apply here, titles only; read them before working (cake rules --json):\n" + r
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}))
     elif event == "PreToolUse":
         tool = data.get("tool_input") or {}

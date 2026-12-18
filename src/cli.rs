@@ -63,8 +63,8 @@ pub struct SelectorArgs {
     pub(crate) tags: Option<String>,
 
     /// the top level, every item from the top down to ID and the direct
-    /// children of each (rules and goals that apply to ID); no ID: the top
-    /// level. Lists only the matches, without their children.
+    /// children of each (rules that apply to ID); no ID: the goal of a
+    /// linked dir, else the top level. Lists only the matches, without their children.
     #[arg(long, value_name = "ID", num_args = 0..=1, default_missing_value = "")]
     pub(crate) along: Option<String>,
 

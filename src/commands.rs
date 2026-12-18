@@ -795,6 +795,10 @@ pub struct ListOptions {
 }
 
 pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options: ListOptions, policy: &crate::agent::Policy) -> Result<Report, Box<dyn Error>> {
+    // --along without an id: in a linked dir its goal, else the top level
+    if selector.along.as_deref() == Some("") && !options.wide && !options.global {
+        selector.along = default_parent(store).or(selector.along);
+    }
     if let Some(a) = selector.along.as_ref().filter(|a| !a.is_empty() && store.get_item(a).is_none()) {
         return Err(error::coded("not_found", format!("{} is no item id.", a)));
     }
