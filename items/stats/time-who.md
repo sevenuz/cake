@@ -1,6 +1,6 @@
 ---
 id: time-who
-status: task
+status: doing
 tags: [collab]
 parent: "[[stats]]"
 created: 2026-12-18T20:38:37+01:00
@@ -10,6 +10,8 @@ assignee: claude-code
 owner: sevenuz
 prio: 9
 estimate: 1h
+time:
+  - 2026-12-18T20:38:38+01:00/
 ---
 # Tracked time per participant
 
