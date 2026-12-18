@@ -117,7 +117,16 @@ cake -g sync
 cake --store ~/git/work sync
 ```
 
-After a conflict, fix the item files and run `cake sync --continue`, or give up with `cake sync --abort`.
+When two people changed the same item, cake merges it:
+
+- tags, blockers, tracked time and token counts of both sides are kept, and so are the entries both added under `## Log`,
+- a closed status wins over an open one, else the one further along,
+- for a single value both changed, like a due date, the side that syncs second wins, and `cake sync` prints the value it did not keep,
+- an item removed on one side and changed on the other stays.
+
+This needs no setup in a clone, only a current cake.
+
+A conflict is left when both changed the same lines of the text above the log, or created different items with the same id. Edit the files it names, then run `cake sync --continue`, or give up with `cake sync --abort`.
 
 ## Old layouts
 

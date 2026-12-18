@@ -6,6 +6,8 @@ use std::{
 
 use crate::error;
 
+pub mod merge;
+
 #[cfg(test)]
 mod tests;
 
@@ -172,7 +174,7 @@ pub fn conflicted_files(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 fn conflict_error(dir: &Path) -> Box<dyn Error> {
     let files = conflicted_files(dir).unwrap_or_default();
     error::conflict(format!(
-        "merge conflict in: {}. Resolve them, then run `cake sync --continue` (or `--abort`).",
+        "merge conflict in: {}. Both sides changed the same lines: edit each file so that the right text stays, without the marker lines (<<<<<<<, =======, >>>>>>>), then run `cake sync --continue` (or `--abort`).",
         files.join(", ")
     ))
 }
@@ -198,7 +200,10 @@ fn sync_hint(step: &str, msg: &str) -> &'static str {
 
 /// one sync step: on failure the error names the step, git's message and a hint
 fn sync_step(dir: &Path, step: &str, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let out = run(dir, args)?;
+    step_result(step, run(dir, args)?)
+}
+
+fn step_result(step: &str, out: Output) -> Result<String, Box<dyn Error>> {
     if out.status.success() {
         return Ok(String::from_utf8(out.stdout)?.trim().to_string());
     }
@@ -208,8 +213,9 @@ fn sync_step(dir: &Path, step: &str, args: &[&str]) -> Result<String, Box<dyn Er
 }
 
 /// fetch, merge the upstream (no rebase) and push; leaves a conflicted merge
-/// in progress and returns an error listing the conflicted files
-pub fn sync(dir: &Path) -> Result<(), Box<dyn Error>> {
+/// in progress and returns an error listing the conflicted files.
+/// Returns what the merge decided between the two sides, for the user.
+pub fn sync(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     let remote = upstream_remote(dir)?
         .ok_or_else(|| error::not_published("store is local-only; run `cake sync --publish [remote]`"))?;
     if merge_in_progress(dir)? {
@@ -221,11 +227,21 @@ pub fn sync(dir: &Path) -> Result<(), Box<dyn Error>> {
         commit(dir, &[log], "cake session log")?;
     }
     sync_step(dir, "fetch", &["fetch", "-q", &remote])?;
-    if let Err(e) = sync_step(dir, "merge", &["merge", "-q", "--no-edit", "@{u}"]) {
-        return Err(if merge_in_progress(dir)? { conflict_error(dir) } else { e });
+    let out = merge::run_merge(dir)?;
+    let mut notes = merge::notes(&out);
+    if let Err(e) = step_result("merge", out) {
+        if !merge_in_progress(dir)? {
+            return Err(e);
+        }
+        notes.extend(merge::settle_removed(dir)?);
+        if !conflicted_files(dir)?.is_empty() {
+            let lines: String = notes.iter().map(|n| format!("\n{}", n)).collect();
+            return Err(error::conflict(format!("{}{}", conflict_error(dir), lines)));
+        }
+        git(dir, &["commit", "-q", "--no-edit", "--cleanup=strip"])?;
     }
     sync_step(dir, "push", &["push", "-q", &remote, "HEAD"])?;
-    Ok(())
+    Ok(notes)
 }
 
 /// pushes the current branch to `remote` and sets it as upstream
@@ -241,7 +257,7 @@ fn has_conflict_markers(content: &str) -> bool {
 }
 
 /// commits a resolved merge and pushes it
-pub fn sync_continue(dir: &Path) -> Result<(), Box<dyn Error>> {
+pub fn sync_continue(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     if !merge_in_progress(dir)? {
         return Err(error::invalid("no merge in progress"));
     }

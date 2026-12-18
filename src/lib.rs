@@ -72,6 +72,18 @@ pub(crate) fn commit_message(args: &[String], agent: Option<String>) -> String {
 /// dashboard or form, or one command under the store lock
 pub fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().collect();
+    // git calls this during `cake sync`, which holds the lock
+    if args.get(1).is_some_and(|a| a == git::merge::DRIVER) {
+        // above 128 git stops the merge instead of reporting a conflict
+        // in a file without markers
+        std::process::exit(match git::merge::driver(&args[2..]) {
+            Ok(clean) => i32::from(!clean),
+            Err(e) => {
+                eprintln!("{}", e);
+                129
+            }
+        });
+    }
     let pre = alias::Pre::parse(&args);
     let config = bootstrap(&args, &pre)?;
     let policy = agent::Policy::new(&config);

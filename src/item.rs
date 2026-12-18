@@ -3,6 +3,7 @@ use crate::util;
 use core::fmt;
 use serde_yaml_ng::{Mapping, Value};
 
+pub mod merge;
 #[cfg(test)]
 mod tests;
 

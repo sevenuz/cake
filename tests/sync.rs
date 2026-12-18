@@ -57,9 +57,9 @@ fn conflict_blocks_writes_until_resolved() {
     let b = env.repo("b");
     env.cake_ok(&b, &["init"]);
 
-    env.cake_ok(&a, &["edit", "one", "--tag", "from-a"]);
+    env.cake_ok(&a, &["edit", "one", "--tag", "from-a", "-m", "# one by a"]);
     env.cake_ok(&a, &["sync"]);
-    env.cake_ok(&b, &["edit", "one", "--tag", "from-b"]);
+    env.cake_ok(&b, &["edit", "one", "--tag", "from-b", "-m", "# one by b"]);
 
     let e = env.cake_err(&b, &["sync"]);
     assert!(e.contains("items/one.md") && e.contains("cake sync --continue"), "{}", e);
@@ -72,17 +72,16 @@ fn conflict_blocks_writes_until_resolved() {
         .unwrap()
         .lines()
         .filter(|l| !l.starts_with("<<<<<<<") && !l.starts_with(">>>>>>>") && *l != "=======")
-        .filter(|l| !l.starts_with("tags: [from-a]"))
-        .map(|l| format!("{}\n", l.replace("tags: [from-b]", "tags: [from-a, from-b]")))
+        .filter(|l| *l != "# one by a")
+        .map(|l| format!("{}\n", l))
         .collect();
     fs::write(&item, resolved).unwrap();
     env.cake_ok(&b, &["sync", "--continue"]);
     env.cake_ok(&b, &["add", "-m", "# new"]);
 
     env.cake_ok(&a, &["sync"]);
-    assert!(fs::read_to_string(a.join(".cake/items/one.md"))
-        .unwrap()
-        .contains("tags: [from-a, from-b]"));
+    let merged = fs::read_to_string(a.join(".cake/items/one.md")).unwrap();
+    assert!(merged.contains("tags: [from-b, from-a]") && merged.ends_with("---\n# one by b\n"), "{}", merged);
     assert_code_untouched(&a);
     assert_code_untouched(&b);
 }
@@ -181,4 +180,85 @@ fn debug_prints_git_commands_before_they_run() {
     let without = env.cake(&a, &["add", "two", "-m", "# two"]);
     assert!(!String::from_utf8_lossy(&without.stderr).contains("git -C "));
     assert!(String::from_utf8_lossy(&without.stderr).is_empty());
+}
+
+/// two clones with the items `one` and `two` (a task each) and `box`
+fn two_clones(env: &Env) -> (std::path::PathBuf, std::path::PathBuf) {
+    let a = env.repo("a");
+    env.cake_ok(&a, &["init"]);
+    env.cake_ok(&a, &["add", "one", "--task", "-m", "# one"]);
+    env.cake_ok(&a, &["add", "two", "--task", "-m", "# two"]);
+    env.cake_ok(&a, &["add", "box", "--note", "-m", "# box"]);
+    env.cake_ok(&a, &["sync", "--publish"]);
+    let b = env.repo("b");
+    env.cake_ok(&b, &["init"]);
+    (a, b)
+}
+
+/// both sync; the item is the same on both sides afterwards
+fn sync_both(env: &Env, a: &Path, b: &Path, file: &str) -> (String, String) {
+    env.cake_ok(a, &["sync"]);
+    let out = env.cake_ok(b, &["sync"]);
+    env.cake_ok(a, &["sync"]);
+    let read = |r: &Path| fs::read_to_string(r.join(".cake/items").join(file)).unwrap();
+    assert_eq!(read(a), read(b));
+    assert_eq!(git(&b.join(".cake"), &["status", "--porcelain"]), "");
+    (read(b), out)
+}
+
+#[test]
+fn both_change_one_item_without_a_conflict() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    // a tag and a date against closing it, a comment each
+    env.cake_ok(&a, &["edit", "one", "--tag", "x", "--due", "2026-12-20", "--comment", "from a"]);
+    env.cake_ok(&b, &["edit", "one", "--due", "2026-12-21", "--comment", "from b"]);
+    env.cake_ok(&b, &["done", "one"]);
+    let (item, out) = sync_both(&env, &a, &b, "one.md");
+    for part in ["status: done", "tags: [x]", "due: 2026-12-21", "from a", "from b"] {
+        assert!(item.contains(part), "{} in {}", part, item);
+    }
+    assert_eq!(item.matches("## Log").count(), 1);
+    assert!(out.contains("one: both changed due, kept 2026-12-21, not 2026-12-20"), "{}", out);
+
+    // tracked time on both sides, closed on one
+    for repo in [&a, &b] {
+        env.cake_ok(repo, &["start", "two"]);
+        env.cake_ok(repo, &["stop", "two"]);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+    env.cake_ok(&a, &["done", "two"]);
+    let (item, _) = sync_both(&env, &a, &b, "two.md");
+    assert!(item.contains("status: done"), "{}", item);
+    assert_eq!(item.matches("  - 20").count(), 2, "{}", item);
+}
+
+#[test]
+fn removed_or_moved_on_one_side_and_changed_on_the_other() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    env.cake_ok(&a, &["rm", "one"]);
+    env.cake_ok(&b, &["edit", "one", "--tag", "kept"]);
+    let (item, out) = sync_both(&env, &a, &b, "one.md");
+    assert!(item.contains("tags: [kept]") && out.contains("one: removed on one side"), "{} {}", item, out);
+
+    // so much changed that git sees no move
+    env.cake_ok(&a, &["edit", "two", "--parent", "box", "--tag", "p,q,r", "--assignee", "me", "--est", "2h"]);
+    env.cake_ok(&b, &["edit", "two", "-m", "# two\n\na long new text\nwith more lines\nthan before\nand then some\n"]);
+    let (item, _) = sync_both(&env, &a, &b, "box/two.md");
+    assert!(item.contains("tags: [p, q, r]") && item.contains("a long new text"), "{}", item);
+    assert!(!b.join(".cake/items/two.md").exists());
+}
+
+#[test]
+fn same_id_for_two_items_is_a_conflict() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    env.cake_ok(&a, &["add", "new", "-m", "# from a"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    env.cake_ok(&b, &["add", "new", "-m", "# from b"]);
+    env.cake_ok(&a, &["sync"]);
+    assert!(env.cake_err(&b, &["sync"]).contains("items/new.md"));
+    let item = fs::read_to_string(b.join(".cake/items/new.md")).unwrap();
+    assert!(item.contains("<<<<<<< yours") && item.contains("# from a") && item.contains("# from b"), "{}", item);
 }

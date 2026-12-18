@@ -1046,6 +1046,7 @@ pub fn sync(
     if !config.git_store(root) {
         return Err(error::invalid(format!("{} is not a git store, see `cake help init`.", root.display())));
     }
+    let notes;
     if abort {
         out::debug("sync: abort");
         git::sync_abort(root)?;
@@ -1053,8 +1054,7 @@ pub fn sync(
         return Ok(Report::Value(serde_json::json!({ "aborted": true })));
     } else if cont {
         out::debug("sync: continue");
-        git::sync_continue(root)?;
-        say!("Synced.");
+        notes = git::sync_continue(root)?;
     } else if let Some(remote) = publish {
         let remote = if remote.is_empty() { &config.git_remote_name } else { remote };
         out::debug(&format!("sync: publish to {}", remote));
@@ -1063,10 +1063,13 @@ pub fn sync(
         return Ok(Report::Value(serde_json::json!({ "published": remote })));
     } else {
         out::debug("sync");
-        git::sync(root)?;
-        say!("Synced.");
+        notes = git::sync(root)?;
     }
-    Ok(Report::Value(serde_json::json!({ "synced": true })))
+    for n in &notes {
+        say!("{}", n);
+    }
+    say!("Synced.");
+    Ok(Report::Value(serde_json::json!({ "synced": true, "notes": notes })))
 }
 
 /// opens your config in the editor, or with `store` that store's config,
