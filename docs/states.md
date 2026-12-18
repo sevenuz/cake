@@ -97,7 +97,7 @@ A task is **ready** when:
 
 `cake start` makes a task without owner yours, and one without assignee too. A paused task therefore stays with you, and your agents can continue it. `cake give <id> anna` hands it over: anna becomes assignee and owner, your timer stops. With `cake edit <id> --assignee anna`, anna does it and you still check it. To give it back to everyone: `--owner -`. If two people start the same open task before a sync, `cake sync` reports it.
 
-While `max_review` items you own or nobody owns (store config, default 8, -1 turns it off) wait in `review`, `cake ready` gives your agents nothing and `cake start` refuses.
+While `max_review` items you own or nobody owns wait in `review`, `cake ready` gives your agents nothing and `cake start` refuses. The limit is off by default (`-1`); set it in your own config for all stores or in the store's config, which wins.
 
 ## Dropping
 

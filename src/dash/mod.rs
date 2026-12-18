@@ -48,6 +48,8 @@ struct Loaded {
     root: PathBuf,
     store: Store,
     config: StoreConfig,
+    /// the store's `max_review`, else yours
+    max_review: i64,
     /// items and session log on disk when it was read
     stamp: (Stamp, Stamp),
     /// the targets view's blocks, from one schedule of the store
@@ -56,9 +58,9 @@ struct Loaded {
 
 impl Loaded {
     /// store number `n` of the list
-    fn new(n: usize, name: String, root: PathBuf, store: Store, config: StoreConfig, user: &str) -> Loaded {
-        let blocks = path_blocks(n, &store, user, util::timestamp(), config.max_review);
-        Loaded { stamp: stamp(&root), user: user.to_string(), name, root, store, config, blocks }
+    fn new(n: usize, name: String, root: PathBuf, store: Store, config: StoreConfig, max_review: i64, user: &str) -> Loaded {
+        let blocks = path_blocks(n, &store, user, util::timestamp(), max_review);
+        Loaded { stamp: stamp(&root), user: user.to_string(), name, root, store, config, max_review, blocks }
     }
 }
 
@@ -74,9 +76,10 @@ fn load(here: &Path, config: &Config) -> Result<Vec<Loaded>, Box<dyn Error>> {
         .map(|(n, (name, root))| {
             // stamped before reading: a change meanwhile shows at the next look
             let at = stamp(&root);
-            let (mut store, user, config) = (Store::new_except(&root, &[])?, config.user(&root), Config::store(&root).unwrap_or_default());
+            let (mut store, user, sc) = (Store::new_except(&root, &[])?, config.user(&root), Config::store(&root).unwrap_or_default());
+            let max_review = sc.max_review.unwrap_or(config.max_review);
             store.include_archive();
-            Ok(Loaded { stamp: at, ..Loaded::new(n, name, root, store, config, &user) })
+            Ok(Loaded { stamp: at, ..Loaded::new(n, name, root, store, sc, max_review, &user) })
         })
         .collect()
 }
@@ -659,7 +662,7 @@ mod tests {
         for i in items {
             store.add(i);
         }
-        Loaded::new(0, name.into(), PathBuf::from("/nonexistent"), store, StoreConfig::default(), "jul")
+        Loaded::new(0, name.into(), PathBuf::from("/nonexistent"), store, StoreConfig::default(), -1, "jul")
     }
 
     fn task(id: &str, who: &str) -> Item {

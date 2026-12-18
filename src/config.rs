@@ -27,6 +27,8 @@ pub struct Config {
     pub tree_depth: usize,
     pub sort_who: String,
     pub agent_commands: Vec<String>,
+    /// for stores whose config sets none; -1 off
+    pub max_review: i64,
     pub keys: BTreeMap<String, String>,
     pub score: crate::store::ScoreWeights,
     pub stats: crate::stats::StatsConfig,
@@ -51,6 +53,7 @@ impl Default for Config {
             tree_depth: 2,
             sort_who: "me".to_string(),
             agent_commands: vec![],
+            max_review: -1,
             keys: BTreeMap::new(),
             score: Default::default(),
             stats: Default::default(),
@@ -109,6 +112,9 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   // commands that put agents to work, offered by the form when only
   // agents have something to do, e.g. ["triage", "work"] for such aliases
   agent_commands: []
+  // while this many items wait for your review, agents get no new work
+  // (cake ready is empty, cake start fails); -1 off. A store's config wins.
+  max_review: -1
   // form keys, vim notation, several per action; defaults:
   //   down "j <down>", up "k <up>", top "gg <home>", bottom "G <end>",
   //   half_down "<c-d> <pagedown>", half_up "<c-u> <pageup>",
@@ -185,8 +191,8 @@ pub const STORE_TEMPLATE: &str = r##"// config of this store (hjson), committed 
   people: []
   agents: []
   // while this many items wait in review, agents get no new work (cake
-  // ready is empty, cake start fails); -1 off
-  max_review: 8
+  // ready is empty, cake start fails); -1 off; default: your own config
+  // max_review: 8
   // free header fields: types (number, list, date, duration, text) and
   // derived ones, e.g. { tokens_in: { type: "number" }, wh: { derive: "tokens_in * 0.00025" } }
   fields: {}
@@ -194,7 +200,7 @@ pub const STORE_TEMPLATE: &str = r##"// config of this store (hjson), committed 
 "##;
 
 /// committed per store in .cake/config.hjson, shared by everyone using the store
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct StoreConfig {
     pub aliases: BTreeMap<String, String>,
@@ -202,16 +208,11 @@ pub struct StoreConfig {
     pub people: Vec<String>,
     /// agents who may be assigned besides `ai`; empty: anyone
     pub agents: Vec<String>,
-    /// while this many items wait in review, agents get no new work; -1 off
-    pub max_review: i64,
+    /// while this many items wait in review, agents get no new work; -1 off;
+    /// None: the user's config decides
+    pub max_review: Option<i64>,
     /// free header fields: types and derived formulas (see fields.rs)
     pub fields: crate::fields::Defs,
-}
-
-impl Default for StoreConfig {
-    fn default() -> Self {
-        StoreConfig { aliases: BTreeMap::new(), people: vec![], agents: vec![], max_review: 8, fields: Default::default() }
-    }
 }
 
 impl Config {
@@ -354,6 +355,7 @@ mod tests {
         let parsed: StoreConfig = deser_hjson::from_str(STORE_TEMPLATE).unwrap();
         let d = StoreConfig::default();
         assert_eq!(parsed.max_review, d.max_review);
+        assert_eq!(Config::default().max_review, -1, "off by default");
         assert!(parsed.aliases.is_empty() && parsed.people.is_empty() && parsed.agents.is_empty());
     }
 

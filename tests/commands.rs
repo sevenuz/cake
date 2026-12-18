@@ -544,6 +544,17 @@ fn agents_see_their_tasks_and_stop_when_reviews_are_full() {
 
     std::fs::write(d.join(".cake/config.hjson"), "{ max_review: -1 }").unwrap();
     assert_eq!(agent_ready(), vec!["a", "b"]);
+
+    // without a limit in the store the user's own one counts
+    std::fs::write(d.join(".cake/config.hjson"), "{}").unwrap();
+    assert_eq!(agent_ready(), vec!["a", "b"], "off by default");
+    let user = env.path("config/cake/config.hjson");
+    let text = std::fs::read_to_string(&user).unwrap();
+    assert!(text.contains("max_review: -1"));
+    std::fs::write(&user, text.replace("max_review: -1", "max_review: 1")).unwrap();
+    assert!(agent_ready().is_empty());
+    std::fs::write(d.join(".cake/config.hjson"), "{ max_review: 2 }").unwrap();
+    assert_eq!(agent_ready(), vec!["a", "b"], "the store wins");
 }
 
 #[test]
@@ -1339,7 +1350,7 @@ fn a_new_store_has_a_commented_config_and_cake_config_store_opens_it() {
     let d = env.repo("a");
     env.cake_ok(&d, &["init"]);
     let file = d.join(".cake/config.hjson");
-    assert!(std::fs::read_to_string(&file).unwrap().contains("max_review: 8"), "written at init");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("// max_review: 8"), "written at init, the limit only as an example");
     // an older store without one: `cake config store` writes the template
     std::fs::remove_file(&file).unwrap();
     let cfg = env.path("config").join("cake/config.hjson");
@@ -1379,6 +1390,20 @@ fn claude_code_guard_briefs_the_session_and_refuses_edits_in_the_store() {
     };
     let start = run(format!("{{\"hook_event_name\":\"SessionStart\",\"cwd\":\"{}\"}}", d.display()));
     assert!(start.contains("Load the cake skill") && start.contains("questions for you: q") && start.contains("inbox: 1 to sort"), "{}", start);
+    assert!(!start.contains("Rules that apply"), "{}", start);
+
+    // a dir only linked to the store, also below it: same, with its rules
+    env.cake_ok(&d, &["add", "paper", "--note", "-m", "# Paper"]);
+    env.cake_ok(&d, &["add", "cite", "--note", "-t", "rule", "-p", "paper", "-m", "# Cite every system\n\nthe text"]);
+    let linked = env.path("paper-repo");
+    std::fs::create_dir_all(linked.join("src")).unwrap();
+    let session = |dir: &std::path::Path| run(format!("{{\"hook_event_name\":\"SessionStart\",\"cwd\":\"{}\"}}", dir.display()));
+    assert!(session(&linked).is_empty(), "no store, no link");
+    env.cake_ok(&linked, &["--store", d.to_str().unwrap(), "init", "--parent", "paper"]);
+    for dir in [linked.clone(), linked.join("src")] {
+        let start = session(&dir);
+        assert!(start.contains("Load the cake skill") && start.contains("- Cite every system") && !start.contains("the text"), "{}", start);
+    }
     let file = d.join(".cake/items/w.md");
     let deny = run(format!("{{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"{}\",\"tool_input\":{{\"file_path\":\"{}\"}}}}", d.display(), file.display()));
     assert!(deny.contains("\"deny\""), "{}", deny);

@@ -154,9 +154,9 @@ No depth limit; nest by meaning.
 - **Comments** (the user's change requests, remarks) are appended to the
   item's body as `comment (<who>, <date>): …`; the item is back at `task`.
 - **Tags are labels only** (`doc`, `rule`, `goal`, `cli`, …), no state.
-- **Brake:** while `max_review` items of your user (store config, default 8, -1 off)
-  wait in review, `cake ready` gives you nothing and `cake start` fails
-  with `waiting_for_review`. Stop and summarize.
+- **Brake:** while `max_review` items of your user (config, off by
+  default; the store's config wins) wait in review, `cake ready` gives you
+  nothing and `cake start` fails with `waiting_for_review`. Stop and summarize.
 - **Time budget:** when the user gives one ("work 1h", "until 15:00"),
   note the start time; before taking the next item, stop when the budget
   is used up, never in the middle of an item. Summarize as at the end.

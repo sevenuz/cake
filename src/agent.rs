@@ -13,11 +13,13 @@ pub struct Policy {
     agent: Option<String>,
     /// a cake call from the form
     plain: bool,
+    /// the user's own `max_review`
+    max_review: i64,
 }
 
 impl Policy {
     pub fn new(config: &Config) -> Policy {
-        Policy { agent: config.agent(), plain: std::env::var_os(form::PLAIN_ENV).is_some() }
+        Policy { agent: config.agent(), plain: std::env::var_os(form::PLAIN_ENV).is_some(), max_review: config.max_review }
     }
 
     /// agents and the form get the documented built-ins, no aliases that
@@ -31,7 +33,7 @@ impl Policy {
         if self.agent.is_none() {
             return Ok(());
         }
-        match reviews_full(store, &Config::store(store.root())?, user) {
+        match reviews_full(store, Config::store(store.root())?.max_review.unwrap_or(self.max_review), user) {
             Some(msg) => Err(error::coded("waiting_for_review", msg)),
             None => Ok(()),
         }
@@ -47,6 +49,6 @@ impl Policy {
         if selector.assignee.is_empty() {
             selector.assignee = vec![agent.clone(), "ai".into()];
         }
-        Ok(reviews_full(store, &Config::store(store.root())?, user))
+        Ok(reviews_full(store, Config::store(store.root())?.max_review.unwrap_or(self.max_review), user))
     }
 }

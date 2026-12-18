@@ -102,7 +102,7 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
         }
         let review: Vec<&Item> = items.iter().copied().filter(|i| i.status() == Some(Status::Review) && i.is_open_to(&srcs[n].user)).collect();
         if !review.is_empty() {
-            let full = reviews_full(s, &srcs[n].config, &srcs[n].user).is_some();
+            let full = reviews_full(s, srcs[n].max_review, &srcs[n].user).is_some();
             let text = format!("{} {} review(s){}", g.review, review.len(), if full { ", limit hit: agents stopped" } else { "" });
             focus.push(cx.info(n, text, Some(Module::Review)));
         }
@@ -150,7 +150,7 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
         for i in ai.into_iter().take(QUEUE) {
             queue.push(cx.item(n, g.todo, i, String::new(), None));
         }
-        if let Some(msg) = reviews_full(s, &srcs[n].config, &srcs[n].user) {
+        if let Some(msg) = reviews_full(s, srcs[n].max_review, &srcs[n].user) {
             stops.push(format!("{}: {}", srcs[n].name, msg.split(';').next().unwrap_or("")));
         }
     }

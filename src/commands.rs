@@ -571,12 +571,12 @@ pub fn review(config: &Config, store: &mut Store, selector: Selector, note: Opti
     Ok(Report::Items(ids))
 }
 
-/// Some(message) while `max_review` (store config, -1 off) items wait for a
+/// Some(message) while `max` (config `max_review`, -1 off) items wait for a
 /// review of `user`
-pub fn reviews_full(store: &Store, sc: &crate::config::StoreConfig, user: &str) -> Option<String> {
+pub fn reviews_full(store: &Store, max: i64, user: &str) -> Option<String> {
     let waiting = store.get().values().filter(|i| i.status() == Some(Status::Review) && i.is_open_to(user)).count() as i64;
-    (sc.max_review >= 0 && waiting >= sc.max_review)
-        .then(|| format!("waiting for review: {} items, max_review is {}; no new work for agents", waiting, sc.max_review))
+    (max >= 0 && waiting >= max)
+        .then(|| format!("waiting for review: {} items, max_review is {}; no new work for agents", waiting, max))
 }
 
 /// tasks without owner get `user` (whoever made them tasks)

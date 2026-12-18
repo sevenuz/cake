@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Claude Code guard for cake: a SessionStart and a PreToolUse hook.
 
-- SessionStart: in a dir with a cake store (a .cake dir here or above),
-  tells the agent to load the cake skill first and hands it a brief of
+- SessionStart: in a dir with a cake store (a .cake dir here or above, or a
+  store this dir is linked to in stores.json), tells the agent to load the cake skill first and hands it a brief of
   the store (running, paused, questions, review, ready, inbox) to show the
   user, and the titles of the rules that apply here.
 - PreToolUse on Edit|Write|NotebookEdit: refuses changes to files inside a
@@ -15,6 +15,7 @@ Setup: see README.md next to this script.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -65,6 +66,27 @@ def store_above(cwd):
     return None
 
 
+def linked_store(cwd):
+    """the store of the deepest dir in cake's stores.json holding cwd, else None"""
+    if os.environ.get("XDG_CONFIG_HOME"):
+        config = Path(os.environ["XDG_CONFIG_HOME"]) / "cake"
+    elif sys.platform == "darwin":
+        config = Path.home() / "Library/Application Support/net.sevenuz.cake"
+    else:
+        config = Path.home() / ".config/cake"
+    here = Path(cwd).resolve()
+    found = []
+    try:
+        for entry in json.loads((config / "stores.json").read_text()).values():
+            for d in entry.get("dirs", []):
+                p = Path(d if isinstance(d, str) else d["path"]).expanduser()
+                if p == here or p in here.parents:
+                    found.append((len(p.parts), entry["store"]))
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return None
+    return max(found)[1] if found else None
+
+
 def in_store(path, cwd):
     """the path lies inside a .cake dir"""
     p = Path(path)
@@ -81,7 +103,7 @@ def main():
     event = data.get("hook_event_name")
     cwd = data.get("cwd") or "."
     if event == "SessionStart":
-        store = store_above(cwd)
+        store = store_above(cwd) or linked_store(cwd)
         if store:
             text = (
                 f"This directory uses a cake store ({store}). Load the cake skill first "

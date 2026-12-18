@@ -20,10 +20,9 @@ adapter scripts, their settings, and config lines for cake.
    ```
 
    - `claude-code.py` (Stop): tokens per item and the session log.
-   - `claude-code-guard.py`: at session start in a dir with a store, tells
-     the agent to load the skill and hands it a short brief of the store
-     and the titles of its rules;
-     refuses Edit/Write of files in `.cake/`.
+   - `claude-code-guard.py`: at session start in a dir with a store or
+     linked to one, tells the agent to load the skill and hands it a short
+     brief of the store and the titles of its rules; refuses Edit/Write of files in `.cake/`.
 
 2. In your cake config (`cake config`): Claude Code sets `AI_AGENT`
    (already in `agent_env`) and `CLAUDE_CODE_SESSION_ID`, which cake only
@@ -36,8 +35,8 @@ adapter scripts, their settings, and config lines for cake.
 3. Optional aliases to start agent runs yourself (`cake triage`) or from
    cron. The prompt comes right after `-p`: `--allowedTools` takes several
    values and would swallow it. `--max-turns` is the emergency stop; the
-   normal brakes are `max_review` (`cake config store`) and a time budget
-   in the prompt.
+   normal brakes are `max_review` (off by default; `cake config` or
+   `cake config store`) and a time budget in the prompt.
 
    ```hjson
    aliases: {
