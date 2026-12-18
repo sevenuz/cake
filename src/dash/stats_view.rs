@@ -11,8 +11,6 @@ pub(super) struct Stats {
     pub(super) stats: Vec<stats::StoreStats>,
     /// session log lines per store, for the sections
     pub(super) logs: Vec<Vec<LogLine>>,
-    /// whose time is "you"
-    pub(super) user: String,
 }
 
 impl Stats {
@@ -21,10 +19,10 @@ impl Stats {
         self.scope.stats_from(now).min(now - 29 * 86400)
     }
 
-    pub(super) fn refresh(&mut self, srcs: &[Loaded], user: &str) {
+    pub(super) fn refresh(&mut self, srcs: &[Loaded]) {
         let now = util::timestamp();
         let logs: Vec<Vec<LogLine>> = srcs.iter().map(|s| crate::log::read(&s.root, self.since(now), now)).collect();
-        self.stats = self.scope.stats(srcs, user, &logs, now);
+        self.stats = self.scope.stats(srcs, &logs, now);
         self.logs = logs;
     }
 }
@@ -37,16 +35,15 @@ fn section_lines(srcs: &[Loaded], o: &Stats) -> Vec<Vec<Line<'static>>> {
     let picked = o.scope.picked(srcs.len());
     let isrcs: Vec<tui::Src> = picked
         .iter()
-        .map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: o.logs.get(*n).map_or(&[][..], |l| &l[..]) })
+        .map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: o.logs.get(*n).map_or(&[][..], |l| &l[..]), user: &srcs[*n].user })
         .collect();
     let look = insights::Look { dim: dim(), you: t.mine, agents: t.hint };
     let (from, to) = (o.stats.first().map_or(0, |s| s.from), util::timestamp());
-    let user = o.user.as_str();
     vec![
-        insights::rhythm(&isrcs, user, from, to, &look),
-        insights::flow(&isrcs, user, from, to, &look),
-        insights::agents(&isrcs, user, from, to, &look),
-        insights::fun(&isrcs, user, from, to, &look),
+        insights::rhythm(&isrcs, from, to, &look),
+        insights::flow(&isrcs, from, to, &look),
+        insights::agents(&isrcs, from, to, &look),
+        insights::fun(&isrcs, from, to, &look),
     ]
 }
 

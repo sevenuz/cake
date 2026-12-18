@@ -70,15 +70,15 @@ fn heat(g: &[[i64; 24]; 7], color: Color, look: &Look) -> Vec<Line<'static>> {
 
 /// work spans: (start, end, the user's); agents per session, so one
 /// agent's parallel timers count once
-fn spans(srcs: &[Src], user: &str) -> Vec<(i64, i64, bool)> {
+fn spans(srcs: &[Src]) -> Vec<(i64, i64, bool)> {
     let mut v = vec![];
     for s in srcs {
         for i in s.store.get().values() {
-            v.extend(i.intervals_of(|who| who == user).into_iter().map(|(a, b)| (a, b, true)));
+            v.extend(i.intervals_of(|who| who == s.user).into_iter().map(|(a, b)| (a, b, true)));
         }
-        v.extend(s.log.iter().filter(|l| l.who == user).map(|l| (l.start, l.end, true)));
+        v.extend(s.log.iter().filter(|l| l.who == s.user).map(|l| (l.start, l.end, true)));
         let ids: Vec<&str> = s.store.get().keys().map(String::as_str).collect();
-        v.extend(stats::agent_spans(s.store, &ids, s.log, user).into_iter().map(|(_, a, b)| (a, b, false)));
+        v.extend(stats::agent_spans(s.store, &ids, s.log, s.user).into_iter().map(|(_, a, b)| (a, b, false)));
     }
     v
 }
@@ -95,10 +95,10 @@ fn most_at_once(spans: &[(i64, i64)]) -> usize {
     max as usize
 }
 
-pub fn rhythm(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
+pub fn rhythm(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
     // the heatmap needs a few weeks to say something
     let wfrom = from.min(to - 28 * 86400);
-    let all = spans(srcs, user);
+    let all = spans(srcs);
     let you: Vec<(i64, i64)> = all.iter().filter(|s| s.2).map(|s| (s.0, s.1)).collect();
     let agents: Vec<(i64, i64)> = all.iter().filter(|s| !s.2).map(|s| (s.0, s.1)).collect();
     let mut out = vec![head("when you work (last 4 weeks)")];
@@ -136,7 +136,7 @@ pub fn rhythm(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<
     out.push(Line::default());
     out.push(head("your time in this period"));
     let kind = |k: &str| -> i64 {
-        let v: Vec<(i64, i64)> = srcs.iter().flat_map(|s| s.log.iter()).filter(|l| l.who == user && l.kind == k).map(|l| (l.start, l.end)).collect();
+        let v: Vec<(i64, i64)> = srcs.iter().flat_map(|s| s.log.iter().filter(|l| l.who == s.user && l.kind == k)).map(|l| (l.start, l.end)).collect();
         merged(&v).iter().map(|(s, e)| (e.min(&to) - s.max(&from)).max(0)).sum()
     };
     out.push(kv(look, "chatting with agents", hm(kind("chat"))));
@@ -161,7 +161,7 @@ fn goal_name(store: &Store, id: &str) -> String {
     stats::goal_of(store, id).map_or("other".to_string(), |g| g.id().clone())
 }
 
-pub fn flow(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
+pub fn flow(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
     let mut out = vec![head("created → done, median (closed in this period)")];
     let mut cycle: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut answers = vec![];
@@ -186,7 +186,7 @@ pub fn flow(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Li
             if i.status() == Some(Status::Done) {
                 cycle.entry(g).or_default().push(c - i.timestamp());
             }
-            if users(i, user) && items.iter().any(|o| o.blocked_by().contains(i.id())) {
+            if users(i, s.user) && items.iter().any(|o| o.blocked_by().contains(i.id())) {
                 answers.push(c - i.timestamp());
             }
         }
@@ -220,12 +220,12 @@ pub fn flow(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Li
     out
 }
 
-pub fn agents(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
+pub fn agents(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
     let mut out = vec![head("estimates vs real time (done tasks)")];
     let mut ratios = vec![];
     let mut n = stats::Numbers::default();
     for s in srcs {
-        n.add(&stats::window(s.store, s.log, user, from, to));
+        n.add(&stats::window(s.store, s.log, s.user, from, to));
         for i in s.store.get().values() {
             if let (Some(e), true) = (i.estimate(), i.status() == Some(Status::Done)) {
                 if i.tracked_seconds() >= 600 {
@@ -242,23 +242,23 @@ pub fn agents(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<
     out.push(kv(look, "agent time per done item", if n.done > 0 { hm(n.agents / n.done as i64) } else { "-".into() }));
     out.push(Line::default());
     out.push(head("parallel"));
-    let agent_spans: Vec<(i64, i64)> = spans(srcs, user).into_iter().filter(|s| !s.2).map(|s| (s.0.max(from), s.1.min(to))).filter(|(a, b)| b > a).collect();
+    let agent_spans: Vec<(i64, i64)> = spans(srcs).into_iter().filter(|s| !s.2).map(|s| (s.0.max(from), s.1.min(to))).filter(|(a, b)| b > a).collect();
     let busy: i64 = merged(&agent_spans).iter().map(|(a, b)| b - a).sum();
     let sum: i64 = agent_spans.iter().map(|(a, b)| b - a).sum();
     out.push(kv(look, "agents at once, avg", if busy > 0 { format!("{:.1}", sum as f64 / busy as f64) } else { "-".into() }));
-    out.extend(configured(srcs, user, from, to, look));
+    out.extend(configured(srcs, from, to, look));
     out
 }
 
 /// the sections of config stats.sections
-pub fn configured(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
+pub fn configured(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
     let sections = &stats::conf().sections;
     if sections.is_empty() {
         return vec![];
     }
     let mut n = stats::Numbers::default();
     for s in srcs {
-        n.add(&stats::window(s.store, s.log, user, from, to));
+        n.add(&stats::window(s.store, s.log, s.user, from, to));
     }
     let mut out = vec![];
     for sec in sections {
@@ -289,17 +289,17 @@ pub fn configured(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> 
     out
 }
 
-pub fn fun(srcs: &[Src], user: &str, from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
+pub fn fun(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
     let mut n = stats::Numbers::default();
     for s in srcs {
-        n.add(&stats::window(s.store, s.log, user, from, to));
+        n.add(&stats::window(s.store, s.log, s.user, from, to));
     }
     let mut out = vec![head("words in items: you vs agents")];
     let (mut you, mut them) = (0usize, 0usize);
     for s in srcs {
         for i in s.store.get().values() {
             let w = i.content().split_whitespace().count();
-            if i.by().is_some_and(|b| b == user) {
+            if i.by().is_some_and(|b| b == s.user) {
                 you += w;
             } else {
                 them += w;
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn totals_use_plain_labels() {
         let look = Look { dim: Style::default(), you: Color::Reset, agents: Color::Reset };
-        let text: String = fun(&[], "jul", 0, 1, &look).iter().map(|l| l.to_string() + "\n").collect();
+        let text: String = fun(&[], 0, 1, &look).iter().map(|l| l.to_string() + "\n").collect();
         assert!(text.contains("time tracked") && text.contains("0 items"), "{}", text);
         assert!(!text.contains("baking") && !text.contains("slices"));
     }

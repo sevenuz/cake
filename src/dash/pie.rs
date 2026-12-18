@@ -144,14 +144,14 @@ impl Pie {
         Pie { scope, measure: Measure::Time, zoom: scope.only, sel, stats: vec![] }
     }
 
-    pub(super) fn refresh(&mut self, srcs: &[Loaded], user: &str) {
+    pub(super) fn refresh(&mut self, srcs: &[Loaded]) {
         let now = util::timestamp();
         let logs: Vec<Vec<LogLine>> = srcs.iter().map(|s| crate::log::read(&s.root, self.scope.stats_from(now), now)).collect();
-        self.refresh_with(srcs, user, &logs, now);
+        self.refresh_with(srcs, &logs, now);
     }
 
-    pub(super) fn refresh_with(&mut self, srcs: &[Loaded], user: &str, logs: &[Vec<LogLine>], now: i64) {
-        self.stats = self.scope.stats(srcs, user, logs, now);
+    pub(super) fn refresh_with(&mut self, srcs: &[Loaded], logs: &[Vec<LogLine>], now: i64) {
+        self.stats = self.scope.stats(srcs, logs, now);
     }
 
     /// (name, value) of the slices, largest first

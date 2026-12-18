@@ -44,14 +44,14 @@ impl Gantt {
         Gantt { scope, view, sel, plans: vec![], lanes: vec![], span: (0, 0) }
     }
 
-    pub(super) fn refresh(&mut self, srcs: &[Loaded], user: &str) {
+    pub(super) fn refresh(&mut self, srcs: &[Loaded]) {
         let now = util::timestamp();
         let logs: Vec<Vec<LogLine>> = srcs.iter().map(|s| crate::log::read(&s.root, self.scope.stats_from(now), now)).collect();
-        self.refresh_with(srcs, user, &logs, now);
+        self.refresh_with(srcs, &logs, now);
     }
 
     /// the lanes, or the targets' blocks, from `logs` reaching back to `stats_from`
-    pub(super) fn refresh_with(&mut self, srcs: &[Loaded], user: &str, logs: &[Vec<LogLine>], now: i64) {
+    pub(super) fn refresh_with(&mut self, srcs: &[Loaded], logs: &[Vec<LogLine>], now: i64) {
         let picked = self.scope.picked(srcs.len());
         if self.view == GanttView::Targets {
             self.plans = picked.iter().flat_map(|n| srcs[*n].blocks.iter().cloned()).collect();
@@ -61,11 +61,11 @@ impl Gantt {
         // the tab's store or all, from the first hour with work
         let gfrom = self.scope.gantt_from(now);
         let logs = within(logs, self.scope.stats_from(now), now);
-        let gsrcs: Vec<tui::Src> = picked.iter().map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n] }).collect();
+        let gsrcs: Vec<tui::Src> = picked.iter().map(|n| tui::Src { name: &srcs[*n].name, store: &srcs[*n].store, log: &logs[*n], user: &srcs[*n].user }).collect();
         let mut lanes = match self.view {
-            GanttView::Who => crate::gantt::sessions(&gsrcs, user, gfrom, now),
-            GanttView::Stores => crate::gantt::stores(&gsrcs, user, gfrom, now),
-            _ => crate::gantt::items(&gsrcs, user, gfrom, now),
+            GanttView::Who => crate::gantt::sessions(&gsrcs, gfrom, now),
+            GanttView::Stores => crate::gantt::stores(&gsrcs, gfrom, now),
+            _ => crate::gantt::items(&gsrcs, gfrom, now),
         };
         // store indices of the lanes refer to `picked`; map back for colors
         for l in lanes.iter_mut() {
@@ -80,12 +80,12 @@ impl Gantt {
     }
 
     /// v the next view, j a row down, <cr> the tree at the row's item, e edit it
-    pub(super) fn key(&mut self, code: KeyCode, srcs: &[Loaded], user: &str) -> Then {
+    pub(super) fn key(&mut self, code: KeyCode, srcs: &[Loaded]) -> Then {
         match code {
             KeyCode::Char('v') => {
                 self.view = self.view.next();
                 self.sel = 0;
-                self.refresh(srcs, user);
+                self.refresh(srcs);
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 let n = if self.view == GanttView::Items { self.lanes.len() } else { self.plans.iter().map(|b| b.plan.len()).sum() };

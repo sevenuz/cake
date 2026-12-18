@@ -107,6 +107,8 @@ pub struct Src<'a> {
     pub name: &'a str,
     pub store: &'a Store,
     pub log: &'a [LogLine],
+    /// you in this store: the git name may differ per store
+    pub user: &'a str,
 }
 
 #[cfg(test)]

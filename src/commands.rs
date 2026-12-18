@@ -563,7 +563,7 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
     let mut rows: Vec<(String, stats::StoreStats)> = vec![(here, stats::of_store(store, &crate::log::read(store.root(), from, now), &user, period, now))];
     for (name, path) in listed {
         let s = Store::new_except(&path, &[])?;
-        rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &user, period, now)));
+        rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &config.user(&path), period, now)));
     }
     if !out::json() {
         let w = rows.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(5).max(5);

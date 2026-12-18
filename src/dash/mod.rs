@@ -43,6 +43,8 @@ const OWN: usize = 3;
 /// a known store as the dashboard read it
 struct Loaded {
     name: String,
+    /// you in this store
+    user: String,
     root: PathBuf,
     store: Store,
     config: StoreConfig,
@@ -56,7 +58,7 @@ impl Loaded {
     /// store number `n` of the list
     fn new(n: usize, name: String, root: PathBuf, store: Store, config: StoreConfig, user: &str) -> Loaded {
         let blocks = path_blocks(n, &store, user, util::timestamp(), config.max_review);
-        Loaded { stamp: stamp(&root), name, root, store, config, blocks }
+        Loaded { stamp: stamp(&root), user: user.to_string(), name, root, store, config, blocks }
     }
 }
 
@@ -65,15 +67,15 @@ fn stamp(root: &Path) -> (Stamp, Stamp) {
 }
 
 /// all known stores, `here` first (also when it is not registered)
-fn load(here: &Path, user: &str) -> Result<Vec<Loaded>, Box<dyn Error>> {
+fn load(here: &Path, config: &Config) -> Result<Vec<Loaded>, Box<dyn Error>> {
     crate::stores::here_first(here, true)
         .into_iter()
         .enumerate()
         .map(|(n, (name, root))| {
             // stamped before reading: a change meanwhile shows at the next look
             let at = stamp(&root);
-            let (store, config) = (Store::new_except(&root, &[])?, Config::store(&root).unwrap_or_default());
-            Ok(Loaded { stamp: at, ..Loaded::new(n, name, root, store, config, user) })
+            let (store, user, config) = (Store::new_except(&root, &[])?, config.user(&root), Config::store(&root).unwrap_or_default());
+            Ok(Loaded { stamp: at, ..Loaded::new(n, name, root, store, config, &user) })
         })
         .collect()
 }
@@ -90,7 +92,7 @@ fn within(logs: &[Vec<LogLine>], from: i64, to: i64) -> Vec<Vec<LogLine>> {
 
 /// this work day across all stores (from the first activity after a
 /// pause of 5 h): "since 08:10 · 5:20 you · 1:10 agents · 1.2M tok · 40 g"
-fn totals(srcs: &[Loaded], user: &str) -> String {
+fn totals(srcs: &[Loaded]) -> String {
     let now = util::timestamp();
     let logs: Vec<Vec<crate::log::Line>> = srcs.iter().map(|s| crate::log::read(&s.root, now - 3 * 86400, now)).collect();
     let spans: Vec<(i64, i64)> = srcs.iter().zip(&logs).flat_map(|(s, l)| stats::activity(&s.store, l)).collect();
@@ -100,7 +102,7 @@ fn totals(srcs: &[Loaded], user: &str) -> String {
     }
     let mut n = stats::Numbers::default();
     for (s, l) in srcs.iter().zip(&logs) {
-        n.add(&stats::window(&s.store, l, user, from, now));
+        n.add(&stats::window(&s.store, l, &s.user, from, now));
     }
     let since = chrono::TimeZone::timestamp_opt(&chrono::Local, from, 0).single().map_or(String::new(), |t| t.format("%H:%M").to_string());
     let sums: String = stats::shown().iter().map(|c| format!(" · {} {}", stats::human(n.sum(c)), c)).collect();
@@ -142,9 +144,9 @@ impl Scope {
     }
 
     /// the numbers of every store for the period
-    fn stats(&self, srcs: &[Loaded], user: &str, logs: &[Vec<LogLine>], now: i64) -> Vec<stats::StoreStats> {
+    fn stats(&self, srcs: &[Loaded], logs: &[Vec<LogLine>], now: i64) -> Vec<stats::StoreStats> {
         let logs = within(logs, self.stats_from(now), now);
-        srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, user, self.period, now)).collect()
+        srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, &s.user, self.period, now)).collect()
     }
 }
 
@@ -168,18 +170,18 @@ enum Then {
 impl Overlay {
     /// on a store's tab the overlay shows that store (its goals), on the all
     /// tab every store; `kind` is the key that opens it: p, s or g
-    fn new(kind: char, srcs: &[Loaded], user: &str, only: Option<usize>) -> Overlay {
+    fn new(kind: char, srcs: &[Loaded], only: Option<usize>) -> Overlay {
         let scope = Scope { only, period: Period::Day };
-        let mut o = Overlay::of(kind, scope, 0, user);
-        o.refresh(srcs, user);
+        let mut o = Overlay::of(kind, scope, 0);
+        o.refresh(srcs);
         o
     }
 
     /// the view of key `kind` with `scope` and the cursor at `sel`, nothing computed yet
-    fn of(kind: char, scope: Scope, sel: usize, user: &str) -> Overlay {
+    fn of(kind: char, scope: Scope, sel: usize) -> Overlay {
         match kind {
             'p' => Overlay::Pie(Pie::new(scope, sel)),
-            's' => Overlay::Stats(Stats { scope, scroll: sel, stats: vec![], logs: vec![], user: user.to_string() }),
+            's' => Overlay::Stats(Stats { scope, scroll: sel, stats: vec![], logs: vec![] }),
             _ => Overlay::Gantt(Gantt::new(scope, GanttView::Who, sel)),
         }
     }
@@ -200,16 +202,16 @@ impl Overlay {
         }
     }
 
-    fn refresh(&mut self, srcs: &[Loaded], user: &str) {
+    fn refresh(&mut self, srcs: &[Loaded]) {
         match self {
-            Overlay::Pie(p) => p.refresh(srcs, user),
-            Overlay::Stats(s) => s.refresh(srcs, user),
-            Overlay::Gantt(g) => g.refresh(srcs, user),
+            Overlay::Pie(p) => p.refresh(srcs),
+            Overlay::Stats(s) => s.refresh(srcs),
+            Overlay::Gantt(g) => g.refresh(srcs),
         }
     }
 
     /// to another tab: its store, the cursor on top
-    fn retab(&mut self, only: Option<usize>, srcs: &[Loaded], user: &str) {
+    fn retab(&mut self, only: Option<usize>, srcs: &[Loaded]) {
         if let Overlay::Pie(p) = self {
             p.zoom = only;
         }
@@ -217,7 +219,7 @@ impl Overlay {
             Overlay::Pie(Pie { scope, .. }) | Overlay::Stats(Stats { scope, .. }) | Overlay::Gantt(Gantt { scope, .. }) => scope.only = only,
         }
         *self.sel() = 0;
-        self.refresh(srcs, user);
+        self.refresh(srcs);
     }
 
     fn paint(&self, f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded]) {
@@ -237,7 +239,7 @@ impl Overlay {
         }
     }
 
-    fn key(&mut self, k: ratatui::crossterm::event::KeyEvent, srcs: &[Loaded], user: &str) -> Then {
+    fn key(&mut self, k: ratatui::crossterm::event::KeyEvent, srcs: &[Loaded]) -> Then {
         match k.code {
             KeyCode::Char('q') | KeyCode::Esc => return Then::Close,
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Then::Quit,
@@ -247,7 +249,7 @@ impl Overlay {
                     Overlay::Gantt(g) => g.scope.period = if g.scope.period == Period::Day { Period::Week } else { Period::Day },
                     Overlay::Pie(Pie { scope, .. }) | Overlay::Stats(Stats { scope, .. }) => scope.period = scope.period.next(),
                 }
-                self.refresh(srcs, user);
+                self.refresh(srcs);
             }
             // p, s, g: another view of the same scope, the cursor kept
             KeyCode::Char(c @ ('p' | 's' | 'g')) => {
@@ -258,11 +260,11 @@ impl Overlay {
                 }
                 if !same {
                     let sel = *self.sel();
-                    *self = Overlay::of(c, scope, sel, user);
+                    *self = Overlay::of(c, scope, sel);
                 } else if let Overlay::Gantt(g) = self {
                     g.scope = scope;
                 }
-                self.refresh(srcs, user);
+                self.refresh(srcs);
             }
             KeyCode::Char('k') | KeyCode::Up => *self.sel() = self.sel().saturating_sub(1),
             KeyCode::Backspace if self.scope().only.is_none() => {
@@ -283,7 +285,7 @@ impl Overlay {
                         }
                         Then::Stay
                     }
-                    Overlay::Gantt(g) => g.key(k.code, srcs, user),
+                    Overlay::Gantt(g) => g.key(k.code, srcs),
                 }
             }
         }
@@ -308,37 +310,37 @@ struct Side {
 }
 
 impl Side {
-    fn new(only: Option<usize>, srcs: &[Loaded], user: &str) -> Side {
+    fn new(only: Option<usize>, srcs: &[Loaded]) -> Side {
         let scope = Scope { only, period: Period::Day };
         let pie = Pie::new(Scope { period: Period::Days7, ..scope }, 0);
         let (who, stores) = (Gantt::new(scope, GanttView::Who, 0), Gantt::new(scope, GanttView::Stores, 0));
         let mut side = Side { pie, who, stores, days: vec![], last7: Default::default(), now: vec![] };
-        side.refresh(srcs, user);
+        side.refresh(srcs);
         side
     }
 
-    fn retab(&mut self, only: Option<usize>, srcs: &[Loaded], user: &str) {
-        *self = Side::new(only, srcs, user);
+    fn retab(&mut self, only: Option<usize>, srcs: &[Loaded]) {
+        *self = Side::new(only, srcs);
     }
 
     /// the session logs read once for all three views and the stats line
-    fn refresh(&mut self, srcs: &[Loaded], user: &str) {
+    fn refresh(&mut self, srcs: &[Loaded]) {
         let now = util::timestamp();
         let since = [self.pie.scope.stats_from(now), self.who.scope.stats_from(now), self.stores.scope.stats_from(now), now - 8 * 86400].into_iter().min().unwrap_or(now);
         let logs: Vec<Vec<LogLine>> = srcs.iter().map(|s| crate::log::read(&s.root, since, now)).collect();
-        self.pie.refresh_with(srcs, user, &logs, now);
-        self.who.refresh_with(srcs, user, &logs, now);
-        self.stores.refresh_with(srcs, user, &logs, now);
+        self.pie.refresh_with(srcs, &logs, now);
+        self.who.refresh_with(srcs, &logs, now);
+        self.stores.refresh_with(srcs, &logs, now);
         let picked = self.pie.scope.picked(srcs.len());
         self.days = vec![0; 7];
         self.last7 = Default::default();
         let week = within(&logs, now - 8 * 86400, now);
         for n in &picked {
             let log = &week[*n];
-            for (k, d) in stats::days(&srcs[*n].store, log, user, 7, now).into_iter().enumerate() {
+            for (k, d) in stats::days(&srcs[*n].store, log, &srcs[*n].user, 7, now).into_iter().enumerate() {
                 self.days[k] += d;
             }
-            self.last7.add(&stats::window(&srcs[*n].store, log, user, now - 7 * 86400, now));
+            self.last7.add(&stats::window(&srcs[*n].store, log, &srcs[*n].user, now - 7 * 86400, now));
         }
         self.now = picked.iter().map(|n| self.pie.stats[*n].clone()).collect();
     }
@@ -498,14 +500,15 @@ fn first(rows: &[Row]) -> usize {
     rows.iter().position(|r| r.store.is_some()).unwrap_or(0)
 }
 
-pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
-    let mut srcs = load(root, user)?;
+pub fn run(root: &Path, config: &Config) -> Result<(), Box<dyn Error>> {
+    let user = &config.user(root);
+    let mut srcs = load(root, config)?;
     // tab 0 is all, the nearest store is tab 1
     let mut v = View { tab: 1.min(srcs.len()), sel: 0, note: None, overlay: None };
     let mut term = ratatui::init();
     let result = (|| -> Result<(), Box<dyn Error>> {
-        let mut total = totals(&srcs, user);
-        let mut side = Side::new((v.tab > 0).then(|| v.tab - 1), &srcs, user);
+        let mut total = totals(&srcs);
+        let mut side = Side::new((v.tab > 0).then(|| v.tab - 1), &srcs);
         // the rows of the tab in `shown`, made again after a load and
         // every look at the disk (timers run)
         let mut list: Vec<Row> = vec![];
@@ -515,7 +518,7 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
         loop {
             let tab = (v.tab > 0).then(|| v.tab - 1);
             if shown != Some(tab) {
-                list = rows(&srcs, tab, user);
+                list = rows(&srcs, tab);
                 shown = Some(tab);
             }
             let rows = &list;
@@ -528,12 +531,12 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 // and everything once a minute (time moves on)
                 if last.elapsed() >= Duration::from_secs(2) {
                     if changed(&srcs) || views.elapsed() >= Duration::from_secs(60) {
-                        srcs = load(root, user)?;
-                        total = totals(&srcs, user);
+                        srcs = load(root, config)?;
+                        total = totals(&srcs);
                         if let Some(o) = v.overlay.as_mut() {
-                            o.refresh(&srcs, user);
+                            o.refresh(&srcs);
                         }
-                        side.refresh(&srcs, user);
+                        side.refresh(&srcs);
                         views = std::time::Instant::now();
                     }
                     shown = None;
@@ -557,30 +560,30 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 v.tab = (v.tab + step) % tabs;
                 let only = (v.tab > 0).then(|| v.tab - 1);
                 if let Some(o) = v.overlay.as_mut() {
-                    o.retab(only, &srcs, user);
+                    o.retab(only, &srcs);
                 }
-                side.retab(only, &srcs, user);
+                side.retab(only, &srcs);
                 continue;
             }
             if let Some(o) = v.overlay.as_mut() {
-                match o.key(k, &srcs, user) {
+                match o.key(k, &srcs) {
                     Then::Stay => (),
                     Then::Quit => return Ok(()),
                     Then::Close => {
                         // the pie on the main screen keeps what was chosen here
                         if let Overlay::Pie(p) = o {
                             (side.pie.measure, side.pie.scope.period) = (p.measure, p.scope.period);
-                            side.pie.refresh(&srcs, user);
+                            side.pie.refresh(&srcs);
                         }
                         v.overlay = None;
                     }
                     Then::Run(n, args) => {
                         let args: Vec<&str> = args.iter().map(String::as_str).collect();
                         suspend(&mut term, &srcs[n].root.clone(), &args, &mut v.note);
-                        srcs = load(root, user)?;
+                        srcs = load(root, config)?;
                         shown = None;
                         if let Some(o) = v.overlay.as_mut() {
-                            o.refresh(&srcs, user);
+                            o.refresh(&srcs);
                         }
                     }
                 }
@@ -593,23 +596,23 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                 KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab | KeyCode::Char('h') | KeyCode::Left | KeyCode::BackTab => {
                     let step = if matches!(k.code, KeyCode::Char('l') | KeyCode::Right | KeyCode::Tab) { 1 } else { tabs - 1 };
                     (v.tab, v.sel) = ((v.tab + step) % tabs, 0);
-                    side.retab((v.tab > 0).then(|| v.tab - 1), &srcs, user);
+                    side.retab((v.tab > 0).then(|| v.tab - 1), &srcs);
                 }
                 KeyCode::Char('j') | KeyCode::Down => v.sel = selectable(rows, v.sel, true),
                 KeyCode::Char('k') | KeyCode::Up => v.sel = selectable(rows, v.sel, false),
                 KeyCode::Enter => match rows.get(v.sel).and_then(|r| r.store.zip(r.module)) {
                     Some((n, m)) => {
                         suspend(&mut term, &srcs[n].root.clone(), &["form", m.name()], &mut v.note);
-                        srcs = load(root, user)?;
+                        srcs = load(root, config)?;
                             shown = None;
-                        total = totals(&srcs, user);
+                        total = totals(&srcs);
                     }
                     None => v.note = Some("<cr>: focus lines only".into()),
                 },
                 KeyCode::Char('e') => match rows.get(v.sel).and_then(|r| r.store.zip(r.id.clone())) {
                     Some((n, id)) => {
                         suspend(&mut term, &srcs[n].root.clone(), &["edit", &id], &mut v.note);
-                        srcs = load(root, user)?;
+                        srcs = load(root, config)?;
                             shown = None;
                     }
                     None => v.note = Some("no item on this line".into()),
@@ -618,10 +621,10 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                     // into the inbox of this tab's store (all: the nearest)
                     let n = tab.unwrap_or(0);
                     suspend(&mut term, &srcs[n].root.clone(), &["add"], &mut v.note);
-                    srcs = load(root, user)?;
+                    srcs = load(root, config)?;
                             shown = None;
                 }
-                KeyCode::Char(c @ ('p' | 's' | 'g')) => v.overlay = Some(Overlay::new(c, &srcs, user, tab)),
+                KeyCode::Char(c @ ('p' | 's' | 'g')) => v.overlay = Some(Overlay::new(c, &srcs, tab)),
                 // the form: what waits (F), the whole tree (T), a dump (D)
                 KeyCode::Char(c @ ('F' | 'T' | 'D')) => {
                     let n = tab.unwrap_or(0);
@@ -632,10 +635,10 @@ pub fn run(root: &Path, user: &str) -> Result<(), Box<dyn Error>> {
                         _ => &["form", "dump", "inbox"],
                     };
                     suspend(&mut term, &srcs[n].root.clone(), args, &mut v.note);
-                    srcs = load(root, user)?;
+                    srcs = load(root, config)?;
                             shown = None;
-                    total = totals(&srcs, user);
-                    side.refresh(&srcs, user);
+                    total = totals(&srcs);
+                    side.refresh(&srcs);
                 }
                 _ => (),
             }
@@ -678,7 +681,7 @@ mod tests {
         let mut review = task("done-ish", "claude-code");
         review.set_status(Status::Review);
         let s = src("cake", vec![work, task("ask", "jul"), review, task("next", "ai"), task("mine", "jul")]);
-        let rows = rows(&[s], Some(0), "jul");
+        let rows = rows(&[s], Some(0));
         let t = text(&rows);
         let at = |needle: &str| t.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{} not in {:#?}", needle, t));
         assert!(at("answer(s) block") < at("1 review(s)"));
@@ -694,7 +697,7 @@ mod tests {
         style::init("unicode");
         let a = src("cake", vec![task("one", "ai")]);
         let b = src("habitats", vec![task("two", "ai")]);
-        let t = text(&rows(&[a, b], None, "jul"));
+        let t = text(&rows(&[a, b], None));
         assert!(t.iter().any(|l| l.contains("cake") && l.contains("one")));
         assert!(t.iter().any(|l| l.contains("habitats") && l.contains("two")));
     }
@@ -717,8 +720,8 @@ mod tests {
         use ratatui::crossterm::event::KeyEvent;
         style::init("unicode");
         let srcs = vec![src("cake", vec![task("a", "ai")])];
-        let key = |o: &mut Overlay, c: char| o.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), &srcs, "jul");
-        let mut o = Overlay::new('g', &srcs, "jul", Some(0));
+        let key = |o: &mut Overlay, c: char| o.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), &srcs);
+        let mut o = Overlay::new('g', &srcs, Some(0));
         key(&mut o, 'd');
         assert!(matches!(&o, Overlay::Gantt(g) if g.scope.period == Period::Week), "the gantt has a day and a week");
         key(&mut o, 'p');
@@ -734,7 +737,7 @@ mod tests {
     #[test]
     fn selection_skips_headings() {
         style::init("unicode");
-        let rows = rows(&[src("cake", vec![task("a", "ai"), task("b", "ai")])], Some(0), "jul");
+        let rows = rows(&[src("cake", vec![task("a", "ai"), task("b", "ai")])], Some(0));
         let a = first(&rows);
         let b = selectable(&rows, a, true);
         assert!(rows[a].store.is_some() && rows[b].store.is_some() && b > a);
@@ -762,7 +765,7 @@ mod tests {
         lone.set_due(Some(day(2))).unwrap();
         let srcs = vec![src("phd", vec![goal, work, reg, lone])];
         let mut o = Gantt::new(Scope { only: Some(0), period: Period::Day }, GanttView::Targets, 0);
-        o.refresh(&srcs, "jul");
+        o.refresh(&srcs);
         let lines = path_lines(&srcs, &o.plans, 100, now, None);
         let t: Vec<String> = lines.iter().map(|(l, _)| l.to_string()).collect();
         let at = |needle: &str| t.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{} not in {:#?}", needle, t));
@@ -795,7 +798,7 @@ mod tests {
         b.set_parent(Some("g".into()));
         let srcs = vec![src("small", vec![task("x", "ai")]), src("big", vec![goal, a, b])];
         let mut o = Pie::new(Scope { only: None, period: Period::Day }, 0);
-        o.refresh(&srcs, "jul");
+        o.refresh(&srcs);
         o.measure = Measure::Done;
         assert_eq!(o.slices(&srcs), vec![("big".to_string(), 2.0)], "empty stores have no slice");
         o.zoom = Some(1);

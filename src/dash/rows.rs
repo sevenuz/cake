@@ -31,7 +31,6 @@ impl Row {
 /// what the lines of a tab are made from
 struct Cx<'a> {
     srcs: &'a [Loaded],
-    user: &'a str,
     /// the all tab: lines start with their store
     all: bool,
 }
@@ -48,7 +47,6 @@ impl Cx<'_> {
 
     /// an item of store `n`: its mark and title, `after` dim, its fields
     fn item(&self, n: usize, mark: &str, i: &Item, after: String, module: Option<Module>) -> Row {
-        let (srcs, user) = (self.srcs, self.user);
         let mut spans = vec![Span::raw("  ")];
         spans.extend(self.prefix(n));
         spans.push(Span::raw(format!("{} {}", mark, i.title())));
@@ -56,7 +54,7 @@ impl Cx<'_> {
             spans.push(Span::styled(format!("  {}", after), dim()));
         }
         // who, prio, estimate, dates: as in the form's tree
-        let f = crate::tui::fields::fields(i, &srcs[n].store, user, 0, false, false);
+        let f = crate::tui::fields::fields(i, &self.srcs[n].store, &self.srcs[n].user, 0, false, false);
         if !f.is_empty() {
             spans.push(Span::raw("  "));
             spans.extend(f);
@@ -73,14 +71,13 @@ impl Cx<'_> {
 }
 
 /// the rows of tab `tab` (None: all stores)
-pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> {
+pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
     let g = style::g();
     let now = util::timestamp();
-    let cx = Cx { srcs, user, all: tab.is_none() };
+    let cx = Cx { srcs, all: tab.is_none() };
     let which: Vec<usize> = tab.map_or((0..srcs.len()).collect(), |t| vec![t]);
     let today = util::format_timestamp(now)[..10].to_string();
     let soon = util::format_timestamp(now + 7 * 86400)[..10].to_string();
-    let mine = |i: &Item| i.assignee().is_some_and(|a| a == user);
 
     let mut running = vec![];
     let mut focus = vec![];
@@ -89,6 +86,7 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>, user: &str) -> Vec<Row> 
     let mut stops = vec![];
     for &n in &which {
         let s = &srcs[n].store;
+        let mine = |i: &Item| i.assignee().is_some_and(|a| *a == srcs[n].user);
         let items: Vec<&Item> = s.get().values().collect();
         // running: timers
         let mut run: Vec<&Item> = items.iter().copied().filter(|i| i.is_started()).collect();

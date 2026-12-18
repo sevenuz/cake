@@ -54,22 +54,22 @@ fn waits(store: &Store, user: &str, now: i64) -> Vec<(i64, i64)> {
 
 /// session lanes: you, the agents of each store (one lane, shaded by how
 /// many sessions worked at once), other people, and what waited on you
-pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
+pub fn sessions(srcs: &[Src], from: i64, to: i64) -> Vec<Lane> {
     let mut you = vec![];
     let mut out = vec![];
     let mut waited = vec![];
     for (n, s) in srcs.iter().enumerate() {
-        for l in s.log.iter().filter(|l| l.who == user) {
+        for l in s.log.iter().filter(|l| l.who == s.user) {
             if overlaps(l.start, l.end, from, to) {
                 you.push(Bar { start: l.start, end: l.end, store: n, fill: if l.kind == "cake" { Fill::Light } else { Fill::Solid } });
             }
         }
         for i in s.store.get().values() {
-            you.extend(i.intervals_of(|who| who == user).into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Solid }));
+            you.extend(i.intervals_of(|who| who == s.user).into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Solid }));
         }
         // per session: several timers of one agent count once
         let ids: Vec<&str> = s.store.get().keys().map(String::as_str).collect();
-        for (name, spans) in [("agents", crate::stats::agent_spans(s.store, &ids, s.log, user)), ("others", crate::stats::other_spans(s.store, &ids, s.log, user))] {
+        for (name, spans) in [("agents", crate::stats::agent_spans(s.store, &ids, s.log, s.user)), ("others", crate::stats::other_spans(s.store, &ids, s.log, s.user))] {
             let bars: Vec<Bar> = spans
                 .into_iter()
                 .filter(|(_, a, b)| overlaps(*a, *b, from, to))
@@ -79,7 +79,7 @@ pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
                 out.push(Lane { name: format!("{} · {}", name, s.name), bars, stacked: true });
             }
         }
-        waited.extend(waits(s.store, user, to).into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Wait }));
+        waited.extend(waits(s.store, s.user, to).into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Wait }));
     }
     let mut lanes = vec![Lane { name: "you".into(), bars: you, stacked: false }];
     lanes.extend(out);
@@ -91,7 +91,7 @@ pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
 
 /// item lanes: one per item worked in [from, to]: its timers, and the
 /// user's chat time on it (light), first started first
-pub fn items(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
+pub fn items(srcs: &[Src], from: i64, to: i64) -> Vec<Lane> {
     let mut out: Vec<Lane> = vec![];
     for (n, s) in srcs.iter().enumerate() {
         let mut by_item: std::collections::BTreeMap<String, Vec<Bar>> = Default::default();
@@ -100,7 +100,7 @@ pub fn items(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
                 by_item.entry(i.id().clone()).or_default().push(Bar { start: a, end: b, store: n, fill: Fill::Solid });
             }
         }
-        for l in s.log.iter().filter(|l| l.who == user) {
+        for l in s.log.iter().filter(|l| l.who == s.user) {
             if let (Some(id), true) = (&l.item, overlaps(l.start, l.end, from, to)) {
                 by_item.entry(id.clone()).or_default().push(Bar { start: l.start, end: l.end, store: n, fill: Fill::Light });
             }
@@ -113,8 +113,8 @@ pub fn items(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
 
 /// store lanes: one per store with everything that ran there; render
 /// shades it by how many bars overlap
-pub fn stores(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
-    let by_session = sessions(srcs, user, from, to);
+pub fn stores(srcs: &[Src], from: i64, to: i64) -> Vec<Lane> {
+    let by_session = sessions(srcs, from, to);
     (0..srcs.len())
         .map(|n| Lane { name: srcs[n].name.to_string(), bars: by_session.iter().flat_map(|l| l.bars.iter().filter(|b| b.store == n).cloned()).collect(), stacked: true })
         .collect()
@@ -552,8 +552,8 @@ mod tests {
         q.set_status(Status::Done);
         s.add(q);
         let log = vec![LogLine::new(0, h, "jul", "chat"), LogLine::new(h, h + 600, "jul", "cake")];
-        let src = Src { name: "cake", store: &s, log: &log };
-        let lanes = sessions(&[src], "jul", 0, 4 * h);
+        let src = Src { name: "cake", store: &s, log: &log, user: "jul" };
+        let lanes = sessions(&[src], 0, 4 * h);
         let names: Vec<&str> = lanes.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["you", "agents · cake"], "the question was asked outside the window");
         assert_eq!(render(&lanes[1], 0, 4 * h, 4, &[Color::Reset], false, false).to_string(), "░▒░░", "a, a+b, b, c");
@@ -574,7 +574,7 @@ mod tests {
         let mut l = LogLine::new(h, 3 * h, "jul", "chat");
         l.item = Some("a".into());
         let log = vec![l];
-        let lanes = items(&[Src { name: "cake", store: &s, log: &log }], "jul", 0, 4 * h);
+        let lanes = items(&[Src { name: "cake", store: &s, log: &log, user: "jul" }], 0, 4 * h);
         let names: Vec<&str> = lanes.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["b", "a"], "first started first, nothing outside the window");
         assert!(!lanes[0].stacked);
@@ -587,8 +587,8 @@ mod tests {
         let mut s = store();
         s.add(task("a", "x", vec![0, 2 * h]));
         s.add(task("b", "y", vec![h, 2 * h]));
-        let src = Src { name: "cake", store: &s, log: &[] };
-        let lanes = stores(&[src], "jul", 0, 2 * h);
+        let src = Src { name: "cake", store: &s, log: &[], user: "jul" };
+        let lanes = stores(&[src], 0, 2 * h);
         assert_eq!(render(&lanes[0], 0, 2 * h, 4, &[Color::Reset], true, false).to_string(), "░░▒▒");
     }
 

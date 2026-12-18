@@ -194,7 +194,7 @@ fn route_interactive(cli: &Cli, ctx: &Ctx) -> Result<bool, Box<dyn Error>> {
     let (root, config) = (&ctx.root, ctx.config);
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && !out::json();
     match &cli.command {
-        None if interactive => dash::run(root, &config.user(root))?,
+        None if interactive => dash::run(root, config)?,
         Some(Commands::Form { modules, at }) => {
             if !interactive {
                 return Err(error::invalid("the form needs a terminal and no --json."));

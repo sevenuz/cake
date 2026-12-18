@@ -1184,3 +1184,19 @@ fn everyone_has_their_own_timer_on_an_item() {
     let log = std::fs::read_dir(d.join(".cake/log")).unwrap().next().unwrap().unwrap().path();
     assert!(std::fs::read_to_string(log).unwrap().contains("\"who\":\"jul/claude-code\""));
 }
+
+#[test]
+fn stats_of_all_stores_know_you_by_each_stores_git_name() {
+    let env = Env::new();
+    let (a, b) = (env.repo("a"), env.repo("b"));
+    for (repo, name) in [(&a, "jul"), (&b, "Julius A")] {
+        git(repo, &["config", "user.name", name]);
+        env.cake_ok(repo, &["init"]);
+        env.cake_ok(repo, &["add", "x", "--task", "-m", "# x"]);
+        env.cake_ok(repo, &["start", "x"]);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let v = json_value(&env, &a, &["stats", "--all"]);
+    let stats = v["stores"].as_array().unwrap().iter().map(|s| &s["stats"]).filter(|s| s["you"].as_i64() > Some(0));
+    assert_eq!(stats.filter(|s| s["others"] == 0).count(), 2, "{}", v);
+}
