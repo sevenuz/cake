@@ -1,17 +1,18 @@
 ---
 id: sync-merge
-status: doing
+status: review
 tags: [git, collab]
 parent: "[[sync]]"
 created: 2026-10-27T12:30:10+01:00
 by: claude-code
+commits: [37be61f]
 sessions: [69b1d969-f2c3-4f41-b58d-a996441f99e2, 81954e9f-9185-4d55-a366-5581de2aacd6, eb1412a2-56ac-4478-9717-6ebac99000ac, 1ed9be18-ebbd-4e14-8abc-cf08798df82d, 035d564d-a24a-4461-aca6-587f1e2d60f9, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: claude-code
 owner: sevenuz
 prio: 10
 estimate: 30m
 time:
-  - 2026-12-18T19:58:01+01:00/
+  - 2026-12-18T19:58:01+01:00/2026-12-18T20:03:51+01:00
 ---
 # Merge driver for sync conflicts
 
@@ -36,3 +37,6 @@ Still a conflict: both changed the same lines above the log, edited old log entr
 Removed on one side and changed on the other: the changed item stays, sync says so.
 
 Not: setup in `cake init` or a committed `.gitattributes`; automatic resolution of overlapping text; rebase.
+
+## Log
+- 2026-12-18 changed: cake sync merges items both sides changed; tests and clippy pass, release built; try: tag an item in one clone, close it in the other, cake sync in both
