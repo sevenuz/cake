@@ -2,7 +2,7 @@
 
 use crate::config::Config;
 use crate::store::Store;
-use crate::{error, git, out, util};
+use crate::{error, git, out, say, util};
 use ratatui::crossterm::style::Stylize;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -38,12 +38,15 @@ impl<'a> StoreSession<'a> {
         Ok(StoreSession { store, root: root.to_path_buf(), config, writes, _lock: lock })
     }
 
-    /// settles tasks (when writing), records the agent session on changed
-    /// items, saves and commits with `message`; the store for the report
+    /// opens done items with open parts again (when writing), records the
+    /// agent session on changed items, saves and commits with `message`; the
+    /// store for the report
     pub fn finish(mut self, message: &str) -> Result<Store, Box<dyn Error>> {
         let (root, config) = (&self.root, self.config);
         if self.writes {
-            self.store.settle();
+            for line in self.store.reopen() {
+                say!("{}", line);
+            }
         }
         if let Some(session) = config.session() {
             self.store.add_session(&session);

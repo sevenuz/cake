@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::error;
+use crate::store::Store;
 
 pub mod merge;
 
@@ -244,6 +245,13 @@ pub fn sync(dir: &Path, notes: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
             return Err(conflict_error(dir));
         }
         git(dir, &["commit", "-q", "--no-edit", "--cleanup=strip"])?;
+    }
+    // one side closed a task, the other added a part to it
+    let mut store = Store::new_except(dir, &[])?;
+    let reopened = store.reopen();
+    if !reopened.is_empty() {
+        commit(dir, &store.save()?, "cake sync: open parts")?;
+        notes.extend(reopened);
     }
     sync_step(dir, "push", &["push", "-q", &remote, "HEAD"])?;
     Ok(())

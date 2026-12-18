@@ -45,7 +45,7 @@ pub(super) fn matches(kind: Module, i: &Item, store: &Store, user: &str, since: 
     match kind {
         // read only: what agents did; finished work is in review instead
         Module::News => status != "review" && news_what(i, user, since).is_some(),
-        Module::Inbox => status == "inbox" || (status == "task" && i.assignee().is_none()),
+        Module::Inbox => status == "inbox" || (status == "task" && i.assignee().is_none() && store.open_parts(i.id()).is_empty()),
         // a task for you that someone else's work waits on
         Module::Answer => status == "task" && is(i.assignee()) && blocks_open,
         Module::Review => status == "review" && (is(i.owner()) || i.owner().is_none()),
@@ -847,6 +847,18 @@ mod tests {
         assert!(matches!(parse(Module::Mine, "due -"), Ok(Change::Due(None))));
         assert!(matches!(parse(Module::Mine, "est"), Ok(Change::Est(e)) if e == "-"));
         assert!(parse(Module::Answer, "who ai").is_err(), "answer has no field commands");
+    }
+
+    #[test]
+    fn a_parent_without_assignee_is_sorted_when_its_parts_are_closed() {
+        let parent = |part: Status| {
+            let mut p = it("part", Some(part), Some("jul"));
+            p.set_parent(Some("plan".into()));
+            let store = store_of(vec![it("plan", Some(Status::Task), None), p]);
+            matches(Module::Inbox, store.get_item("plan").unwrap(), &store, "jul", 0)
+        };
+        assert!(!parent(Status::Task) && !parent(Status::Review));
+        assert!(parent(Status::Done));
     }
 
     #[test]

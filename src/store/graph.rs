@@ -211,29 +211,20 @@ impl Store {
         })
     }
 
-    /// the parts of `id`'s work: children with a status that do not block it
-    /// (a question under a task blocks it, it is no part of its work)
-    fn work_children(&self, id: &str) -> Vec<&Item> {
-        self.items.get(id).map_or(vec![], |i| {
-            i.children()
-                .iter()
-                .filter(|c| !i.blocked_by().contains(c))
-                .filter_map(|c| self.items.get(c))
-                .filter(|c| c.status().is_some_and(|s| s != Status::Dropped))
-                .collect()
-        })
+    /// the parts of `id` still to close: open tasks at any depth below it,
+    /// also in notes; notes and inbox items are no parts. Sorted.
+    pub fn open_parts(&self, id: &str) -> Vec<&Item> {
+        let mut parts = self.descendants(id);
+        parts.retain(|i| matches!(i.status(), Some(Status::Task | Status::Review)));
+        parts.sort_by(|a, b| a.id().cmp(b.id()));
+        parts
     }
 
-    /// open work below `id`
-    pub fn open_children(&self, id: &str) -> usize {
-        self.work_children(id).iter().filter(|c| c.is_open()).count()
-    }
-
-    /// a task without open blockers and open children
+    /// a task without open blockers and open parts
     pub fn is_ready(&self, id: &str) -> bool {
         self.items.get(id).is_some_and(|i| i.status() == Some(Status::Task))
             && !self.is_blocked(id)
-            && self.open_children(id) == 0
+            && self.open_parts(id).is_empty()
     }
 
     /// a person, not an agent: named in the store config, or they own an
@@ -263,37 +254,18 @@ impl Store {
         if others(item) || self.descendants(id).into_iter().any(others) { Status::Review } else { Status::Done }
     }
 
-    /// tasks whose work children are all closed are finished by
-    /// themselves
-    pub fn settle(&mut self) -> Vec<String> {
-        let mut settled = vec![];
-        loop {
-            let ids = self.settle_once();
-            // a done one may be the last part of the next
-            if ids.is_empty() {
-                return settled;
-            }
-            settled.extend(ids);
-        }
-    }
-
-    fn settle_once(&mut self) -> Vec<String> {
-        let ids: Vec<String> = self
+    /// done items with an open part are tasks again; a line for each
+    pub fn reopen(&mut self) -> Vec<String> {
+        let mut open: Vec<(String, String)> = self
             .items
             .values()
-            .filter(|i| i.status() == Some(Status::Task))
-            .filter(|i| {
-                let work = self.work_children(i.id());
-                // a part closed just now: a parent opened again stays open
-                let now = i.children().iter().any(|c| self.dirty.contains(c));
-                now && !work.is_empty() && work.iter().all(|c| !c.is_open())
-            })
-            .map(|i| i.id().to_owned())
+            .filter(|i| i.status() == Some(Status::Done))
+            .filter_map(|i| Some((i.id().clone(), self.open_parts(i.id()).first()?.id().clone())))
             .collect();
-        for id in &ids {
-            let status = self.finished(id);
-            self.get_item_mut(id).unwrap().set_status(status);
+        open.sort();
+        for (id, _) in &open {
+            self.get_item_mut(id).unwrap().set_status(Status::Task);
         }
-        ids
+        open.into_iter().map(|(id, part)| format!("{} is open again: {} in it is open.", id, part)).collect()
     }
 }

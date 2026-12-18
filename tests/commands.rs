@@ -511,9 +511,10 @@ fn workflow_v2_inbox_task_question_review_and_parent() {
     let step = read_item(&d, "step");
     assert!(step.contains("status: task\n") && step.contains("comment (") && step.contains("): shorter please\n"), "{}", step);
 
-    // all parts done: the parent goes to review by itself
+    // all parts done: the parent is ready again, it does not close by itself
     env.cake_ok(&d, &["done", "step", "hint"]);
-    assert!(read_item(&d, "sync").contains("status: review\n"), "{}", read_item(&d, "sync"));
+    assert!(read_item(&d, "sync").contains("status: task\n"), "{}", read_item(&d, "sync"));
+    assert_eq!(ids(&["ready"]), vec!["sync"]);
     env.cake_ok(&d, &["note", "sync"]);
     assert!(!read_item(&d, "sync").contains("status:"));
 }
@@ -707,27 +708,56 @@ fn only_the_work_of_others_needs_a_review() {
     run(&ai, &["start", "mixed"]);
     run(&jul, &["review", "mixed"]);
     status("mixed", "review");
+}
 
-    // parents are done with your last part, else they go to review
-    for (top, plan, part) in [("t1", "p1", "c1"), ("t2", "p2", "c2")] {
-        run(&jul, &["add", top, "--task", "-m", "# top"]);
-        run(&jul, &["add", plan, "--task", "-p", top, "-m", "# plan"]);
-        run(&jul, &["add", part, "--task", "-p", plan, "-m", "# part"]);
+#[test]
+fn a_task_stays_open_while_a_task_in_it_is_open() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let status = |id: &str, s: &str| assert!(read_item(&d, id).contains(&format!("status: {}\n", s)), "{}", read_item(&d, id));
+    let ready = || json_ids(&env, &d, &["ready"]);
+
+    // a part counts through notes, an inbox item and a note do not
+    env.cake_ok(&d, &["add", "plan", "--task", "-m", "# plan"]);
+    env.cake_ok(&d, &["add", "idea", "-p", "plan", "-m", "# idea"]);
+    env.cake_ok(&d, &["add", "doc", "--note", "-p", "plan", "-m", "# doc"]);
+    assert_eq!(ready(), vec!["plan"]);
+    env.cake_ok(&d, &["add", "part", "--task", "-p", "doc", "-m", "# part"]);
+    assert_eq!(ready(), vec!["part"]);
+    for args in [["done", "plan"], ["review", "plan"]] {
+        assert!(env.cake_err(&d, &args).contains("plan has open parts: part."));
     }
-    run(&jul, &["done", "c1"]);
-    status("p1", "done");
-    status("t1", "done");
-    run(&ai, &["start", "c2"]);
-    run(&jul, &["done", "c2"]);
-    status("p2", "review");
-    status("t2", "task");
-    // opened again it stays open, until a part is closed again
-    run(&jul, &["reopen", "p1"]);
-    run(&jul, &["edit", "own", "--tag", "x"]);
-    status("p1", "task");
-    run(&jul, &["reopen", "c1"]);
-    run(&jul, &["done", "c1"]);
-    status("p1", "done");
+    status("plan", "task");
+
+    // the last part closed: ready again, not closed
+    env.cake_ok(&d, &["done", "part"]);
+    status("plan", "task");
+    assert_eq!(ready(), vec!["plan"]);
+    env.cake_ok(&d, &["done", "plan"]);
+    status("plan", "done");
+
+    // a part opened again, sorted from the inbox, added or moved in opens it
+    let reopens = |args: &[&str], part: &str| {
+        let out = env.cake_ok(&d, args);
+        assert!(out.contains(&format!("plan is open again: {} in it is open.", part)), "{:?}: {}", args, out);
+        status("plan", "task");
+        env.cake_ok(&d, &["done", "plan", part]);
+        status("plan", "done");
+    };
+    reopens(&["reopen", "part"], "part");
+    reopens(&["do", "idea"], "idea");
+    reopens(&["add", "new", "--task", "-p", "doc", "-m", "# new"], "new");
+    env.cake_ok(&d, &["add", "box", "--note", "-m", "# box"]);
+    env.cake_ok(&d, &["add", "deep", "--task", "-p", "box", "-m", "# deep"]);
+    reopens(&["edit", "box", "--parent", "plan"], "deep");
+
+    // a dropped part is out of the way, drop takes the whole tree
+    env.cake_ok(&d, &["reopen", "part"]);
+    env.cake_ok(&d, &["drop", "part"]);
+    env.cake_ok(&d, &["done", "plan"]);
+    env.cake_ok(&d, &["reopen", "deep"]);
+    env.cake_ok(&d, &["drop", "plan"]);
+    assert!(json_ids(&env, &d, &["ls"]).is_empty());
 }
 
 #[test]
@@ -1118,11 +1148,11 @@ fn archive_moves_old_closed_subtrees_and_show_still_finds_them() {
     env.cake_ok(&d, &["add", "sub", "--todo", "-p", "old", "-m", "# sub"]);
     env.cake_ok(&d, &["add", "doc", "--note", "-p", "old", "-m", "# doc"]);
     env.cake_ok(&d, &["add", "mixed", "--todo", "-p", "cli", "-m", "# mixed"]);
-    env.cake_ok(&d, &["add", "kid", "--todo", "-p", "mixed", "-m", "# kid"]);
+    env.cake_ok(&d, &["add", "kid", "-p", "mixed", "-m", "# kid"]);
     env.cake_ok(&d, &["done", "sub", "old", "mixed"]);
     // closed just now: not older than 3 months
     assert_eq!(json_value(&env, &d, &["archive"])["archived"], serde_json::json!([]));
-    // a closed parent with an open child stays; notes go along
+    // a closed parent with an inbox item in it stays; notes go along
     let dry = json_value(&env, &d, &["archive", "--older", "0d", "--dry-run"]);
     assert_eq!(dry["archived"], serde_json::json!(["doc", "old", "sub"]));
     assert!(items.join("cli/old.md").is_file());
@@ -1131,7 +1161,7 @@ fn archive_moves_old_closed_subtrees_and_show_still_finds_them() {
     assert!(items.join("archive/cli/old.md").is_file());
     assert!(items.join("archive/cli/old/sub.md").is_file());
     assert!(!items.join("cli/old").exists());
-    assert_eq!(env.cake_ok(&d, &["ls", "-A"]), "· cl cli\n└─ ✓ mi mixed\n   └─ ○ ki kid\n");
+    assert_eq!(env.cake_ok(&d, &["ls", "-A"]), "· cl cli\n└─ ✓ mi mixed\n   └─ ◇ ki kid\n");
     assert!(env.cake_ok(&d, &["ls", "--archive"]).contains("old work"));
     assert!(env.cake_ok(&d, &["show", "ol"]).contains("old work"));
     assert!(env.cake_err(&d, &["add", "old", "-m", "# again"]).contains("archive"));
