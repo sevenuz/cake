@@ -12,6 +12,10 @@ owner: sevenuz
 time:
   sevenuz/claude-code:
     - 2026-12-19T00:41:21+01:00/2026-12-19T00:43:27+01:00
+tokens_in: 4
+tokens_out: 3547
+tokens_cache_read: 161503
+tokens_cache_write: 9559
 ---
 # Fewer aliases, rules that show what applies
 
