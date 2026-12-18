@@ -62,13 +62,13 @@ pub(super) fn card_of(kind: Module, item: &Item, all: &[&Item]) -> (String, Vec<
             (c, o.into_iter().map(|(k, t)| (Some(k), t)).collect())
         }
         _ => {
-            // a parent: its parts with their result
-            let parts: Vec<String> = all
+            // a parent: the tasks in it with their result
+            let tasks: Vec<String> = all
                 .iter()
                 .filter(|c| c.parent() == Some(item.id().as_str()) && c.status().is_some())
                 .map(|c| format!("- {} {}", if status_of(c) == "done" { g.check } else { g.dropped }, c.title()))
                 .collect();
-            let text = if parts.is_empty() { body } else { format!("{}\n\nparts:\n{}", body, parts.join("\n")) };
+            let text = if tasks.is_empty() { body } else { format!("{}\n\ntasks in it:\n{}", body, tasks.join("\n")) };
             (text, vec![(None, "ok, done".into()), (None, "drop".into())])
         }
     };

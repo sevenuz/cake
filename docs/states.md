@@ -59,12 +59,12 @@ cake edit parser --assignee anna    # anna does it, you still check it
 cake give parser anna               # anna's from now on, also for checking
 ```
 
-**A bigger task has parts.** Add them with `-p <id>`. The parts are worked on, the parent waits: `cake done` refuses to close it and names the open parts. When all of them are closed, the parent is ready again and you close it yourself.
+**A bigger task contains tasks.** Add them with `-p <id>`. While one of them is open, the parent waits: `cake done` refuses to close it and names the open tasks. When all of them are closed, the parent is ready again and you close it yourself.
 
-- A part is every task below it, at any depth, also inside a note. Notes and inbox items are no parts.
-- `cake done plan part` closes both at once. `cake review` works once no part is left to do; parts in `review` may be checked together with their parent.
-- A new or reopened part under a closed task opens that task again, also when the part comes in with `cake sync`. cake says so.
-- `cake drop` takes the whole tree, open parts included.
+- Every task below it counts, at any depth, also inside a note. Notes and inbox items don't.
+- `cake done plan step` closes both at once. `cake review` works once no task in it is left to do; those in `review` may be checked together with their parent.
+- A new or reopened task in a closed one opens that one again, also when it comes in with `cake sync`. cake says so.
+- `cake drop` takes the whole tree, open tasks included.
 
 **It won't be done.** `cake drop parser -m "the library does it now"`
 
@@ -88,7 +88,7 @@ A task is **ready** when:
 
 - it is a `task`,
 - none of its `blocked_by` items is open, and
-- it has no open parts.
+- no task in it is open.
 
 `cake ready` lists the ready tasks you can take, by score:
 

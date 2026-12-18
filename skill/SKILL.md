@@ -105,8 +105,8 @@ No depth limit; nest by meaning.
   `[[id]]` link or `--blocked-by`, not a place in the tree.
 - Goals are notes tagged `goal` and may nest (`phd` › `gekkofs` ›
   `gekkofs-paper`); rules and goals apply down the tree.
-- Tasks split as deep as needed; a task with parts is a plan: work the
-  parts first, then finish the plan itself.
+- Tasks split as deep as needed; a task with tasks in it is a plan: work
+  those first, then finish the plan itself.
 - Docs go under their plan. A big design: the `doc` note holds a short
   summary, each topic is an untagged child note; children link each other
   with `[[id]]`. No index, the tree shows them.
@@ -143,12 +143,12 @@ No depth limit; nest by meaning.
 - **Review is for others' work:** your `cake review` always goes to the
   owner; what the owner did alone is done right away.
 
-- **Ready** = task without open blockers and without open parts. Parts are
-  the tasks below it at any depth, also inside notes; notes and inbox items
-  are none. With open parts `cake done` fails and names them, `cake review`
-  while one is still at `task`. When the last part is closed the parent is
-  ready again: check it as a whole, then `cake review` it. A new open part
-  opens a closed parent again.
+- **Ready** = task without open blockers and without an open task in it, at
+  any depth, also inside notes; notes and inbox items don't count. While one
+  is open `cake done` fails and names it, `cake review` while one is still
+  at `task`. When the last one is closed the parent is ready again: check it
+  as a whole, then `cake review` it. A new open task in a closed parent
+  opens it again.
 - **Questions are tasks:** assigned to the user, blocking your task, options
   in the body. The user's answer closes it ("answer: …" appended).
 - **Comments** (the user's change requests, remarks) are appended to the

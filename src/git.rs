@@ -246,11 +246,11 @@ pub fn sync(dir: &Path, notes: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
         }
         git(dir, &["commit", "-q", "--no-edit", "--cleanup=strip"])?;
     }
-    // one side closed a task, the other added a part to it
+    // one side closed a task, the other added a task to it
     let mut store = Store::new_except(dir, &[])?;
     let reopened = store.reopen();
     if !reopened.is_empty() {
-        commit(dir, &store.save()?, "cake sync: open parts")?;
+        commit(dir, &store.save()?, "cake sync: open tasks")?;
         notes.extend(reopened);
     }
     sync_step(dir, "push", &["push", "-q", &remote, "HEAD"])?;

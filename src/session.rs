@@ -38,7 +38,7 @@ impl<'a> StoreSession<'a> {
         Ok(StoreSession { store, root: root.to_path_buf(), config, writes, _lock: lock })
     }
 
-    /// opens done items with open parts again (when writing), records the
+    /// opens done items with an open task in them again (when writing), records the
     /// agent session on changed items, saves and commits with `message`; the
     /// store for the report
     pub fn finish(mut self, message: &str) -> Result<Store, Box<dyn Error>> {

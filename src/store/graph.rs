@@ -211,20 +211,20 @@ impl Store {
         })
     }
 
-    /// the parts of `id` still to close: open tasks at any depth below it,
-    /// also in notes; notes and inbox items are no parts. Sorted.
-    pub fn open_parts(&self, id: &str) -> Vec<&Item> {
-        let mut parts = self.descendants(id);
-        parts.retain(|i| matches!(i.status(), Some(Status::Task | Status::Review)));
-        parts.sort_by(|a, b| a.id().cmp(b.id()));
-        parts
+    /// the open tasks in `id`, at any depth, also inside notes; notes and
+    /// inbox items do not count. Sorted.
+    pub fn open_tasks(&self, id: &str) -> Vec<&Item> {
+        let mut tasks = self.descendants(id);
+        tasks.retain(|i| matches!(i.status(), Some(Status::Task | Status::Review)));
+        tasks.sort_by(|a, b| a.id().cmp(b.id()));
+        tasks
     }
 
-    /// a task without open blockers and open parts
+    /// a task without open blockers and open tasks in it
     pub fn is_ready(&self, id: &str) -> bool {
         self.items.get(id).is_some_and(|i| i.status() == Some(Status::Task))
             && !self.is_blocked(id)
-            && self.open_parts(id).is_empty()
+            && self.open_tasks(id).is_empty()
     }
 
     /// a person, not an agent: named in the store config, or they own an
@@ -254,18 +254,18 @@ impl Store {
         if others(item) || self.descendants(id).into_iter().any(others) { Status::Review } else { Status::Done }
     }
 
-    /// done items with an open part are tasks again; a line for each
+    /// done items with an open task in them are tasks again; a line for each
     pub fn reopen(&mut self) -> Vec<String> {
         let mut open: Vec<(String, String)> = self
             .items
             .values()
             .filter(|i| i.status() == Some(Status::Done))
-            .filter_map(|i| Some((i.id().clone(), self.open_parts(i.id()).first()?.id().clone())))
+            .filter_map(|i| Some((i.id().clone(), self.open_tasks(i.id()).first()?.id().clone())))
             .collect();
         open.sort();
         for (id, _) in &open {
             self.get_item_mut(id).unwrap().set_status(Status::Task);
         }
-        open.into_iter().map(|(id, part)| format!("{} is open again: {} in it is open.", id, part)).collect()
+        open.into_iter().map(|(id, task)| format!("{} is open again: {} in it is open.", id, task)).collect()
     }
 }

@@ -29,8 +29,8 @@ git sync per store (in a project or personal).
 5. **Starting a task nobody has** makes it yours.
 6. **On its due date, a note** comes back to the inbox.
 
-Big goals are made of these too: a task with parts, which can have parts and
-dates of their own.
+Big goals are made of these too: a task with tasks in it, at any depth, each
+with its own dates.
 
 ```
 · research                          a note: never finished

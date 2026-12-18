@@ -514,15 +514,15 @@ pub fn mv_to_store(
 }
 
 
-/// an item with open parts cannot be closed, nor reviewed while one of them
-/// is still to do (parts in review may be checked together with it)
-fn check_parts(store: &Store, id: &str, status: Status) -> Result<(), Box<dyn Error>> {
+/// an item with open tasks in it cannot be closed, nor reviewed while one of
+/// them is still to do (those in review may be checked together with it)
+fn check_open_tasks(store: &Store, id: &str, status: Status) -> Result<(), Box<dyn Error>> {
     let open: Vec<&str> =
-        store.open_parts(id).into_iter().filter(|p| status == Status::Done || p.status() == Some(Status::Task)).map(|p| p.id().as_str()).collect();
+        store.open_tasks(id).into_iter().filter(|p| status == Status::Done || p.status() == Some(Status::Task)).map(|p| p.id().as_str()).collect();
     if open.is_empty() {
         return Ok(());
     }
-    Err(error::invalid(format!("{} has open parts: {}. Close or drop them first.", id, open.join(", "))))
+    Err(error::invalid(format!("{} has open tasks: {}. Close or drop them first.", id, open.join(", "))))
 }
 
 pub fn set_status(
@@ -542,10 +542,10 @@ pub fn set_status(
         }
         item.add_commits(commits);
     }
-    // after all are set: a parent may be closed together with its parts
+    // after all are set: a parent may be closed together with the tasks in it
     if matches!(status, Status::Done | Status::Review) {
         for id in &ids {
-            check_parts(store, id, status)?;
+            check_open_tasks(store, id, status)?;
         }
     }
     say!("{} {}.", ids.len(), status.as_str());
@@ -560,7 +560,7 @@ pub fn review(config: &Config, store: &mut Store, selector: Selector, note: Opti
         config.agent().is_none() && store.get_item(id).is_some_and(|i| i.is_open_to(&user)) && store.finished(id) == Status::Done
     });
     let of = |ids: Vec<String>| Selector { ids, ..Default::default() };
-    // own first: one may be a part of another's
+    // own first: one may be in another's
     if !own.is_empty() {
         set_status(store, of(own), Status::Done, note.clone(), commits)?;
         say!("Your own work needs no review.");

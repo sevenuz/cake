@@ -506,12 +506,12 @@ fn workflow_v2_inbox_task_question_review_and_parent() {
     // step goes to review, its sibling continues once the question is answered
     env.cake_env(&d, &["review", "step", "-m", "named"], &ai);
     env.cake_ok(&d, &["done", "raw", "-m", "b) with -d"]);
-    assert_eq!(ids(&["ready", "--assignee", "claude-code"]), vec!["hint"], "the answered question is no part of hint's work");
+    assert_eq!(ids(&["ready", "--assignee", "claude-code"]), vec!["hint"], "the answered question does not hold hint back");
     env.cake_ok(&d, &["edit", "step", "--comment", "shorter please"]);
     let step = read_item(&d, "step");
     assert!(step.contains("status: task\n") && step.contains("comment (") && step.contains("): shorter please\n"), "{}", step);
 
-    // all parts done: the parent is ready again, it does not close by itself
+    // all tasks in it done: the parent is ready again, it does not close by itself
     env.cake_ok(&d, &["done", "step", "hint"]);
     assert!(read_item(&d, "sync").contains("status: task\n"), "{}", read_item(&d, "sync"));
     assert_eq!(ids(&["ready"]), vec!["sync"]);
@@ -717,43 +717,43 @@ fn a_task_stays_open_while_a_task_in_it_is_open() {
     let status = |id: &str, s: &str| assert!(read_item(&d, id).contains(&format!("status: {}\n", s)), "{}", read_item(&d, id));
     let ready = || json_ids(&env, &d, &["ready"]);
 
-    // a part counts through notes, an inbox item and a note do not
+    // a task counts through notes, an inbox item and a note do not
     env.cake_ok(&d, &["add", "plan", "--task", "-m", "# plan"]);
     env.cake_ok(&d, &["add", "idea", "-p", "plan", "-m", "# idea"]);
     env.cake_ok(&d, &["add", "doc", "--note", "-p", "plan", "-m", "# doc"]);
     assert_eq!(ready(), vec!["plan"]);
-    env.cake_ok(&d, &["add", "part", "--task", "-p", "doc", "-m", "# part"]);
-    assert_eq!(ready(), vec!["part"]);
+    env.cake_ok(&d, &["add", "step", "--task", "-p", "doc", "-m", "# step"]);
+    assert_eq!(ready(), vec!["step"]);
     for args in [["done", "plan"], ["review", "plan"]] {
-        assert!(env.cake_err(&d, &args).contains("plan has open parts: part."));
+        assert!(env.cake_err(&d, &args).contains("plan has open tasks: step."));
     }
     status("plan", "task");
 
-    // the last part closed: ready again, not closed
-    env.cake_ok(&d, &["done", "part"]);
+    // the last one closed: ready again, not closed
+    env.cake_ok(&d, &["done", "step"]);
     status("plan", "task");
     assert_eq!(ready(), vec!["plan"]);
     env.cake_ok(&d, &["done", "plan"]);
     status("plan", "done");
 
-    // a part opened again, sorted from the inbox, added or moved in opens it
-    let reopens = |args: &[&str], part: &str| {
+    // a task opened again, sorted from the inbox, added or moved in opens it
+    let reopens = |args: &[&str], step: &str| {
         let out = env.cake_ok(&d, args);
-        assert!(out.contains(&format!("plan is open again: {} in it is open.", part)), "{:?}: {}", args, out);
+        assert!(out.contains(&format!("plan is open again: {} in it is open.", step)), "{:?}: {}", args, out);
         status("plan", "task");
-        env.cake_ok(&d, &["done", "plan", part]);
+        env.cake_ok(&d, &["done", "plan", step]);
         status("plan", "done");
     };
-    reopens(&["reopen", "part"], "part");
+    reopens(&["reopen", "step"], "step");
     reopens(&["do", "idea"], "idea");
     reopens(&["add", "new", "--task", "-p", "doc", "-m", "# new"], "new");
     env.cake_ok(&d, &["add", "box", "--note", "-m", "# box"]);
     env.cake_ok(&d, &["add", "deep", "--task", "-p", "box", "-m", "# deep"]);
     reopens(&["edit", "box", "--parent", "plan"], "deep");
 
-    // a dropped part is out of the way, drop takes the whole tree
-    env.cake_ok(&d, &["reopen", "part"]);
-    env.cake_ok(&d, &["drop", "part"]);
+    // a dropped task is out of the way, drop takes the whole tree
+    env.cake_ok(&d, &["reopen", "step"]);
+    env.cake_ok(&d, &["drop", "step"]);
     env.cake_ok(&d, &["done", "plan"]);
     env.cake_ok(&d, &["reopen", "deep"]);
     env.cake_ok(&d, &["drop", "plan"]);

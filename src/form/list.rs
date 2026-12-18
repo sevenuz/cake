@@ -45,7 +45,7 @@ pub(super) fn matches(kind: Module, i: &Item, store: &Store, user: &str, since: 
     match kind {
         // read only: what agents did; finished work is in review instead
         Module::News => status != "review" && news_what(i, user, since).is_some(),
-        Module::Inbox => status == "inbox" || (status == "task" && i.assignee().is_none() && store.open_parts(i.id()).is_empty()),
+        Module::Inbox => status == "inbox" || (status == "task" && i.assignee().is_none() && store.open_tasks(i.id()).is_empty()),
         // a task for you that someone else's work waits on
         Module::Answer => status == "task" && is(i.assignee()) && blocks_open,
         Module::Review => status == "review" && (is(i.owner()) || i.owner().is_none()),
@@ -850,9 +850,9 @@ mod tests {
     }
 
     #[test]
-    fn a_parent_without_assignee_is_sorted_when_its_parts_are_closed() {
-        let parent = |part: Status| {
-            let mut p = it("part", Some(part), Some("jul"));
+    fn a_parent_without_assignee_is_sorted_when_its_tasks_are_closed() {
+        let parent = |status: Status| {
+            let mut p = it("step", Some(status), Some("jul"));
             p.set_parent(Some("plan".into()));
             let store = store_of(vec![it("plan", Some(Status::Task), None), p]);
             matches(Module::Inbox, store.get_item("plan").unwrap(), &store, "jul", 0)

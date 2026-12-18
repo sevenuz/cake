@@ -420,7 +420,7 @@ fn dropped_on_one_side_and_moved_on_the_other_is_archived() {
 }
 
 #[test]
-fn a_part_added_on_the_other_side_opens_a_closed_task() {
+fn a_task_added_on_the_other_side_opens_a_closed_task() {
     let env = Env::new();
     let a = env.repo("a");
     env.cake_ok(&a, &["init"]);
@@ -431,9 +431,9 @@ fn a_part_added_on_the_other_side_opens_a_closed_task() {
 
     env.cake_ok(&a, &["done", "plan"]);
     env.cake_ok(&a, &["sync"]);
-    env.cake_ok(&b, &["add", "part", "--task", "-p", "plan", "-m", "# part"]);
+    env.cake_ok(&b, &["add", "step", "--task", "-p", "plan", "-m", "# step"]);
     let out = env.cake_ok(&b, &["sync"]);
-    assert!(out.contains("plan is open again: part in it is open."), "{}", out);
+    assert!(out.contains("plan is open again: step in it is open."), "{}", out);
     assert!(!env.cake_ok(&a, &["sync"]).contains("open again"), "already opened by b");
     for repo in [&a, &b] {
         let plan = fs::read_to_string(repo.join(".cake/items/plan.md")).unwrap();
