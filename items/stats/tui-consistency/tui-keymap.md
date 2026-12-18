@@ -8,6 +8,7 @@ by: claude-code
 sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: ai
 owner: sevenuz
+prio: 5
 estimate: 3h
 ---
 # Dashboard keys through the shared keymap
