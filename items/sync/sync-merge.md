@@ -1,6 +1,6 @@
 ---
 id: sync-merge
-status: task
+status: doing
 tags: [git, collab]
 parent: "[[sync]]"
 created: 2026-10-27T12:30:10+01:00
@@ -10,6 +10,8 @@ assignee: claude-code
 owner: sevenuz
 prio: 10
 estimate: 30m
+time:
+  - 2026-12-18T19:58:01+01:00/
 ---
 # Merge driver for sync conflicts
 
