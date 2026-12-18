@@ -1,10 +1,11 @@
 ---
 id: time-who
-status: doing
+status: review
 tags: [collab]
 parent: "[[stats]]"
 created: 2026-12-18T20:38:37+01:00
 by: claude-code
+commits: [6615c37, 6515c84]
 sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: claude-code
 owner: sevenuz
@@ -13,7 +14,7 @@ estimate: 1h
 time:
   sevenuz/claude-code:
     - 2026-12-18T20:38:38+01:00/2026-12-18T20:42:06+01:00
-    - 2026-12-18T20:44:53+01:00/
+    - 2026-12-18T20:44:53+01:00/2026-12-18T20:44:53+01:00
 ---
 # Tracked time per participant
 
@@ -41,3 +42,6 @@ time:
 Done when: two people track time on one item at once, sync keeps both, and stats show a colleague under others; all stores of the user are migrated.
 
 Not: a name on every interval (repeats it); reading the old format.
+
+## Log
+- 2026-12-18 changed: time per participant in items, session log, stats, timeline, form and hook; five stores migrated; try: cake start on one item as two people, cake stats
