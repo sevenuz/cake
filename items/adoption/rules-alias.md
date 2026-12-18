@@ -8,6 +8,9 @@ by: claude-code
 sessions: [89a5befd-b71b-407d-9782-a6052d24c2d3]
 assignee: claude-code
 owner: sevenuz
+time:
+  sevenuz/claude-code:
+    - 2026-12-19T00:41:21+01:00/
 ---
 # Fewer aliases, rules that show what applies
 
