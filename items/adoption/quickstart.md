@@ -3,7 +3,7 @@ id: quickstart
 status: task
 tags: [collab, doc]
 parent: "[[adoption]]"
-blocked_by: ["[[sync-merge]]", "[[ls-find]]", "[[short-help]]", "[[simple-flow]]", "[[tui-filter]]", "[[overview-focus]]"]
+blocked_by: ["[[sync-merge]]", "[[ls-find]]", "[[short-help]]", "[[simple-flow]]", "[[tui-filter]]", "[[overview-focus]]", "[[rule-parts]]", "[[rule-owner]]", "[[note-due]]"]
 created: 2026-12-18T19:48:17+01:00
 by: claude-code
 sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
