@@ -4,12 +4,13 @@ tags: [doc]
 parent: "[[gantt-rework]]"
 created: 2026-11-20T21:56:15+01:00
 by: claude-code
-sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d]
+sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 owner: sevenuz
 ---
 # Gantt critical path design
 
 Context: the gantt view 3 (critical path) shows one goal note with a deadline at a time and starts every task at "now", so on the phd store all bars are one block at the left and only one deadline line shows.
+
 Why: it cannot answer "what do I do next, and does it fit every date I promised".
 
 Decided (user, 2026-11-20):

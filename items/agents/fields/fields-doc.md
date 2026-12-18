@@ -4,12 +4,13 @@ tags: [doc]
 parent: "[[fields]]"
 created: 2026-11-18T16:29:39+01:00
 by: claude-code
-sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657]
+sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 owner: sevenuz
 ---
 # Free header fields
 
 Context: agreed in chat 2026-11-18. The item header gets a generic map for keys cake does not know; agent-specific code and the Claude Code hook leave the core; stats becomes declarative.
+
 Why: cake should stay a plain tool; agents, harnesses and people add the keys they need without code changes.
 
 Decided:

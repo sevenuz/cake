@@ -4,7 +4,7 @@ tags: [doc]
 parent: "[[workflow-v2]]"
 created: 2026-11-13T23:13:42+01:00
 by: claude-code
-sessions: [81954e9f-9185-4d55-a366-5581de2aacd6, 1ed9be18-ebbd-4e14-8abc-cf08798df82d]
+sessions: [81954e9f-9185-4d55-a366-5581de2aacd6, 1ed9be18-ebbd-4e14-8abc-cf08798df82d, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 ---
 # Workflow v2 design: decisions, reasons, details
 
@@ -161,6 +161,7 @@ Day 1: the user captured "renew passport", "blog post about cake",
 "sync errors unclear" with cake add. `cake`: sort: passport task (move
 to the global store), blog note, sync errors task; assign: passport me
 due fri, sync errors ai deadline 30.11. prio 2; triage runs.
+
 Agent run: sync errors is split into "name the failed git step" (task,
 ai) and "hint per error type" (task, ai); question "show git's raw
 message too?" (task for the user, blocks the hint task); works on the

@@ -5,7 +5,7 @@ parent: "[[fields]]"
 created: 2026-11-18T16:46:24+01:00
 by: claude-code
 commits: [5fda1ab]
-sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657]
+sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 closed: 2026-11-18T17:09:21+01:00
 assignee: claude-code
 owner: sevenuz
@@ -20,7 +20,9 @@ tokens_cache_write: 55680
 # Fields: keep unknown header keys
 
 Why: everything beyond the core keys must survive read and write.
+
 Change: the item parser keeps unknown keys in an ordered map, writes them back in place; `show`/`--json` include them; `edit --set/--add/--unset`; `ls --where/--has`.
+
 Done when: round trip keeps order and values, the CLI flags are tested.
 
 ## Log

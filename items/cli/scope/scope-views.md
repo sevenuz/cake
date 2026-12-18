@@ -6,7 +6,7 @@ blocked_by: ["[[scope-link]]"]
 created: 2026-11-18T16:15:24+01:00
 by: claude-code
 commits: [712f1cd]
-sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657]
+sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 closed: 2026-11-18T22:30:22+01:00
 assignee: sevenuz
 owner: sevenuz
@@ -21,7 +21,9 @@ tokens_cache_write: 24376
 # Scope: ls, ready and form show the goal's subtree
 
 Why: a session in a linked dir should see and work only on that goal.
+
 Change: `ls`, `ready` and the form filter to the default goal's subtree; `--all` lifts it; `stats` stays store-wide.
+
 Done when: tested in a linked dir with and without `--all`, and `cake ready` there gives only subtree tasks.
 
 ## Log

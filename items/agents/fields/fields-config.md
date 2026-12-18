@@ -6,7 +6,7 @@ blocked_by: ["[[fields-map]]"]
 created: 2026-11-18T16:46:24+01:00
 by: claude-code
 commits: [695dd95]
-sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657]
+sessions: [0282881a-f64f-4b2f-ba4d-30f5d674e657, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 closed: 2026-11-18T21:55:13+01:00
 assignee: claude-code
 owner: sevenuz
@@ -21,7 +21,9 @@ tokens_cache_write: 32742
 # Fields: types and derived formulas in config
 
 Why: stats needs numbers and formulas without knowing what they mean.
+
 Change: config `fields` with types and `derive` formulas (evalexpr); `--add` sums numbers; derived values computed at read time, errors as `?` plus one warning.
+
 Done when: the hjson example of [[fields-doc]] loads and computes, tested.
 
 ## Log

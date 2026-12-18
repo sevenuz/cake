@@ -4,7 +4,7 @@ tags: [doc]
 parent: "[[design]]"
 created: 2026-11-21T03:21:33+01:00
 by: claude-code
-sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d]
+sessions: [1ed9be18-ebbd-4e14-8abc-cf08798df82d, e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
 ---
 # Code review round 2026-11-21: what changed
 
@@ -19,5 +19,6 @@ On main (tests pass, release binary built from 3d5fab8):
 
 - TUI refactor (merged 2026-11-22, 3d5fab8): shared src/tui helpers; the dashboard survives a rebuilt binary (a failing cake call shows a note); dashboard rows cached, stores reread only on a disk change or once a minute; src/dash/ split, Overlay an enum of Pie, Stats, Gantt; theme colors parsed once; form: one Module enum, one key table for key line and handling, split into screen.rs, card.rs, change.rs, pure module navigation; form changes run in process (src/actions.rs: one store session and one commit per change instead of 2-3 cake calls); the form reads Store/Item, not cake ls JSON. Clippy: no warnings.
 - Check in the terminal: running timers and clock views may lag up to a minute; leaving and reopening an overlay resets the pie measure and gantt view; answers saved with the option's real letter; :all still commits per child.
+
 Skipped on purpose: serde item header (byte format), archive unification, score weights still global.
 
