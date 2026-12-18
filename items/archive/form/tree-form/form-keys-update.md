@@ -1,6 +1,6 @@
 ---
 id: form-keys-update
-status: dropped
+status: task
 parent: "[[tree-form]]"
 created: 2026-11-14T13:14:14+01:00
 by: claude-code

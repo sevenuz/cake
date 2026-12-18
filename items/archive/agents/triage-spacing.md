@@ -1,6 +1,6 @@
 ---
 id: triage-spacing
-status: dropped
+status: task
 parent: "[[agents]]"
 created: 2026-11-19T17:29:11+01:00
 by: sevenuz

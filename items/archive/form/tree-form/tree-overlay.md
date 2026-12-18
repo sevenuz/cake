@@ -1,6 +1,6 @@
 ---
 id: tree-overlay
-status: dropped
+status: task
 parent: "[[tree-form]]"
 blocked_by: ["[[tree-widget]]", "[[jk-in-navigation]]"]
 created: 2026-11-14T11:59:44+01:00

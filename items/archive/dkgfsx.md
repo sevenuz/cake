@@ -1,6 +1,6 @@
 ---
 id: dkgfsx
-status: dropped
+status: task
 tags: [workflow]
 created: 2026-10-27T13:29:58+01:00
 by: claude-code

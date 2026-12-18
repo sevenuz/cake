@@ -1,6 +1,6 @@
 ---
 id: handoff
-status: dropped
+status: task
 tags: [doc, handoff]
 created: 2026-11-14T01:17:36+01:00
 by: claude-code

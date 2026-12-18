@@ -1,6 +1,6 @@
 ---
 id: jk-not-working-close
-status: dropped
+status: task
 tags: [form-feedback]
 created: 2026-11-14T00:23:45+01:00
 by: sevenuz

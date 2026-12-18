@@ -1,6 +1,6 @@
 ---
 id: vfqt3q
-status: dropped
+status: task
 tags: [stats]
 parent: "[[stats]]"
 created: 2026-10-27T13:29:58+01:00

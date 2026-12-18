@@ -1,6 +1,6 @@
 ---
 id: id-prefix-header
-status: dropped
+status: task
 parent: "[[cli]]"
 created: 2026-11-19T14:10:59+01:00
 by: sevenuz

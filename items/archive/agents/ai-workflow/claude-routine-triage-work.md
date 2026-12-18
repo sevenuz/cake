@@ -1,6 +1,6 @@
 ---
 id: claude-routine-triage-work
-status: dropped
+status: task
 tags: [plan]
 parent: "[[ai-workflow]]"
 blocked_by: ["[[skill-triage-loop-ask]]"]

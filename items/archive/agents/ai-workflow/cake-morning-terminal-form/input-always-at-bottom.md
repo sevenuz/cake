@@ -1,6 +1,6 @@
 ---
 id: input-always-at-bottom
-status: dropped
+status: task
 parent: "[[cake-morning-terminal-form]]"
 created: 2026-11-13T19:35:29+01:00
 by: sevenuz

@@ -1,6 +1,6 @@
 ---
 id: sync-passphrase
-status: dropped
+status: task
 parent: "[[sync-key-twice]]"
 blocked_by: ["[[how-should-sync-ask]]"]
 created: 2026-11-13T18:23:28+01:00

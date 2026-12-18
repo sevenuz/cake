@@ -1,6 +1,6 @@
 ---
 id: session-note
-status: dropped
+status: task
 parent: "[[plan-handoff]]"
 blocked_by: ["[[agent-metadata-field]]"]
 created: 2026-11-14T22:57:08+01:00

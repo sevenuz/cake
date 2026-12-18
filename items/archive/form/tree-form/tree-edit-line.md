@@ -1,6 +1,6 @@
 ---
 id: tree-edit-line
-status: dropped
+status: task
 parent: "[[tree-form]]"
 blocked_by: ["[[tree-widget]]", "[[edit-line-fields]]"]
 created: 2026-11-14T11:59:44+01:00

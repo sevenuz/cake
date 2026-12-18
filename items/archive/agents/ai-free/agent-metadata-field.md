@@ -1,6 +1,6 @@
 ---
 id: agent-metadata-field
-status: dropped
+status: task
 parent: "[[ai-free]]"
 created: 2026-11-14T22:57:07+01:00
 by: claude-code
