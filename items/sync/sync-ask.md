@@ -1,10 +1,11 @@
 ---
 id: sync-ask
-status: doing
+status: review
 tags: [collab]
 parent: "[[sync]]"
 created: 2026-12-18T20:28:18+01:00
 by: claude-code
+commits: [9c89964]
 sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: ai
 owner: sevenuz
@@ -12,7 +13,7 @@ prio: 9
 estimate: 45m
 time:
   sevenuz/claude-code:
-    - 2026-12-18T22:02:20+01:00/
+    - 2026-12-18T22:02:20+01:00/2026-12-18T22:08:43+01:00
 ---
 # Ask on a text conflict during sync
 
@@ -44,3 +45,6 @@ theirs   anna, today 17:12
 Done when: a text conflict and a same-id conflict are solved without opening a file; tests for each key and for `--json`.
 
 Not: deciding automatically (loses someone's words).
+
+## Log
+- 2026-12-18 changed: cake sync asks yours/theirs/both/edit per place, a new id when two new items share one, items moved by both sides merge; try: change the same line in two clones, then cake sync
