@@ -205,7 +205,7 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
         }
         Change::Timer(true) => {
             crate::agent::Policy::new(config).check_start(store)?;
-            commands::start(store, one(id))?;
+            commands::start(config, store, one(id))?;
             String::new()
         }
         Change::Timer(false) => {

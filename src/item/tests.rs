@@ -12,8 +12,10 @@ closed: 2026-10-23T18:00:00+02:00
 due: 2026-10-30
 prio: 2
 time:
-  - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00
-  - 2026-10-22T14:00:00+02:00/
+  jul:
+    - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00
+  jul/codex:
+    - 2026-10-22T14:00:00+02:00/
 custom: kept
 other: [1, 2]
 ---
@@ -56,16 +58,16 @@ fn malformed_known_field_is_an_error() {
 #[test]
 fn start_sets_doing_and_stop_closes_interval() {
     let mut item = Item::new("id3".to_string(), vec![], None, vec![]);
-    item.start().unwrap();
+    item.start("jul").unwrap();
     assert!(item.to_markdown().contains("status: doing\n"));
-    item.stop().unwrap();
+    item.stop("jul").unwrap();
     assert!(!item.is_started());
 }
 
 #[test]
 fn done_stops_timer_and_sets_closed_reopen_clears_it() {
     let mut item = Item::new("a".into(), vec![], None, vec![]);
-    item.start().unwrap();
+    item.start("jul").unwrap();
     item.set_status(Status::Done);
     assert!(!item.is_started());
     assert!(item.to_markdown().contains("status: done\n"));
@@ -108,6 +110,7 @@ fn title_and_json_fields() {
     assert_eq!(json["status"], "doing");
     assert_eq!(json["parent"], "p0x7qe");
     assert_eq!(json["running"], true);
+    assert_eq!((json["time"][0]["who"].as_str(), json["time"][1]["who"].as_str()), (Some("jul"), Some("jul/codex")));
     assert_eq!(json["time"][0]["end"], "2026-10-22T10:40:00+02:00");
     assert!(json["time"][1]["end"].is_null());
     assert_eq!(json["fields"]["custom"], "kept");
@@ -125,7 +128,7 @@ fn written_header_bytes_stay_the_same() {
         "---\nid: k3f9a2\nstatus: review\ntags: [cake, \"two words\", -dash]\nparent: \"[[p0x7qe]]\"\nblocked_by: [\"[[m2k8zz]]\", \"[[a b]]\"]\n\
          created: 2026-10-22T09:12:00+02:00\nby: jul\ncommits: [abc123]\nsessions: [s-1, \"s 2\"]\n\
          closed: 2026-10-23T18:00:00+02:00\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\n\
-         prio: 2\nestimate: 2h30m\ntime:\n  - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00\n\
+         prio: 2\nestimate: 2h30m\ntime:\n  \"jul a\":\n    - 2026-10-22T09:15:00+02:00/2026-10-22T10:40:00+02:00\n\
          custom: kept\nlist: [1, two]\nnested: {a: 1}\n---\n# Title\n\nbody\n",
         "x",
         0,
@@ -136,7 +139,7 @@ fn written_header_bytes_stay_the_same() {
         "---\nid: k3f9a2\nstatus: review\ntags: [cake, \"two words\", \"-dash\"]\nparent: \"[[p0x7qe]]\"\n\
          blocked_by: [\"[[m2k8zz]]\", \"[[a b]]\"]\ncreated: {}\nby: jul\ncommits: [abc123]\nsessions: [s-1, \"s 2\"]\n\
          closed: {}\ndue: 2026-10-30\ndeadline: 2026-11-30\nassignee: claude-code\nowner: jul\nprio: 2\n\
-         estimate: 2h30m\ntime:\n  - {}/{}\ncustom: kept\nlist:\n- 1\n- two\nnested:\n  a: 1\n---\n# Title\n\nbody\n",
+         estimate: 2h30m\ntime:\n  \"jul a\":\n    - {}/{}\ncustom: kept\nlist:\n- 1\n- two\nnested:\n  a: 1\n---\n# Title\n\nbody\n",
         t("2026-10-22T09:12:00+02:00"),
         t("2026-10-23T18:00:00+02:00"),
         t("2026-10-22T09:15:00+02:00"),

@@ -118,11 +118,11 @@ fn header(b: &Item, o: &Item, t: &Item, notes: &mut Vec<String>) -> Item {
 
     let (time, dropped) = times(&b.timetrack, &o.timetrack, &t.timetrack);
     m.timetrack = time;
-    if let Some(start) = dropped {
-        note("time", Some("the timer that started first".into()), Some(format!("the one since {}", util::format_timestamp(start))));
+    for i in dropped {
+        note("time", Some(format!("the first running timer of {}", i.who)), Some(format!("the one since {}", util::format_timestamp(i.start))));
     }
     if !matches!(m.status, Some(Status::Task | Status::Doing)) {
-        if let Some(i) = m.timetrack.last_mut().filter(|i| i.end.is_none()) {
+        for i in m.timetrack.iter_mut().filter(|i| i.end.is_none()) {
             i.end = Some(m.closed.unwrap_or_else(util::timestamp).max(i.start));
         }
     }
@@ -178,33 +178,36 @@ fn sum(base: Option<&Value>, ours: &Number, theirs: &Number) -> Number {
     (f(ours) + f(theirs) - f(&base)).into()
 }
 
-/// intervals of both sides by start, stopped ones win over running ones; a
-/// running one comes last, as the parser expects. With two running timers
-/// the earlier stays and the start of the other is returned.
-fn times(base: &[Interval], ours: &[Interval], theirs: &[Interval]) -> (Vec<Interval>, Option<i64>) {
-    let find = |v: &[Interval], start: i64| v.iter().find(|i| i.start == start).copied();
+/// intervals of both sides, per participant by start, stopped ones win over
+/// running ones; a running one is their last, as the parser expects. Who
+/// started a timer on both sides keeps the earlier; the other ones are
+/// returned.
+fn times(base: &[Interval], ours: &[Interval], theirs: &[Interval]) -> (Vec<Interval>, Vec<Interval>) {
+    let find = |v: &[Interval], i: &Interval| v.iter().find(|x| x.who == i.who && x.start == i.start).cloned();
     let mut all: Vec<Interval> = vec![];
     for i in ours.iter().chain(theirs) {
-        if find(&all, i.start).is_some() {
+        if find(&all, i).is_some() {
             continue;
         }
-        match (find(base, i.start), find(ours, i.start), find(theirs, i.start)) {
+        match (find(base, i), find(ours, i), find(theirs, i)) {
             (b, Some(o), Some(t)) => {
                 let end = if o.end.is_none() || b.is_some_and(|b| b.end == o.end) { t.end } else { o.end };
-                all.push(Interval { start: i.start, end });
+                all.push(Interval { end, ..i.clone() });
             }
-            (None, _, _) => all.push(*i),
+            (None, _, _) => all.push(i.clone()),
             // removed on one side
             (Some(_), _, _) => (),
         }
     }
     all.sort_by_key(|i| (i.end.is_none(), i.start));
-    let first = all.iter().position(|i| i.end.is_none());
-    let dropped = first.and_then(|f| all.get(f + 1)).map(|i| i.start);
-    if let Some(f) = first {
-        all.truncate(f + 1);
-    }
-    (all, dropped)
+    let mut running: Vec<String> = vec![];
+    all.into_iter().partition(|i| {
+        let second = i.end.is_none() && running.contains(&i.who);
+        if i.end.is_none() {
+            running.push(i.who.clone());
+        }
+        !second
+    })
 }
 
 fn body(base: &str, ours: &str, theirs: &str, text: TextMerge) -> Result<(String, bool), Box<dyn std::error::Error>> {
@@ -326,8 +329,8 @@ mod tests {
     }
 
     #[test]
-    fn time_keeps_both_and_at_most_one_running() {
-        let t = |v: &[&str]| format!("status: doing\ntime:\n{}", v.iter().map(|i| format!("  - {}\n", i)).collect::<String>());
+    fn time_keeps_both_and_one_running_timer_each() {
+        let t = |v: &[&str]| format!("status: doing\ntime:\n  jul:\n{}", v.iter().map(|i| format!("    - {}\n", i)).collect::<String>());
         let (a, a_end) = ("2026-12-18T10:00:00+01:00/", "2026-12-18T10:00:00+01:00/2026-12-18T10:30:00+01:00");
         let b_end = "2026-12-18T11:00:00+01:00/2026-12-18T11:10:00+01:00";
         let b = "2026-12-18T11:00:00+01:00/";
@@ -341,6 +344,11 @@ mod tests {
         let (m, notes) = headers("status: doing\n", &t(&[b]), &t(&[a]));
         assert_eq!(m.timetrack.len(), 1);
         assert!(notes[0].contains("timer"), "{:?}", notes);
+        // two people at once: both timers run on
+        let bo = format!("status: doing\ntime:\n  bo:\n    - {}\n", b);
+        let (m, notes) = headers("status: task\n", &t(&[a]), &bo);
+        assert_eq!(m.running(), ["jul", "bo"]);
+        assert!(notes.is_empty());
         // closed on the other side: the timer ends with it
         let (m, _) = headers("status: task\n", &t(&[a]), "status: done\nclosed: 2026-12-18T10:20:00+01:00\n");
         assert_eq!(m.tracked_seconds(), 20 * 60);

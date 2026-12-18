@@ -151,7 +151,7 @@ fn action(module: Module, act: Act, item: &Item, whos: &[String]) -> Option<(Cha
         Do::Drop => Change::Status("dropped"),
         Do::Task => Change::Status("task"),
         Do::Note => Change::Status("note"),
-        Do::Timer => Change::Timer(status_of(item) != "doing"),
+        Do::Timer => Change::Timer(whos.first().is_none_or(|user| item.stoppable(user).is_empty())),
         Do::Hold => Change::Hold,
         Do::Who => {
             let at = item.assignee().and_then(|w| whos.iter().position(|x| x == w));
@@ -802,12 +802,17 @@ mod tests {
         assert!(line(Module::News).contains("read only:  s stop agent"), "{}", line(Module::News));
         let mut item = it("a", Some(Status::Doing), Some("jul"));
         item.set_priority(Some(3)).unwrap();
+        item.add_time("jul/claude-code", vec![0]);
         let whos = vec!["jul".to_string(), "ai".to_string()];
         let act = |m: Module, a: Act| action(m, a, &item, &whos);
         assert!(matches!(act(Module::Inbox, Act::Note), Some((Change::Status("note"), true))));
         assert!(matches!(act(Module::All, Act::Note), Some((Change::Status("note"), false))), "ALL parks a task in place");
         assert!(act(Module::Answer, Act::Drop).is_none(), "answers are not dropped");
-        assert!(matches!(act(Module::Mine, Act::Timer), Some((Change::Timer(false), false))), "doing: stop");
+        assert!(matches!(act(Module::Mine, Act::Timer), Some((Change::Timer(false), false))), "your agent runs: stop");
+        let mut other = item.clone();
+        other.stop("jul").unwrap();
+        other.add_time("bo", vec![0]);
+        assert!(matches!(action(Module::Mine, Act::Timer, &other, &whos), Some((Change::Timer(true), false))), "only bo runs: start yours");
         assert!(matches!(act(Module::News, Act::Timer), Some((Change::Hold, true))));
         assert!(matches!(act(Module::Mine, Act::Who), Some((Change::Who(Some(w)), false)) if w == "ai"));
         assert!(matches!(act(Module::Inbox, Act::Prio), Some((Change::Prio(None), false))), "after 3: none");

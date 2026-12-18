@@ -141,7 +141,7 @@ fn expected_work_is_the_estimate_else_the_median_of_done_tasks() {
         let mut i = item(id, None, vec![]);
         i.set_status(Status::Done);
         i.set_assignee(Some("claude-code".into()));
-        i.set_timetrack(vec![0, secs]);
+        i.add_time("jul", vec![0, secs]);
         s.add(i);
     }
     let mut open = item("open", None, vec![]);

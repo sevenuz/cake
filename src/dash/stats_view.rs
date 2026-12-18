@@ -62,17 +62,20 @@ pub(super) fn paint_stats(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], s
     let compact = inner.width < 80;
     let cols = stats::shown();
     let sums_head: String = cols.iter().map(|c| format!("  {:>7}", cut(c, 7))).collect();
+    // the other people's column only where others work
+    let any = table.iter().any(|s| s.numbers.others > 0);
+    let other = |v: &str| if any { format!("  {:>6}", v) } else { String::new() };
     let head = if compact {
-        format!("{:w$}  {:>6}  {:>6}{}  {:>4}", "", "you", "agents", sums_head, "done", w = w)
+        format!("{:w$}  {:>6}  {:>6}{}{}  {:>4}", "", "you", "agents", other("others"), sums_head, "done", w = w)
     } else {
-        format!("{:w$}  {:>6}  {:>6}{}  {:>4}  {}", "", "you", "agents", sums_head, "done", scope.period.bucket(), w = w)
+        format!("{:w$}  {:>6}  {:>6}{}{}  {:>4}  {}", "", "you", "agents", other("others"), sums_head, "done", scope.period.bucket(), w = w)
     };
     let row = |name: &str, n: &stats::Numbers, buckets: String| {
         let sums: String = cols.iter().map(|c| format!("  {:>7}", stats::human(n.sum(c)))).collect();
         if compact {
-            return format!("{:w$}  {:>6}  {:>6}{}  {:>4}", cut(name, w), hm(n.you), hm(n.agents), sums, n.done, w = w);
+            return format!("{:w$}  {:>6}  {:>6}{}{}  {:>4}", cut(name, w), hm(n.you), hm(n.agents), other(&hm(n.others)), sums, n.done, w = w);
         }
-        format!("{:w$}  {:>6}  {:>6}{}  {:>4}  {}", cut(name, w), hm(n.you), hm(n.agents), sums, n.done, buckets, w = w)
+        format!("{:w$}  {:>6}  {:>6}{}{}  {:>4}  {}", cut(name, w), hm(n.you), hm(n.agents), other(&hm(n.others)), sums, n.done, buckets, w = w)
     };
     let mut lines = vec![Line::from(Span::styled(head, dim()))];
     let shown = scope.picked(srcs.len());

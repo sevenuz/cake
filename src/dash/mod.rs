@@ -104,7 +104,12 @@ fn totals(srcs: &[Loaded], user: &str) -> String {
     }
     let since = chrono::TimeZone::timestamp_opt(&chrono::Local, from, 0).single().map_or(String::new(), |t| t.format("%H:%M").to_string());
     let sums: String = stats::shown().iter().map(|c| format!(" · {} {}", stats::human(n.sum(c)), c)).collect();
-    format!("since {} · {} you · {} agents{}", since, hm(n.you), hm(n.agents), sums)
+    format!("since {} · {} you · {} agents{}{}", since, hm(n.you), hm(n.agents), others(&n), sums)
+}
+
+/// " · others 1h20" where other people work
+fn others(n: &stats::Numbers) -> String {
+    if n.others > 0 { format!(" · {} others", hm(n.others)) } else { String::new() }
 }
 
 /// what every overlay view shares
@@ -349,7 +354,7 @@ impl Side {
             Span::styled(" 7 days ", dim()),
             Span::styled(crate::commands::spark(&self.days), Style::default().fg(t.hint)),
             Span::styled(
-                format!("  you {} · agents {} · done {} · streak {} d · review {} · ", hm(n.you), hm(n.agents), n.done, streak, review),
+                format!("  you {} · agents {}{} · done {} · streak {} d · review {} · ", hm(n.you), hm(n.agents), others(n), n.done, streak, review),
                 dim(),
             ),
             Span::styled(format!("overdue {}", overdue), if overdue > 0 { Style::default().fg(t.error) } else { dim() }),

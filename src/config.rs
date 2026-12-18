@@ -298,6 +298,12 @@ impl Config {
             .unwrap_or("unknown".to_string())
     }
 
+    /// whose time it is: the user, or `<user>/<agent>` for an agent
+    pub fn worker(&self, store: &std::path::Path) -> String {
+        let user = self.user(store);
+        self.agent().map_or(user.clone(), |a| format!("{}/{}", user, a))
+    }
+
     /// creator of new items: CAKE_AUTHOR, else the agent, else git user.name, else $USER
     pub fn author(&self, store: &std::path::Path) -> String {
         first_env(&["CAKE_AUTHOR".to_string()])

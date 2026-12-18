@@ -53,7 +53,7 @@ fn waits(store: &Store, user: &str, now: i64) -> Vec<(i64, i64)> {
 }
 
 /// session lanes: you, the agents of each store (one lane, shaded by how
-/// many sessions worked at once), and what waited on you
+/// many sessions worked at once), other people, and what waited on you
 pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
     let mut you = vec![];
     let mut out = vec![];
@@ -64,18 +64,20 @@ pub fn sessions(srcs: &[Src], user: &str, from: i64, to: i64) -> Vec<Lane> {
                 you.push(Bar { start: l.start, end: l.end, store: n, fill: if l.kind == "cake" { Fill::Light } else { Fill::Solid } });
             }
         }
-        for i in s.store.get().values().filter(|i| i.assignee().is_some_and(|a| a == user)) {
-            you.extend(i.intervals().into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Solid }));
+        for i in s.store.get().values() {
+            you.extend(i.intervals_of(|who| who == user).into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Solid }));
         }
         // per session: several timers of one agent count once
         let ids: Vec<&str> = s.store.get().keys().map(String::as_str).collect();
-        let agents: Vec<Bar> = crate::stats::agent_spans(s.store, &ids, s.log, user)
-            .into_iter()
-            .filter(|(_, a, b)| overlaps(*a, *b, from, to))
-            .map(|(_, a, b)| Bar { start: a, end: b, store: n, fill: Fill::Solid })
-            .collect();
-        if !agents.is_empty() {
-            out.push(Lane { name: format!("agents · {}", s.name), bars: agents, stacked: true });
+        for (name, spans) in [("agents", crate::stats::agent_spans(s.store, &ids, s.log, user)), ("others", crate::stats::other_spans(s.store, &ids, s.log, user))] {
+            let bars: Vec<Bar> = spans
+                .into_iter()
+                .filter(|(_, a, b)| overlaps(*a, *b, from, to))
+                .map(|(_, a, b)| Bar { start: a, end: b, store: n, fill: Fill::Solid })
+                .collect();
+            if !bars.is_empty() {
+                out.push(Lane { name: format!("{} · {}", name, s.name), bars, stacked: true });
+            }
         }
         waited.extend(waits(s.store, user, to).into_iter().filter(|(a, b)| overlaps(*a, *b, from, to)).map(|(a, b)| Bar { start: a, end: b, store: n, fill: Fill::Wait }));
     }
@@ -264,7 +266,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         items
             .values()
             .filter(|i| i.status() == Some(Status::Done) && !mine(i.assignee()) && mine(i.owner()))
-            .filter_map(|i| Some(i.closed()? - i.intervals().last()?.1))
+            .filter_map(|i| Some(i.closed()? - i.intervals().iter().map(|(_, e)| *e).max()?))
             .filter(|d| *d >= 60)
             .collect(),
     )
@@ -532,7 +534,7 @@ mod tests {
         i.set_content(format!("# {}\n", id));
         i.set_status(Status::Task);
         i.set_assignee(Some(who.into()));
-        i.set_timetrack(time);
+        i.add_time(&if who == "jul" { who.to_string() } else { format!("jul/{}", who) }, time);
         i
     }
 

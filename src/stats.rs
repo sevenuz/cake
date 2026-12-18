@@ -4,7 +4,7 @@
 //! sparkline. Pure: everything comes in as arguments, nothing is read here
 //! except through `of_store`.
 
-use crate::item::{Item, Status};
+use crate::item::{is_agent_of, Item, Status};
 use crate::log::Line;
 use crate::store::Store;
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
@@ -237,6 +237,8 @@ pub struct Numbers {
     pub you: i64,
     /// agents' time, parallel agents add up
     pub agents: i64,
+    /// other people's and their agents' time, each one's overlaps once
+    pub others: i64,
     /// the configured sums (config stats.sums) by name
     pub sums: BTreeMap<String, f64>,
     /// closed as done in the period
@@ -247,6 +249,7 @@ impl Numbers {
     pub fn add(&mut self, o: &Numbers) {
         self.you += o.you;
         self.agents += o.agents;
+        self.others += o.others;
         for (k, v) in &o.sums {
             *self.sums.entry(k.clone()).or_default() += v;
         }
@@ -263,6 +266,7 @@ impl Numbers {
             self.sums.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))).collect();
         vars.insert("you".into(), self.you.into());
         vars.insert("agents".into(), self.agents.into());
+        vars.insert("others".into(), self.others.into());
         vars.insert("done".into(), self.done.into());
         crate::fields::eval_all(&[("v".into(), formula.into())], &vars)[0]
     }
@@ -317,28 +321,37 @@ fn merge_key(i: &Item) -> Option<String> {
     })
 }
 
-/// the user's own work: assigned to them (else an agent's)
+/// assigned to the user
 pub fn users(i: &Item, user: &str) -> bool {
     i.assignee().is_some_and(|a| a == user)
 }
 
-/// numbers of one item set in [from, to]: `log` the user's lines
-/// agents' work as (session, start, end), overlaps within a session
-/// merged: one agent that started several timers works on one thing at a
-/// time. Sources: timers of agent items (keyed by the session that
-/// changed the item first) and agent turns from the session log.
+/// the work of the user's agents as (session, start, end), overlaps within
+/// a session merged: one agent that started several timers works on one
+/// thing at a time. Sources: timers (keyed by the session that changed the
+/// item first) and agent turns from the session log.
 pub fn agent_spans(store: &Store, ids: &[&str], log: &[Line], user: &str) -> Vec<(String, i64, i64)> {
+    spans_of(store, ids, log, |who| is_agent_of(who, user))
+}
+
+/// the work of other people and their agents, as `agent_spans`; a person's
+/// overlaps are merged too
+pub fn other_spans(store: &Store, ids: &[&str], log: &[Line], user: &str) -> Vec<(String, i64, i64)> {
+    spans_of(store, ids, log, |who| who != user && !is_agent_of(who, user))
+}
+
+fn spans_of(store: &Store, ids: &[&str], log: &[Line], pick: impl Fn(&str) -> bool) -> Vec<(String, i64, i64)> {
     let mut by: std::collections::BTreeMap<String, Vec<(i64, i64)>> = Default::default();
+    // a person does one thing at a time, agents do per session
+    let key = |who: &str, session: Option<String>| if who.contains('/') { session } else { None }.unwrap_or_else(|| who.to_string());
     for id in ids {
         let Some(i) = store.get_item(id) else { continue };
-        if users(i, user) {
-            continue;
+        for (who, span) in i.workers().zip(i.intervals()).filter(|(w, _)| pick(w)) {
+            by.entry(key(who, merge_key(i).or_else(|| Some(format!("item:{}", id))))).or_default().push(span);
         }
-        let key = merge_key(i).unwrap_or_else(|| format!("item:{}", id));
-        by.entry(key).or_default().extend(i.intervals());
     }
-    for l in log.iter().filter(|l| l.who != user) {
-        by.entry(l.session.clone().unwrap_or_else(|| l.who.clone())).or_default().push((l.start, l.end));
+    for l in log.iter().filter(|l| pick(&l.who)) {
+        by.entry(key(&l.who, l.session.clone())).or_default().push((l.start, l.end));
     }
     let mut out = vec![];
     for (k, mut v) in by {
@@ -356,16 +369,17 @@ pub fn agent_spans(store: &Store, ids: &[&str], log: &[Line], user: &str) -> Vec
     out
 }
 
-fn numbers(store: &Store, ids: &[&str], you_log: &[(i64, i64)], agent_log: &[Line], user: &str, from: i64, to: i64) -> Numbers {
+/// numbers of one item set in [from, to]; `you_log` the user's log spans,
+/// `log` everyone else's lines
+fn numbers(store: &Store, ids: &[&str], you_log: &[(i64, i64)], log: &[Line], user: &str, from: i64, to: i64) -> Numbers {
     let mut n = Numbers::default();
     let mut you: Vec<(i64, i64)> = you_log.to_vec();
-    n.agents = agent_spans(store, ids, agent_log, user).iter().map(|(_, a, b)| clip(*a, *b, from, to)).sum();
+    let sum = |spans: Vec<(String, i64, i64)>| spans.iter().map(|(_, a, b)| clip(*a, *b, from, to)).sum();
+    n.agents = sum(agent_spans(store, ids, log, user));
+    n.others = sum(other_spans(store, ids, log, user));
     for id in ids {
         let Some(i) = store.get_item(id) else { continue };
-        let spans = i.intervals();
-        if users(i, user) {
-            you.extend(spans.iter().copied());
-        }
+        you.extend(i.intervals_of(|who| who == user));
         // the sums by the share of the item's time in the period
         let vals = item_sums(store, i);
         if vals.iter().any(|v| *v != 0.0) {
@@ -558,12 +572,19 @@ mod tests {
             let mut i = item(id, None);
             i.set_assignee(Some("claude-code".into()));
             i.add_session(sess);
-            i.set_timetrack(t);
+            i.add_time("jul/claude-code", t);
             s.add(i);
         }
-        let ids = ["a", "b", "c"];
+        // a colleague on the same item, and their agent
+        let mut d = item("d", None);
+        d.add_time("bo", vec![0, h]);
+        d.add_time("bo/codex", vec![0, h]);
+        s.add(d);
+        let ids = ["a", "b", "c", "d"];
         let spans = agent_spans(&s, &ids, &[], "jul");
         assert_eq!(spans.iter().map(|(_, a, b)| b - a).sum::<i64>(), 4 * h, "s1 0-3h once, s2 0-1h");
+        let n = window(&s, &[], "jul", 0, 5 * h);
+        assert_eq!((n.you, n.agents, n.others), (0, 4 * h, 2 * h));
     }
 
     #[test]
@@ -585,7 +606,7 @@ mod tests {
         let mut a = item("agent-task", Some("stats"));
         a.set_status(Status::Done);
         a.set_assignee(Some("claude-code".into()));
-        a.set_timetrack(vec![now - 26 * h, now - 24 * h, now - 3 * h, now - 2 * h]);
+        a.add_time("jul/claude-code", vec![now - 26 * h, now - 24 * h, now - 3 * h, now - 2 * h]);
         a.set_field("tokens_out", serde_yaml_ng::Value::Number(900.into())).unwrap();
         init(StatsConfig { sums: vec![Sum { name: "tokens".into(), of: "tokens_in + tokens_out".into() }], ..Default::default() });
         s.add(a);
@@ -593,7 +614,7 @@ mod tests {
         let mut u = item("mine", None);
         u.set_status(Status::Doing);
         u.set_assignee(Some("jul".into()));
-        u.set_timetrack(vec![now - h / 2]);
+        u.add_time("jul", vec![now - h / 2]);
         s.add(u);
         // the user chatted 1 h about agent-task, overlapping its timer 30 min
         let mut l = Line::new(now - 3 * h - h / 2, now - 2 * h - h / 2, "jul", "chat");

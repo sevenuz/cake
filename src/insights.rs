@@ -73,8 +73,8 @@ fn heat(g: &[[i64; 24]; 7], color: Color, look: &Look) -> Vec<Line<'static>> {
 fn spans(srcs: &[Src], user: &str) -> Vec<(i64, i64, bool)> {
     let mut v = vec![];
     for s in srcs {
-        for i in s.store.get().values().filter(|i| users(i, user)) {
-            v.extend(i.intervals().into_iter().map(|(a, b)| (a, b, true)));
+        for i in s.store.get().values() {
+            v.extend(i.intervals_of(|who| who == user).into_iter().map(|(a, b)| (a, b, true)));
         }
         v.extend(s.log.iter().filter(|l| l.who == user).map(|l| (l.start, l.end, true)));
         let ids: Vec<&str> = s.store.get().keys().map(String::as_str).collect();

@@ -124,10 +124,13 @@ def read_lines(path):
     return answers, times, turns
 
 
-def intervals(item):
+def intervals(item, who):
+    """(start, end) of `who`'s timers on the item"""
     now = int(datetime.now().timestamp())
     out = []
     for t in item.get("time") or []:
+        if t.get("who") != who:
+            continue
         s, e = ts(t.get("start") or ""), ts(t.get("end") or "") if t.get("end") else now
         if s is not None and e is not None:
             out.append((s, e))
@@ -171,8 +174,10 @@ def main():
     session, cwd = hook["session_id"], hook.get("cwd") or os.getcwd()
     answers, times, turns = read_lines(hook["transcript_path"])
     items = [i for i in cake(cwd, "ls", "-A", "-l").get("items", []) if session in (i.get("sessions") or [])]
-    timers = [(i["id"], s, e) for i in items for s, e in intervals(i)]
-    running = {i["id"] for i in items if i.get("running")}
+    # cake names an agent's timers <user>/<agent>
+    me = f"{cake(cwd, 'status').get('user')}/{AGENT}"
+    timers = [(i["id"], s, e) for i in items for s, e in intervals(i, me)]
+    running = {i["id"] for i in items if any(t.get("who") == me and not t.get("end") for t in i.get("time") or [])}
 
     # tokens: per item, running ones wait here
     pending = load("pending.json", {})

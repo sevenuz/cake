@@ -338,32 +338,36 @@ pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn E
 }
 
 
-pub fn start(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
+pub fn start(config: &Config, store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("start {:?}", selector));
     let ids = select(store, &selector)?;
+    let me = config.worker(store.root());
     for id in &ids {
-        store
-            .get_item_mut(id)
-            .expect("Could not found id")
-            .start()?;
+        let item = store.get_item_mut(id).expect("Could not found id");
+        let others = item.running().join(", ");
+        item.start(&me)?;
+        if !others.is_empty() {
+            say!("{} runs also for {}.", id, others);
+        }
     }
     say!("{} started.", ids.len());
     Ok(Report::Items(ids))
 }
 
-/// stops the selected items, without selector the running items you own
+/// stops your timers on the selected items (on one where only your agents
+/// run: theirs), without selector all your running ones
 pub fn stop(
     config: &Config,
     store: &mut Store,
     selector: Selector,
 ) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("stop {:?}", selector));
+    let me = config.worker(store.root());
     let ids = if selector.is_empty() {
-        let me = config.author(store.root());
         let mut ids: Vec<String> = store
             .get()
             .values()
-            .filter(|i| i.is_started() && i.by() == Some(&me))
+            .filter(|i| i.running().contains(&me.as_str()))
             .map(|i| i.id().to_owned())
             .collect();
         ids.sort();
@@ -372,7 +376,7 @@ pub fn stop(
         select(store, &selector)?
     };
     for id in &ids {
-        store.get_item_mut(id).expect("Could not found id").stop()?;
+        store.get_item_mut(id).expect("Could not found id").stop(&me)?;
     }
     say!("{} stopped.", ids.len());
     Ok(Report::Items(ids))
@@ -566,10 +570,13 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
         println!("{} {}", period.name(), util::format_timestamp(from)[..10].to_string() + " – now");
         let cols = stats::shown();
         let head: String = cols.iter().map(|c| format!("  {:>7}", cut_to(c, 7))).collect();
-        println!("{:w$}  {:>6}  {:>6}{}  {:>4}  {}", "", "you", "agents", head, "done", period.bucket(), w = w);
+        // the other people's column only where others work
+        let others = rows.iter().any(|(_, s)| s.numbers.others > 0);
+        let other = |v: &str| if others { format!("  {:>6}", v) } else { String::new() };
+        println!("{:w$}  {:>6}  {:>6}{}{}  {:>4}  {}", "", "you", "agents", other("others"), head, "done", period.bucket(), w = w);
         let line = |name: &str, n: &stats::Numbers, buckets: &str| {
             let sums: String = cols.iter().map(|c| format!("  {:>7}", stats::human(n.sum(c)))).collect();
-            println!("{:w$}  {:>6}  {:>6}{}  {:>4}  {}", name, hm(n.you), hm(n.agents), sums, n.done, buckets, w = w)
+            println!("{:w$}  {:>6}  {:>6}{}{}  {:>4}  {}", name, hm(n.you), hm(n.agents), other(&hm(n.others)), sums, n.done, buckets, w = w)
         };
         for (name, s) in &rows {
             line(name, &s.numbers, &spark(&s.buckets.iter().map(|(_, v)| *v).collect::<Vec<_>>()));
@@ -595,11 +602,10 @@ pub fn status(config: &Config, store: &Store) -> Result<Report, Box<dyn Error>> 
     let items: Vec<&Item> = store.get().values().collect();
     let mut mine: Vec<(&Item, i64)> = items
         .iter()
-        .filter(|i| i.by() == Some(&me))
-        .filter_map(|i| i.running_seconds().map(|s| (*i, s)))
+        .filter_map(|i| i.running_seconds_of(&me).map(|s| (*i, s)))
         .collect();
     mine.sort_by_key(|(i, _)| i.id().to_owned());
-    let others = items.iter().filter(|i| i.is_started() && i.by() != Some(&me)).count();
+    let others = items.iter().filter(|i| i.running().iter().any(|w| *w != me)).count();
     let ready = items.iter().filter(|i| store.is_ready(i.id())).count();
     let midnight = chrono::Local::now()
         .date_naive()
@@ -1120,7 +1126,14 @@ pub fn log_add(config: &Config, root: &Path, span: LogSpan) -> Result<Report, Bo
     if e < s {
         return Err(error::invalid("--end is before --start"));
     }
-    let mut l = crate::log::Line::new(s, e, span.who.unwrap_or(&config.user(root)), span.kind);
+    let user = config.user(root);
+    // an adapter names its agent, the log also whose it is
+    let who = match span.who {
+        Some(w) if span.kind == "agent" && !w.contains('/') => format!("{}/{}", user, w),
+        Some(w) => w.to_string(),
+        None => user,
+    };
+    let mut l = crate::log::Line::new(s, e, &who, span.kind);
     l.session = span.session;
     l.item = span.item;
     crate::log::append(root, &[l])?;

@@ -52,7 +52,19 @@ A task with work children is a plan. When all of its children are closed, the pl
 
 ## Timer
 
-`cake start` sets `doing` and starts the timer. `cake stop` stops the timer and the item stays `doing`. `cake review` and `cake done` stop a running timer.
+`cake start` sets `doing` and starts your timer. `cake stop` stops it and the item stays `doing`. `cake review` and `cake done` stop every running timer on the item.
+
+Time is kept per participant: a person by name, an agent as `<person>/<agent>`. Several can track time on one item at once. `cake stop <id>` stops your own timer, or your agents' where you have none, never someone else's.
+
+```yaml
+time:
+  jul:
+    - 2026-12-18T10:00:00+01:00/2026-12-18T11:00:00+01:00
+  jul/claude-code:
+    - 2026-12-18T10:05:00+01:00/2026-12-18T10:40:00+01:00
+```
+
+`cake stats` and the dashboard count your time, your agents' time and, where other people work in the store, theirs under `others`.
 
 ## Order
 

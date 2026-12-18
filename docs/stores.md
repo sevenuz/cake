@@ -119,7 +119,7 @@ cake --store ~/git/work sync
 
 When two people changed the same item, cake merges it:
 
-- tags, blockers, tracked time and token counts of both sides are kept, and so are the entries both added under `## Log`,
+- tags, blockers, everyone's tracked time and token counts of both sides are kept, and so are the entries both added under `## Log`,
 - a closed status wins over an open one, else the one further along,
 - for a single value both changed, like a due date, the side that syncs second wins, and `cake sync` prints the value it did not keep,
 - an item removed on one side and changed on the other stays.

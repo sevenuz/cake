@@ -303,7 +303,7 @@ a Stop hook); setup and config lines for each in `hooks/README.md`. An adapter o
 (`cake edit <id> --add …`, only for items of its session whose timer ran),
 activity via `cake log add --start --end [--who] [--kind chat|agent]
 [--session] [--item]` (chat: the user's time in the chat, agent: the
-agent's own working time, `--who <agent>`). A new harness gets its own script with the same keys.
+agent's own working time, `--who <agent>`, stored as `<user>/<agent>`). A new harness gets its own script with the same keys.
 What stats make of them is config: `hooks/stats.example.hjson` (tokens,
 energy, CO2e, water) goes into the user's config. Guards per harness
 (`claude-code-guard.py`: at session start "load the cake skill" where a

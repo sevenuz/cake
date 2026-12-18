@@ -281,7 +281,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         Some(Commands::Remove { selector: s }) => commands::remove(store, selector(s)?)?,
         Some(Commands::Start { selector: s }) => {
             ctx.policy.check_start(store)?;
-            commands::start(store, selector(s)?)?
+            commands::start(config, store, selector(s)?)?
         }
         Some(Commands::Stop { selector: s }) => commands::stop(config, store, selector(s)?)?,
         Some(Commands::Mv { id, parent: Some(parent), .. }) => commands::mv(store, id, parent)?,

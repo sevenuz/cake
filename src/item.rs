@@ -55,9 +55,12 @@ impl Status {
     }
 }
 
-/// a stretch of tracked time, unix seconds; only the last one may run
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// a stretch of tracked time, unix seconds; one per participant may run,
+/// their last
+#[derive(Clone, PartialEq, Debug)]
 pub struct Interval {
+    /// a person, or `<person>/<agent>`
+    pub who: String,
     pub start: i64,
     /// None while the timer runs
     pub end: Option<i64>,
@@ -169,6 +172,37 @@ fn take_list(m: &mut Mapping, key: &str) -> Result<Vec<String>, ParseError> {
     }
 }
 
+/// `time: { jul: [start/end, …], jul/claude-code: […] }`
+fn take_timetrack(m: &mut Mapping) -> Result<Vec<Interval>, ParseError> {
+    let lists = match m.shift_remove("time") {
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(Value::Mapping(lists)) => lists,
+        Some(_) => return Err(err("'time' must be lists per participant, as in `jul: [start/end]`".into())),
+    };
+    let mut out = vec![];
+    for (who, list) in lists {
+        let who = crate::fields::text(&who).ok_or_else(|| err("'time' has a participant that is no name".into()))?;
+        let mut one = Mapping::new();
+        one.insert("time".into(), list);
+        for interval in take_list(&mut one, "time")? {
+            let (start, end) = interval.split_once('/').ok_or(err(format!("invalid interval '{}'", interval)))?;
+            let start = util::parse_timestamp(start)?;
+            let end = (!end.trim().is_empty()).then(|| util::parse_timestamp(end)).transpose()?;
+            out.push(Interval { who: who.clone(), start, end });
+            // a running interval is their last one
+            if end.is_none() {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// is `who` an agent of `person`
+pub fn is_agent_of(who: &str, person: &str) -> bool {
+    who.strip_prefix(person).is_some_and(|r| r.starts_with('/'))
+}
+
 fn take_time(m: &mut Mapping, key: &str) -> Result<Option<i64>, ParseError> {
     take_str(m, key)?
         .map(|s| util::parse_timestamp(&s))
@@ -244,19 +278,7 @@ impl Item {
             None => None,
             Some(e) => Some(util::parse_duration(&e).map_err(|_| err(format!("'estimate' {} is no duration like 2h30m", e)))?),
         };
-        let mut timetrack = vec![];
-        for interval in take_list(&mut m, "time")? {
-            let (start, end) = interval
-                .split_once('/')
-                .ok_or(err(format!("invalid interval '{}'", interval)))?;
-            let start = util::parse_timestamp(start)?;
-            let end = (!end.trim().is_empty()).then(|| util::parse_timestamp(end)).transpose()?;
-            timetrack.push(Interval { start, end });
-            // a running interval is the last one
-            if end.is_none() {
-                break;
-            }
-        }
+        let timetrack = take_timetrack(&mut m)?;
         Ok(Item {
             id,
             status,
@@ -328,12 +350,15 @@ impl Item {
         }
         if !self.timetrack.is_empty() {
             s += "time:\n";
-            for t in &self.timetrack {
-                s += &format!(
-                    "  - {}/{}\n",
-                    util::format_timestamp(t.start),
-                    t.end.map(util::format_timestamp).unwrap_or_default()
-                );
+            for who in self.participants() {
+                s += &format!("  {}:\n", yaml_str(who));
+                for t in self.timetrack.iter().filter(|t| t.who == who) {
+                    s += &format!(
+                        "    - {}/{}\n",
+                        util::format_timestamp(t.start),
+                        t.end.map(util::format_timestamp).unwrap_or_default()
+                    );
+                }
             }
         }
         if !self.extra.is_empty() {
@@ -482,45 +507,82 @@ impl Item {
         &self.sessions
     }
 
-    /// (start, end), a running interval ends now
+    /// who tracked time, first come first
+    fn participants(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = vec![];
+        for t in &self.timetrack {
+            if !out.contains(&t.who.as_str()) {
+                out.push(&t.who);
+            }
+        }
+        out
+    }
+
+    /// everyone's (start, end), a running interval ends now
     pub fn intervals(&self) -> Vec<(i64, i64)> {
-        self.timetrack.iter().map(|t| (t.start, t.end.unwrap_or_else(util::timestamp))).collect()
+        self.intervals_of(|_| true)
     }
 
-    /// the running interval
-    fn running(&self) -> Option<&Interval> {
-        self.timetrack.last().filter(|t| t.end.is_none())
+    /// (start, end) of the participants `pick` takes
+    pub fn intervals_of(&self, pick: impl Fn(&str) -> bool) -> Vec<(i64, i64)> {
+        self.timetrack.iter().filter(|t| pick(&t.who)).map(|t| (t.start, t.end.unwrap_or_else(util::timestamp))).collect()
     }
 
-    /// seconds the running timer runs, None if stopped
+    /// the participants of `intervals`, in the same order
+    pub fn workers(&self) -> impl Iterator<Item = &str> {
+        self.timetrack.iter().map(|t| t.who.as_str())
+    }
+
+    /// who has a running timer
+    pub fn running(&self) -> Vec<&str> {
+        self.timetrack.iter().filter(|t| t.end.is_none()).map(|t| t.who.as_str()).collect()
+    }
+
+    /// seconds the longest running timer runs, None if none does
     pub fn running_seconds(&self) -> Option<i64> {
-        self.running().map(Interval::seconds)
+        self.timetrack.iter().filter(|t| t.end.is_none()).map(Interval::seconds).max()
+    }
+
+    /// like `running_seconds`, only the timer of `who`
+    pub fn running_seconds_of(&self, who: &str) -> Option<i64> {
+        self.timetrack.iter().find(|t| t.end.is_none() && t.who == who).map(Interval::seconds)
     }
 
     pub fn is_started(&self) -> bool {
-        self.running().is_some()
+        self.timetrack.iter().any(|t| t.end.is_none())
     }
 
-    pub fn start(&mut self) -> Result<(), String> {
-        if let Some(t) = self.running() {
+    pub fn start(&mut self, who: &str) -> Result<(), String> {
+        if let Some(t) = self.timetrack.iter().find(|t| t.end.is_none() && t.who == who) {
             return Err(format!("{} runs already since {}", self.id, util::format_timestamp(t.start)));
         }
-        self.timetrack.push(Interval { start: util::timestamp(), end: None });
+        self.timetrack.push(Interval { who: who.to_string(), start: util::timestamp(), end: None });
         self.status = Some(Status::Doing);
         Ok(())
     }
 
-    pub fn stop(&mut self) -> Result<(), String> {
-        if !self.is_started() {
-            return Err(format!("{} is not running.", self.id));
+    /// whose timers `who` may stop: their own, else those of their agents
+    pub fn stoppable(&self, who: &str) -> Vec<String> {
+        let running = self.running();
+        if running.contains(&who) {
+            return vec![who.to_string()];
         }
-        self.stop_running();
+        running.into_iter().filter(|w| is_agent_of(w, who)).map(String::from).collect()
+    }
+
+    pub fn stop(&mut self, who: &str) -> Result<(), String> {
+        let stop = self.stoppable(who);
+        if stop.is_empty() {
+            let others = self.running().join(", ");
+            return Err(if others.is_empty() { format!("{} is not running.", self.id) } else { format!("{} runs only for {}.", self.id, others) });
+        }
+        self.stop_running(|w| stop.iter().any(|s| s == w));
         Ok(())
     }
 
-    /// ends the running interval, if any
-    fn stop_running(&mut self) {
-        if let Some(t) = self.timetrack.last_mut().filter(|t| t.end.is_none()) {
+    /// ends the running intervals of those `pick` takes
+    fn stop_running(&mut self, pick: impl Fn(&str) -> bool) {
+        for t in self.timetrack.iter_mut().filter(|t| t.end.is_none() && pick(&t.who)) {
             t.end = Some(util::timestamp());
         }
     }
@@ -573,7 +635,7 @@ impl Item {
 
     /// back to a plain note: no status
     pub fn set_note(&mut self) {
-        self.stop_running();
+        self.stop_running(|_| true);
         self.status = None;
         self.closed = None;
     }
@@ -592,7 +654,7 @@ impl Item {
     pub fn set_status(&mut self, status: Status) {
         // the timer only runs while someone works on it
         if !matches!(status, Status::Task | Status::Doing) {
-            self.stop_running();
+            self.stop_running(|_| true);
         }
         self.closed = (!status.is_open()).then(util::timestamp);
         self.status = Some(status);
@@ -604,11 +666,11 @@ impl Item {
         Ok(())
     }
 
-    /// tracked time for tests: start, end, start, ...; an odd count
-    /// leaves the last interval running
+    /// adds tracked time of `who` for tests: start, end, start, ...; an odd
+    /// count leaves the last interval running
     #[cfg(test)]
-    pub fn set_timetrack(&mut self, t: Vec<i64>) {
-        self.timetrack = t.chunks(2).map(|p| Interval { start: p[0], end: p.get(1).copied() }).collect();
+    pub fn add_time(&mut self, who: &str, t: Vec<i64>) {
+        self.timetrack.extend(t.chunks(2).map(|p| Interval { who: who.into(), start: p[0], end: p.get(1).copied() }));
     }
 
     pub fn estimate(&self) -> Option<i64> {
@@ -742,6 +804,7 @@ impl Item {
             .iter()
             .map(|t| {
                 serde_json::json!({
+                    "who": t.who,
                     "start": util::format_timestamp(t.start),
                     "end": t.end.map(util::format_timestamp),
                 })

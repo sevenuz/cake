@@ -993,9 +993,9 @@ fn status_shows_the_week_and_the_streak() {
     let now = chrono::Local::now();
     let at = |days: i64, m: i64| (now - chrono::Duration::days(days) - chrono::Duration::minutes(m)).to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     // a minute of work today (also right after midnight) and yesterday
-    let item = format!("---\nid: w\nstatus: task\ntime:\n  - {}/{}\n  - {}/{}\n---\n# Work\n", at(1, 2), at(1, 1), at(0, 1), at(0, 0));
+    let item = format!("---\nid: w\nstatus: task\ntime:\n  jul:\n    - {}/{}\n    - {}/{}\n---\n# Work\n", at(1, 2), at(1, 1), at(0, 1), at(0, 0));
     std::fs::write(d.join(".cake/items/w.md"), item).unwrap();
-    let out = env.cake_ok(&d, &["status"]);
+    let out = String::from_utf8_lossy(&env.cake_env(&d, &["status"], &[("CAKE_AUTHOR", "jul")]).stdout).to_string();
     assert!(out.contains("streak 2 d") && out.contains("week "), "{}", out);
 }
 
@@ -1155,4 +1155,32 @@ fn claude_code_guard_briefs_the_session_and_refuses_edits_in_the_store() {
     assert!(deny.contains("\"deny\""), "{}", deny);
     let other = run(format!("{{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"{}\",\"tool_input\":{{\"file_path\":\"{}\"}}}}", d.display(), d.join("main.rs").display()));
     assert!(other.trim().is_empty());
+}
+
+#[test]
+fn everyone_has_their_own_timer_on_an_item() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let jul = [("CAKE_AUTHOR", "jul")];
+    let claude = [("CAKE_AUTHOR", "jul"), ("AI_AGENT", "claude-code_x")];
+    let bo = [("CAKE_AUTHOR", "bo")];
+    let run = |args: &[&str], e: &[(&str, &str)]| {
+        let out = env.cake_env(&d, args, e);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out)))
+    };
+    run(&["add", "a", "--task", "-m", "# a"], &jul);
+    assert!(run(&["start", "a"], &claude).0);
+    let (ok, out) = run(&["start", "a"], &bo);
+    assert!(ok && out.contains("runs also for jul/claude-code"), "{}", out);
+    assert!(read_item(&d, "a").contains("time:\n  jul/claude-code:\n    - "), "{}", read_item(&d, "a"));
+    // jul has no timer there: stops the own agent's, never bo's
+    assert!(run(&["stop", "a"], &jul).0);
+    let (ok, out) = run(&["stop", "a"], &jul);
+    assert!(!ok && out.contains("runs only for bo"), "{}", out);
+    assert!(run(&["stop"], &bo).1.contains("1 stopped"));
+    assert!(!read_item(&d, "a").contains("/\n"));
+    // the log says whose agent it was
+    run(&["log", "add", "--start", "10", "--end", "20", "--who", "claude-code", "--kind", "agent"], &jul);
+    let log = std::fs::read_dir(d.join(".cake/log")).unwrap().next().unwrap().unwrap().path();
+    assert!(std::fs::read_to_string(log).unwrap().contains("\"who\":\"jul/claude-code\""));
 }
