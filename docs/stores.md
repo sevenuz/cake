@@ -122,11 +122,29 @@ When two people changed the same item, cake merges it:
 - tags, blockers, everyone's tracked time and token counts of both sides are kept, and so are the entries both added under `## Log`,
 - a closed status wins over an open one, else the one further along,
 - for a single value both changed, like a due date, the side that syncs second wins, and `cake sync` prints the value it did not keep,
-- an item removed on one side and changed on the other stays.
+- an item removed on one side and changed on the other stays,
+- an item moved on both sides ends up where the side that syncs second put it.
 
 This needs no setup in a clone, only a current cake.
 
-A conflict is left when both changed the same lines of the text above the log, or created different items with the same id. Edit the files it names, then run `cake sync --continue`, or give up with `cake sync --abort`.
+When both changed the same lines of the text above the log, `cake sync` shows both versions and asks:
+
+```
+billing-tax · Tax rate per country  1 of 2
+
+yours   jul, 2026-12-18 18:40
+  Done when: all EU rates are in.
+theirs  anna, 2026-12-18 17:12
+  Done when: the German rate is in.
+
+[y]ours  [t]heirs  [b]oth  [e]dit  [q]uit, decide later
+```
+
+- `b` keeps yours, then theirs. `e` opens both in your editor; what you save stays.
+- After `q` the merge stays open and cake refuses changes. `cake sync` asks for the rest, `cake sync --abort` gives up.
+- Two new items with the same id: it asks for a new id for yours.
+
+Agents, `--json` and scripts are not asked. They get an error that names the files: edit them, then run `cake sync --continue`.
 
 ## Old layouts
 

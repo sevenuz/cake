@@ -46,11 +46,11 @@ A task is **ready** when:
 
 `cake ready` lists the ready tasks you can take, by score:
 
-- **you** see tasks assigned to you, and those you own or nobody owns. Tasks for someone else named in `people` (store config) are left out. `cake ready -A` lists everyone's, `--assignee WHO` someone's.
+- **you** see tasks assigned to you, and those you own or nobody owns. Tasks for another person are left out: cake knows everyone who owns an item or tracked time in the store, and those named in `people` (store config). `cake ready -A` lists everyone's, `--assignee WHO` someone's.
 - **an agent** sees tasks assigned to it or to `ai` that its person owns or nobody owns.
 - while someone else's timer runs on a task, it is not listed.
 
-`cake start` makes a task without owner yours, and one without assignee too. A paused task therefore stays with you, and your agents can continue it. To give it back: `cake edit <id> --owner - --assignee -`. If two people start the same open task before a sync, `cake sync` reports it.
+`cake start` makes a task without owner yours, and one without assignee too. A paused task therefore stays with you, and your agents can continue it. To hand it to someone: `cake edit <id> --assignee anna --owner anna` (only `--assignee`: anna does it, you still check it). To give it back to everyone: `--owner -`. If two people start the same open task before a sync, `cake sync` reports it.
 
 While `max_review` items you own or nobody owns (store config, default 8, -1 turns it off) wait in `review`, `cake ready` gives your agents nothing and `cake start` refuses.
 

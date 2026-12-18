@@ -277,3 +277,131 @@ fn same_id_for_two_items_is_a_conflict() {
     let item = fs::read_to_string(b.join(".cake/items/new.md")).unwrap();
     assert!(item.contains("<<<<<<< yours") && item.contains("# from a") && item.contains("# from b"), "{}", item);
 }
+
+#[test]
+fn moved_to_different_parents_on_both_sides() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    env.cake_ok(&a, &["add", "crate", "--note", "-m", "# crate"]);
+    env.cake_ok(&a, &["add", "kid", "--task", "-p", "two", "-m", "# kid"]);
+    env.cake_ok(&a, &["sync"]);
+    env.cake_ok(&b, &["sync"]);
+    env.cake_ok(&a, &["edit", "two", "--parent", "box", "--tag", "x"]);
+    env.cake_ok(&b, &["edit", "two", "--parent", "crate", "--due", "2026-12-20"]);
+    let (item, out) = sync_both(&env, &a, &b, "crate/two.md");
+    assert!(item.contains("tags: [x]") && item.contains("due: 2026-12-20"), "{}", item);
+    assert!(out.contains("two: both changed parent, kept crate, not box"), "{}", out);
+    for repo in [&a, &b] {
+        assert!(repo.join(".cake/items/crate/two/kid.md").exists());
+        assert!(!repo.join(".cake/items/box").exists() && !repo.join(".cake/items/two.md").exists());
+    }
+}
+
+/// plays `cake sync` in a pseudo terminal (tests/sync_keys.py), returns the screen
+fn sync_keys(repo: &Path, config: &Path, keys: &[&str]) -> Option<String> {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sync_keys.py");
+    let out = std::process::Command::new("python3")
+        .args(["-I", script, env!("CARGO_BIN_EXE_cake")])
+        .args(keys)
+        .current_dir(repo)
+        .env("XDG_CONFIG_HOME", config.join("config"))
+        .env("XDG_DATA_HOME", config.join("data"))
+        .env("XDG_STATE_HOME", config.join("state"))
+        .env("CAKE_STYLE", "unicode")
+        .env("NO_COLOR", "1")
+        .env_remove("CAKE_STORE")
+        .env_remove("CAKE_AUTHOR")
+        .env_remove("AI_AGENT")
+        .envs(identity())
+        .output();
+    let Ok(out) = out else {
+        eprintln!("python3 missing, skipped");
+        return None;
+    };
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+#[test]
+fn sync_asks_about_text_both_changed() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    let root = env.path("");
+    let text = |first: &str, last: &str| format!("# one\n\nWhy: {}\n\nmiddle\n\nmore\n\nDone when: {}\n", first, last);
+    env.cake_ok(&a, &["edit", "one", "-m", &text("base", "base")]);
+    env.cake_ok(&a, &["sync"]);
+    env.cake_ok(&b, &["sync"]);
+    let change = |n: usize| {
+        env.cake_ok(&a, &["edit", "one", "-m", &text(&format!("from a {}", n), &format!("a tests {}", n))]);
+        env.cake_ok(&a, &["sync"]);
+        env.cake_ok(&b, &["edit", "one", "-m", &text(&format!("from b {}", n), &format!("b tests {}", n))]);
+    };
+    let read = || fs::read_to_string(b.join(".cake/items/one.md")).unwrap();
+
+    // x is no answer; quit after the first place, the next sync asks for the rest
+    change(1);
+    let Some(out) = sync_keys(&b, &root, &["x", "y", "q"]) else { return };
+    for part in ["one · one  1 of 2", "yours   Cake Test, 20", "  Why: from b 1", "  Why: from a 1", "2 of 2", "Not synced yet", "exit 1"] {
+        assert!(out.contains(part), "{} in {}", part, out);
+    }
+    assert!(env.cake_err(&b, &["sync"]).contains("items/one.md"), "without a terminal: the error");
+    let out = sync_keys(&b, &root, &["t"]).unwrap();
+    assert!(out.contains("1 of 1") && out.contains("Synced.") && out.contains("exit 0"), "{}", out);
+    assert!(read().contains("Why: from b 1\n\nmiddle") && read().contains("Done when: a tests 1\n"), "{}", read());
+
+    // both, and the editor (here one that changes nothing)
+    let config = env.path("config/cake/config.hjson");
+    let lines = fs::read_to_string(&config).unwrap();
+    let lines: Vec<&str> = lines.lines().map(|l| if l.trim_start().starts_with("editor:") { "  editor: touch" } else { l }).collect();
+    assert!(lines.contains(&"  editor: touch"), "{:?}", lines);
+    fs::write(&config, lines.join("\n")).unwrap();
+    env.cake_ok(&a, &["sync"]);
+    change(2);
+    let out = sync_keys(&b, &root, &["b", "e"]).unwrap();
+    assert!(out.contains("exit 0"), "{}", out);
+    assert!(read().contains("Why: from b 2\nWhy: from a 2\n") && read().contains("Done when: b tests 2\nDone when: a tests 2\n"), "{}", read());
+    env.cake_ok(&a, &["sync"]);
+    assert_eq!(fs::read_to_string(a.join(".cake/items/one.md")).unwrap(), read());
+}
+
+#[test]
+fn sync_asks_about_text_of_an_item_the_other_side_moved() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    let (from_a, from_b) = ("# two\n\nall new from a\nand long enough\nto hide the move\n", "# two\n\nfrom b: something else\n");
+    for b_moves in [false, true] {
+        let id = if b_moves { "one" } else { "two" };
+        env.cake_ok(&a, &["edit", id, "--parent", "box", "--tag", "p,q,r", "--est", "2h", "-m", from_a]);
+        env.cake_ok(&b, &["edit", id, "-m", from_b]);
+        if b_moves {
+            env.cake_ok(&b, &["add", "crate", "--note", "-m", "# crate"]);
+            env.cake_ok(&b, &["edit", id, "--parent", "crate"]);
+        }
+        env.cake_ok(&a, &["sync"]);
+        let Some(out) = sync_keys(&b, &env.path(""), &["t"]) else { return };
+        assert!(out.contains("exit 0"), "{}", out);
+        let to = format!(".cake/items/{}/{}.md", if b_moves { "crate" } else { "box" }, id);
+        let item = fs::read_to_string(b.join(&to)).unwrap_or_else(|_| panic!("{}", out));
+        assert!(item.contains("to hide the move") && !item.contains("from b") && item.contains("tags: [p, q, r]"), "{}", item);
+        assert!(!b.join(format!(".cake/items/{}.md", id)).exists());
+        env.cake_ok(&a, &["sync"]);
+        assert_eq!(fs::read_to_string(a.join(&to)).unwrap(), item);
+    }
+}
+
+#[test]
+fn sync_asks_for_a_new_id_when_two_items_share_one() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    env.cake_ok(&a, &["add", "new", "-m", "# from a"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    env.cake_ok(&b, &["add", "new", "-m", "# from b"]);
+    env.cake_ok(&b, &["add", "sub", "-p", "new", "-m", "# below, see [[new]]"]);
+    env.cake_ok(&a, &["sync"]);
+    // a taken id first: asked again
+    let Some(out) = sync_keys(&b, &env.path(""), &["one\r", "mine\r"]) else { return };
+    assert!(out.contains("Two new items have the id new") && out.contains("exit 0"), "{}", out);
+    let read = |f: &str| fs::read_to_string(b.join(".cake/items").join(f)).unwrap();
+    assert!(read("new.md").contains("# from a") && read("mine.md").contains("# from b"));
+    assert!(read("mine/sub.md").contains("see [[mine]]"), "{}", read("mine/sub.md"));
+}

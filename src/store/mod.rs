@@ -51,6 +51,8 @@ pub struct Store {
 struct Derived {
     /// blocker → the items it blocks, sorted
     blocks: HashMap<String, Vec<String>>,
+    /// everyone who owns an item or tracked time, agents by their person
+    people: HashSet<String>,
     /// median tracked seconds of done tasks, [delegated, own work]
     done_median: [Option<i64>; 2],
 }
@@ -72,6 +74,11 @@ impl Derived {
             }
         }
         blocks.values_mut().for_each(|v| v.sort());
+        let people = items
+            .values()
+            .flat_map(|i| i.owner().map(String::as_str).into_iter().chain(i.workers().map(|w| w.split_once('/').map_or(w, |(p, _)| p))))
+            .map(str::to_string)
+            .collect();
         let median = |own: bool| {
             let mut done: Vec<i64> = items
                 .values()
@@ -83,7 +90,7 @@ impl Derived {
             done.sort();
             done.get(done.len() / 2).copied()
         };
-        Derived { blocks, done_median: [median(false), median(true)] }
+        Derived { blocks, people, done_median: [median(false), median(true)] }
     }
 }
 
@@ -476,6 +483,11 @@ impl Store {
     /// items changed: derived relations are built again when needed
     fn changed(&mut self) {
         self.derived.take();
+    }
+
+    /// everyone who owns an item or tracked time here, without agents
+    pub fn people(&self) -> &HashSet<String> {
+        &self.derived().people
     }
 
     /// the ids of the items `id` blocks, sorted

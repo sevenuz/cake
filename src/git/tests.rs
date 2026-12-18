@@ -202,7 +202,7 @@ fn sync_errors_when_never_published() {
     let store = sandbox.path().join(".cake");
     add_worktree(sandbox.path(), &store, "cake/main", "origin").unwrap();
     write_and_commit(&store, "a.md", "a\n");
-    let err = sync(&store).unwrap_err().to_string();
+    let err = sync(&store, &mut vec![]).unwrap_err().to_string();
     assert!(err.contains("--publish"), "{}", err);
 }
 
@@ -214,9 +214,9 @@ fn sync_merges_and_pushes_both_ways() {
     write_and_commit(&a, "from_a.md", "a\n");
     write_and_commit(&b, "from_b.md", "b\n");
 
-    sync(&a).unwrap();
-    sync(&b).unwrap();
-    sync(&a).unwrap();
+    sync(&a, &mut vec![]).unwrap();
+    sync(&b, &mut vec![]).unwrap();
+    sync(&a, &mut vec![]).unwrap();
 
     for store in [&a, &b] {
         assert!(store.join("from_a.md").exists());
@@ -234,23 +234,23 @@ fn sync_conflict_is_left_in_progress_until_continue() {
     let sandbox = Sandbox::new();
     let (a, b) = two_published_stores(&sandbox);
     write_and_commit(&a, "item.md", "from a\n");
-    sync(&a).unwrap();
+    sync(&a, &mut vec![]).unwrap();
     write_and_commit(&b, "item.md", "from b\n");
 
-    let err = sync(&b).unwrap_err().to_string();
+    let err = sync(&b, &mut vec![]).unwrap_err().to_string();
     assert!(err.contains("item.md"), "{}", err);
     assert!(merge_in_progress(&b).unwrap());
     assert_eq!(conflicted_files(&b).unwrap(), vec!["item.md"]);
-    assert!(sync(&b).is_err(), "sync refuses while merging");
+    assert!(sync(&b, &mut vec![]).is_err(), "sync refuses while merging");
 
-    let err = sync_continue(&b).unwrap_err().to_string();
+    let err = sync_continue(&b, &mut vec![]).unwrap_err().to_string();
     assert!(err.contains("markers"), "{}", err);
 
     fs::write(b.join("item.md"), "from a and b\n").unwrap();
-    sync_continue(&b).unwrap();
+    sync_continue(&b, &mut vec![]).unwrap();
     assert!(!merge_in_progress(&b).unwrap());
 
-    sync(&a).unwrap();
+    sync(&a, &mut vec![]).unwrap();
     assert_eq!(fs::read_to_string(a.join("item.md")).unwrap(), "from a and b\n");
 }
 
@@ -260,9 +260,9 @@ fn sync_abort_restores_local_state() {
     let sandbox = Sandbox::new();
     let (a, b) = two_published_stores(&sandbox);
     write_and_commit(&a, "item.md", "from a\n");
-    sync(&a).unwrap();
+    sync(&a, &mut vec![]).unwrap();
     write_and_commit(&b, "item.md", "from b\n");
-    assert!(sync(&b).is_err());
+    assert!(sync(&b, &mut vec![]).is_err());
 
     sync_abort(&b).unwrap();
     assert!(!merge_in_progress(&b).unwrap());
@@ -274,7 +274,7 @@ fn sync_abort_restores_local_state() {
 fn sync_continue_without_merge_errors() {
     let sandbox = Sandbox::new();
     sandbox.init_git_repo();
-    assert!(sync_continue(sandbox.path()).is_err());
+    assert!(sync_continue(sandbox.path(), &mut vec![]).is_err());
 }
 
 #[test]

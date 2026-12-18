@@ -249,8 +249,8 @@ impl Config {
         Ok(deser_hjson::from_str(&fs::read_to_string(&file)?).map_err(|e| format!("{}: {}", file.display(), e))?)
     }
 
-    /// `me` is you, `ai` any agent, `-` nobody; other names must be in the
-    /// store's people or agents when those are set
+    /// `me` is you, `ai` any agent, `-` nobody; when the store config names
+    /// people or agents, others must be in it or have worked in the store
     pub fn who(&self, store: &std::path::Path, input: &str) -> Result<Option<String>, Box<dyn Error>> {
         let me = self.user(store);
         match input {
@@ -261,7 +261,7 @@ impl Config {
         }
         let sc = Self::store(store)?;
         let known: Vec<&String> = sc.people.iter().chain(&sc.agents).collect();
-        if !known.is_empty() && input != me && !known.iter().any(|k| *k == input) {
+        if !known.is_empty() && input != me && !known.iter().any(|k| *k == input) && !crate::store::Store::new_except(store, &[])?.people().contains(input) {
             let names: Vec<&str> = known.iter().map(|k| k.as_str()).collect();
             return Err(crate::error::invalid(format!(
                 "unknown assignee '{}': use me, ai, {} (store config people/agents)",

@@ -51,6 +51,10 @@ pub fn conflict(message: impl Into<String>) -> Box<dyn std::error::Error> {
     coded("conflict", message)
 }
 
+pub fn is_conflict(e: &(dyn std::error::Error + 'static)) -> bool {
+    e.downcast_ref::<CakeError>().is_some_and(|e| e.code == "conflict")
+}
+
 pub fn not_published(message: impl Into<String>) -> Box<dyn std::error::Error> {
     coded("not_published", message)
 }

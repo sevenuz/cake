@@ -16,6 +16,7 @@ mod item;
 mod log;
 mod markdown;
 mod out;
+mod resolve;
 mod selector;
 mod session;
 mod stats;
@@ -98,7 +99,6 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let (report, store) = match &mut command {
         // before loading: conflicted items may not parse
         Some(Commands::Sync { publish, cont, abort }) => {
-            let _lock = util::lock(&ctx.root, true)?;
             (commands::sync(&config, &ctx.root, publish, *cont, *abort)?, None)
         }
         command => {

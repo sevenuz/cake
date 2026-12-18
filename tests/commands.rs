@@ -547,7 +547,7 @@ fn agents_see_their_tasks_and_stop_when_reviews_are_full() {
 fn ready_shows_your_own_your_agents_and_open_tasks() {
     let env = Env::new();
     let d = env.plain_store();
-    std::fs::write(d.join(".cake/config.hjson"), "{ people: [\"jul\", \"anna\"], max_review: 1 }").unwrap();
+    std::fs::write(d.join(".cake/config.hjson"), "{ max_review: 1 }").unwrap();
     let (jul, anna) = ([("CAKE_AUTHOR", "jul")], [("CAKE_AUTHOR", "anna")]);
     let jul_ai = [("CAKE_AUTHOR", "jul"), ("AI_AGENT", "claude-code")];
     let anna_ai = [("CAKE_AUTHOR", "anna"), ("AI_AGENT", "codex")];
@@ -608,6 +608,9 @@ fn assignees_are_checked_against_the_store_config() {
     env.cake_ok(&d, &["edit", "t", "--assignee", "anyone"]);
     std::fs::write(d.join(".cake/config.hjson"), "{ people: [\"bob\"], agents: [\"local\"] }").unwrap();
     assert!(env.cake_err(&d, &["edit", "t", "--assignee", "anyone"]).contains("unknown assignee 'anyone'"));
+    // someone who used the store needs no entry
+    assert!(env.cake_env(&d, &["add", "x", "--task", "-m", "# x"], &[("CAKE_AUTHOR", "anna")]).status.success());
+    env.cake_ok(&d, &["edit", "t", "--assignee", "anna"]);
     env.cake_ok(&d, &["edit", "t", "--assignee", "local"]);
     env.cake_ok(&d, &["edit", "t", "--assignee", "-"]);
     assert!(!read_item(&d, "t").contains("assignee:"));

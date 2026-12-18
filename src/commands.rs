@@ -7,6 +7,7 @@ use crate::{error, git, out, say, style, util};
 use std::error::Error;
 use std::collections::HashSet;
 use std::fs;
+use crate::resolve::Outcome;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -618,8 +619,8 @@ pub fn status(config: &Config, store: &Store) -> Result<Report, Box<dyn Error>> 
         .collect();
     mine.sort_by_key(|(i, _)| i.id().to_owned());
     let others = items.iter().filter(|i| i.running().iter().any(|w| *w != me)).count();
-    let people = Config::store(store.root())?.people;
-    let ready = items.iter().filter(|i| store.is_ready_for(i.id(), &me, &me, &people)).count();
+    let sc = Config::store(store.root())?;
+    let ready = items.iter().filter(|i| store.is_ready_for(i.id(), &me, &me, &sc)).count();
     let midnight = chrono::Local::now()
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -759,9 +760,9 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
         .collect();
     if only_mine {
         let (user, worker) = (config.user(store.root()), config.worker(store.root()));
-        let people = Config::store(store.root())?.people;
+        let sc = Config::store(store.root())?;
         let all = ids.len();
-        ids.retain(|id| store.is_ready_for(id, &user, &worker, &people));
+        ids.retain(|id| store.is_ready_for(id, &user, &worker, &sc));
         if ids.len() < all && config.agent().is_none() {
             say!("{} more with others: cake ready -A", all - ids.len());
         }
@@ -1067,6 +1068,7 @@ fn create_store_files(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     Ok(vec![gitignore, config])
 }
 
+/// takes the lock for each step, not while it asks about a conflict
 pub fn sync(
     config: &Config,
     root: &Path,
@@ -1077,24 +1079,50 @@ pub fn sync(
     if !config.git_store(root) {
         return Err(error::invalid(format!("{} is not a git store, see `cake help init`.", root.display())));
     }
-    let notes;
-    if abort {
+    let lock = || util::lock(root, true);
+    let mut notes = vec![];
+    let mut step = if abort {
         out::debug("sync: abort");
+        let _lock = lock()?;
         git::sync_abort(root)?;
         say!("Merge aborted.");
         return Ok(Report::Value(serde_json::json!({ "aborted": true })));
     } else if cont {
         out::debug("sync: continue");
-        notes = git::sync_continue(root)?;
+        let _lock = lock()?;
+        git::sync_continue(root, &mut notes)
     } else if let Some(remote) = publish {
         let remote = if remote.is_empty() { &config.git_remote_name } else { remote };
         out::debug(&format!("sync: publish to {}", remote));
+        let _lock = lock()?;
         git::publish(root, remote)?;
         say!("Published to {}.", remote);
         return Ok(Report::Value(serde_json::json!({ "published": remote })));
     } else {
         out::debug("sync");
-        notes = git::sync(root)?;
+        let _lock = lock()?;
+        git::sync(root, &mut notes)
+    };
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let asks = terminal && !out::json() && config.agent().is_none();
+    while let Err(e) = step {
+        if !(asks && error::is_conflict(&*e)) {
+            let lines: String = notes.iter().map(|n| format!("\n{}", n)).collect();
+            return Err(if error::is_conflict(&*e) { error::conflict(format!("{}{}", e, lines)) } else { e });
+        }
+        step = match crate::resolve::ask(config, root)? {
+            Outcome::Solved => {
+                let _lock = lock()?;
+                git::sync_continue(root, &mut notes)
+            }
+            Outcome::Renamed => {
+                let _lock = lock()?;
+                // the merge starts over, so do its notes
+                notes.clear();
+                git::sync(root, &mut notes)
+            }
+            Outcome::Later => return Err(error::conflict("Not synced yet: `cake sync` asks again, `cake sync --abort` gives up.")),
+        };
     }
     for n in &notes {
         say!("{}", n);

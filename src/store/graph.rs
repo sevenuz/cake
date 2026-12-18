@@ -236,14 +236,20 @@ impl Store {
             && self.open_children(id) == 0
     }
 
+    /// a person, not an agent: named in the store config, or they own an
+    /// item or tracked time here
+    pub fn is_person(&self, name: &str, sc: &crate::config::StoreConfig) -> bool {
+        sc.people.iter().any(|p| p == name) || (name != "ai" && !sc.agents.iter().any(|a| a == name) && self.people().contains(name))
+    }
+
     /// ready for `worker`, who is `user` or one of their agents: nobody else's
-    /// timer runs on it, and it is assigned to `user` or theirs to look after;
-    /// `people`: whoever the store config names besides agents
-    pub fn is_ready_for(&self, id: &str, user: &str, worker: &str, people: &[String]) -> bool {
+    /// timer runs on it, and it is assigned to `user`, or theirs to look after
+    /// and not assigned to another person
+    pub fn is_ready_for(&self, id: &str, user: &str, worker: &str, sc: &crate::config::StoreConfig) -> bool {
         self.is_ready(id)
             && self.items.get(id).is_some_and(|i| {
                 let mine = i.assignee().is_some_and(|a| a == user);
-                let anothers = i.assignee().is_some_and(|a| people.contains(a));
+                let anothers = i.assignee().is_some_and(|a| self.is_person(a, sc));
                 i.running().iter().all(|w| *w == worker) && (mine || (i.is_open_to(user) && !anothers))
             })
     }

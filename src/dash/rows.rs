@@ -144,7 +144,7 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
             focus.push(cx.item(n, g.todo, i, String::new(), Some(Module::Mine)));
         }
         // ai queue: ready tasks your agents can take, by score
-        let mut ai: Vec<&Item> = items.iter().copied().filter(|i| !mine(i) && i.assignee().is_some() && s.is_ready_for(i.id(), &srcs[n].user, &srcs[n].user, &srcs[n].config.people) && !i.is_started()).collect();
+        let mut ai: Vec<&Item> = items.iter().copied().filter(|i| !mine(i) && i.assignee().is_some() && s.is_ready_for(i.id(), &srcs[n].user, &srcs[n].user, &srcs[n].config) && !i.is_started()).collect();
         ai.sort_by_cached_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
         queue_more += ai.len().saturating_sub(QUEUE);
         for i in ai.into_iter().take(QUEUE) {

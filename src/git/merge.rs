@@ -3,7 +3,7 @@
 //! line of that one merge, so no clone needs any setup.
 
 use super::{conflicted_files, git, run};
-use crate::item::merge::{merge, Merged};
+use crate::item::{merge::{merge, Merged}, Item};
 use std::{error::Error, fs, path::Path, process::Output};
 
 pub const DRIVER: &str = "merge-driver";
@@ -81,9 +81,28 @@ fn merge_lines(dir: &Path, base: &str, ours: &str, theirs: &str) -> Result<(Stri
     }
 }
 
+/// marks a merged file as conflicted again, with its staged content as theirs
+fn unmerge(dir: &Path, path: &str) -> Result<(), Box<dyn Error>> {
+    use std::io::Write;
+    let hash = git(dir, &["rev-parse", &format!(":0:{}", path)])?;
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["update-index", "--index-info"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    let lines = format!("0 {}\t{}\n100644 {} 3\t{}\n", "0".repeat(hash.len()), path, hash, path);
+    child.stdin.take().ok_or("git takes no input")?.write_all(lines.as_bytes())?;
+    if !child.wait()?.success() {
+        return Err(format!("git update-index failed for {}", path).into());
+    }
+    Ok(())
+}
+
 /// Items removed on one side and changed on the other, for which git does
 /// not call the driver: the changed one stays. Was it moved instead (git
 /// misses that when much of a small file changed), the change goes along.
+/// An item moved on both sides stays where ours put it.
 /// Returns what was done.
 pub fn settle_removed(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     let mut notes = vec![];
@@ -93,6 +112,18 @@ pub fn settle_removed(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
         .lines()
         .filter_map(|l| l.split_once('\t').and_then(|(meta, path)| Some((meta.rsplit(' ').next()?, path))))
         .collect();
+    let only = |stage: &str, path: &str| entries.iter().filter(|(_, p)| *p == path).all(|(s, _)| *s == stage);
+    let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    // moved on both sides: git merged the content already, into both places
+    for (_, old) in entries.iter().filter(|(s, p)| *s == "1" && only("1", p)) {
+        let at = |stage: &str| entries.iter().find(|(s, p)| *s == stage && only(stage, p) && name(p) == name(old)).map(|(_, p)| *p);
+        if let (Some(ours), Some(theirs)) = (at("2"), at("3")) {
+            git(dir, &["rm", "-q", "-f", "--", old, theirs])?;
+            if !super::has_conflict_markers(&fs::read_to_string(dir.join(ours))?) {
+                git(dir, &["add", "--", ours])?;
+            }
+        }
+    }
     for path in conflicted_files(dir)?.iter().filter(|p| p.starts_with("items/") && p.ends_with(".md")) {
         let stages: Vec<&str> = entries.iter().filter(|(_, p)| p == path).map(|(s, _)| *s).collect();
         let kept = match stages[..] {
@@ -100,23 +131,26 @@ pub fn settle_removed(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
             ["1", "3"] => "3",
             _ => continue,
         };
-        let blob = |stage: &str, path: &str| super::run(dir, &["show", &format!(":{}:{}", stage, path)]).and_then(|o| Ok(String::from_utf8(o.stdout)?));
-        let name = path.rsplit('/').next();
-        let moved = entries.iter().find(|(s, p)| *s == "0" && p.rsplit('/').next() == name);
+        let blob = |stage: &str, path: &str| super::blob(dir, stage, path).ok_or_else(|| format!("{} is not readable in the merge", path));
+        let moved = entries.iter().find(|(s, p)| *s == "0" && name(p) == name(path));
         let Some((_, to)) = moved else {
             git(dir, &["add", "--", path])?;
             notes.push(format!("{}: removed on one side, changed on the other, kept", id_of(path)));
             continue;
         };
         let (base, changed, other) = (blob("1", path)?, blob(kept, path)?, blob("0", to)?);
-        let (ours, theirs) = if kept == "2" { (changed, other) } else { (other, changed) };
-        let m = merge_item(dir, to, &base, &ours, &theirs)?;
-        if m.conflict {
-            continue;
-        }
+        let (ours, theirs) = if kept == "2" { (&changed, &other) } else { (&other, &changed) };
+        let m = merge_item(dir, to, &base, ours, theirs)?;
+        // both moved it: the file goes where the merged parent says
+        let parent = |text: &str| Item::from_markdown(text, id_of(path), 0).ok().and_then(|i| i.parent().map(str::to_string));
+        let (to, from) = if parent(&m.text) == parent(&other) { (*to, path.as_str()) } else { (path.as_str(), *to) };
+        git(dir, &["rm", "-q", "-f", "--", from])?;
         fs::write(dir.join(to), &m.text)?;
-        git(dir, &["rm", "-q", "-f", "--", path])?;
-        git(dir, &["add", "--", to])?;
+        if !m.conflict {
+            git(dir, &["add", "--", to])?;
+        } else if to != path {
+            unmerge(dir, to)?;
+        }
         notes.extend(m.notes);
     }
     Ok(notes)

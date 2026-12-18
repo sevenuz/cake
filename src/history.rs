@@ -67,7 +67,7 @@ pub struct Change {
 }
 
 /// the agent tag at the end of a commit subject: `cake … [claude-code]`
-fn agent_tag(subject: &str) -> Option<String> {
+pub fn agent_tag(subject: &str) -> Option<String> {
     let s = subject.trim_end();
     let tag = s.strip_suffix(']')?.rsplit_once(" [")?.1;
     (!tag.is_empty() && !tag.contains(' ')).then(|| tag.to_string())

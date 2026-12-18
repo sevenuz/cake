@@ -74,11 +74,14 @@ pub(super) fn count(snap: &Snapshot, kind: Module, user: &str, since: i64) -> us
     snap.items(false, &HashSet::new()).into_iter().filter(|i| matches(kind, i, &snap.store, user, since)).count()
 }
 
-/// who `w` cycles through: you, ai, agents and people of the store config
+/// who `w` cycles through: you, ai, agents and people of the store config,
+/// everyone else who worked in the store
 fn who_cycle(root: &Path, user: &str) -> Vec<String> {
     let sc = crate::config::Config::store(root).unwrap_or_default();
     let mut list = vec![user.to_string(), "ai".to_string()];
-    for a in sc.agents.iter().chain(&sc.people) {
+    let mut seen: Vec<String> = Store::new_except(root, &[]).map(|s| s.people().iter().cloned().collect()).unwrap_or_default();
+    seen.sort();
+    for a in sc.agents.iter().chain(&sc.people).chain(&seen) {
         if !list.contains(a) {
             list.push(a.clone());
         }
