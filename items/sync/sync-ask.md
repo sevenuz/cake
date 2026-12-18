@@ -14,6 +14,10 @@ estimate: 45m
 time:
   sevenuz/claude-code:
     - 2026-12-18T22:02:20+01:00/2026-12-18T22:08:43+01:00
+tokens_in: 22
+tokens_out: 26416
+tokens_cache_read: 1719257
+tokens_cache_write: 73129
 ---
 # Ask on a text conflict during sync
 
