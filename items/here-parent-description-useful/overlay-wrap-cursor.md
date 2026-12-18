@@ -9,7 +9,8 @@ closed: 2026-11-14T20:21:25+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-14T11:54:45+01:00/2026-11-14T11:54:45+01:00
+  sevenuz/claude-code:
+    - 2026-11-14T11:54:45+01:00/2026-11-14T11:54:45+01:00
 ---
 # Feedback box: grow and place cursor by word wrap
 

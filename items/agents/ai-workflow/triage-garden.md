@@ -9,7 +9,8 @@ closed: 2026-11-15T19:48:42+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-15T18:10:11+01:00/2026-11-15T18:10:11+01:00
+  sevenuz/claude-code:
+    - 2026-11-15T18:10:11+01:00/2026-11-15T18:10:11+01:00
 ---
 # Garden step in triage and agent runs
 

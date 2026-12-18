@@ -10,7 +10,8 @@ closed: 2026-11-16T00:03:08+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-15T23:36:15+01:00/2026-11-15T23:36:15+01:00
+  sevenuz/claude-code:
+    - 2026-11-15T23:36:15+01:00/2026-11-15T23:36:15+01:00
 ---
 # Dashboard: key to switch day, week, month, year
 

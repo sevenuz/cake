@@ -13,7 +13,8 @@ assignee: claude-code
 owner: sevenuz
 prio: 3
 time:
-  - 2026-11-18T22:34:52+01:00/2026-11-18T22:37:11+01:00
+  sevenuz/claude-code:
+    - 2026-11-18T22:34:52+01:00/2026-11-18T22:37:11+01:00
 tokens_in: 16
 tokens_out: 4358
 tokens_cache_read: 2884553

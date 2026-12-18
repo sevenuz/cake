@@ -9,7 +9,8 @@ closed: 2026-11-15T17:36:37+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-15T17:12:59+01:00/2026-11-15T17:23:59+01:00
+  sevenuz/claude-code:
+    - 2026-11-15T17:12:59+01:00/2026-11-15T17:23:59+01:00
 tokens_in: 6
 tokens_out: 4391
 tokens_cache_read: 967456

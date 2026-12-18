@@ -11,7 +11,8 @@ assignee: claude-code
 owner: sevenuz
 estimate: 3h
 time:
-  - 2026-11-21T01:46:21+01:00/2026-11-21T01:46:22+01:00
+  sevenuz/claude-code:
+    - 2026-11-21T01:46:21+01:00/2026-11-21T01:46:22+01:00
 ---
 # JSON trimming and what is new for me, in cake
 

@@ -12,7 +12,8 @@ owner: sevenuz
 prio: 10
 estimate: 30m
 time:
-  - 2026-12-18T19:58:01+01:00/2026-12-18T20:03:51+01:00
+  sevenuz/claude-code:
+    - 2026-12-18T19:58:01+01:00/2026-12-18T20:03:51+01:00
 tokens_in: 12
 tokens_out: 25293
 tokens_cache_read: 870289

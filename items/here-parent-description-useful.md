@@ -10,7 +10,8 @@ closed: 2026-11-14T20:21:18+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-14T12:32:09+01:00/2026-11-14T12:32:09+01:00
+  sevenuz/claude-code:
+    - 2026-11-14T12:32:09+01:00/2026-11-14T12:32:09+01:00
 ---
 # here the parent description is useful but you cannot really differentiate and it clases with the table. curser has wrong position after a new line. lets see howit is after another line. the ui shows the next line only as soon as the cursor which is behind switches line, so i have to write blind on the new line first. also i can not navigate through my text with the arrow keys
 

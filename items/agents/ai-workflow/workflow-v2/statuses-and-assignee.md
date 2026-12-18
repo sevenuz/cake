@@ -10,7 +10,8 @@ closed: 2026-11-13T23:50:19+01:00
 assignee: claude-code
 owner: sevenuz
 time:
-  - 2026-11-13T23:16:48+01:00/2026-11-13T23:25:40+01:00
+  sevenuz/claude-code:
+    - 2026-11-13T23:16:48+01:00/2026-11-13T23:25:40+01:00
 tokens_in: 98
 tokens_out: 43840
 tokens_cache_read: 30590236

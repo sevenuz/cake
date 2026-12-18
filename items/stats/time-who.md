@@ -11,7 +11,8 @@ owner: sevenuz
 prio: 9
 estimate: 1h
 time:
-  - 2026-12-18T20:38:38+01:00/2026-12-18T20:42:06+01:00
+  sevenuz/claude-code:
+    - 2026-12-18T20:38:38+01:00/2026-12-18T20:42:06+01:00
 ---
 # Tracked time per participant
 

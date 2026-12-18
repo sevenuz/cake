@@ -8,7 +8,8 @@ by: claude-code
 sessions: [81954e9f-9185-4d55-a366-5581de2aacd6, eb1412a2-56ac-4478-9717-6ebac99000ac, 0282881a-f64f-4b2f-ba4d-30f5d674e657]
 closed: 2026-11-13T18:07:29+01:00
 time:
-  - 2026-11-13T17:50:11+01:00/2026-11-13T17:51:06+01:00
+  sevenuz/claude-code:
+    - 2026-11-13T17:50:11+01:00/2026-11-13T17:51:06+01:00
 tokens_in: 8
 tokens_out: 5688
 tokens_cache_read: 504361

@@ -10,7 +10,8 @@ closed: 2026-11-15T23:17:24+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-15T23:14:54+01:00/2026-11-15T23:14:54+01:00
+  sevenuz/claude-code:
+    - 2026-11-15T23:14:54+01:00/2026-11-15T23:14:54+01:00
 ---
 # Time per goal for a period
 

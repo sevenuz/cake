@@ -10,7 +10,8 @@ closed: 2026-11-16T00:03:08+01:00
 assignee: claude-code
 owner: sevenuz
 time:
-  - 2026-11-15T23:54:12+01:00/2026-11-15T23:54:12+01:00
+  sevenuz/claude-code:
+    - 2026-11-15T23:54:12+01:00/2026-11-15T23:54:12+01:00
 ---
 # Gantt G1: lanes per session
 

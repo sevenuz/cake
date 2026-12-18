@@ -11,7 +11,8 @@ closed: 2026-11-18T15:35:34+01:00
 assignee: sevenuz
 owner: sevenuz
 time:
-  - 2026-11-16T02:25:19+01:00/2026-11-16T02:25:25+01:00
+  sevenuz:
+    - 2026-11-16T02:25:19+01:00/2026-11-16T02:25:25+01:00
 tokens_out: 197
 tokens_cache_read: 152948
 tokens_cache_write: 727
