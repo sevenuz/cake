@@ -22,5 +22,6 @@ Careful:
 - Nothing is pushed or synced: the commits from 37be61f on and the stores are local. The file format changed twice (time per participant; states doing and dropped gone). Every other machine and the colleague need the new cake before anyone syncs.
 - All five stores are migrated. Backups: `~/.local/state/cake-backup-2026-12-18` and `~/.local/state/cake-backup-2026-12-18-states`.
 - 8 reviews wait, the limit: `cake ready` gives agents nothing and `cake start` refuses until the user reviewed some.
-- The skill still describes goals, and the old handoff rules; it changes with the tasks above.
+- The skill still describes goals and the old handoff rules; it changes with the tasks above.
+
 
