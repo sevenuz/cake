@@ -92,8 +92,10 @@ pub fn add(config: &Config, store: &mut Store, content: Option<String>, options:
     item.set_assignee(options.assignee.as_deref().map(|w| config.who(&root, w)).transpose()?.flatten());
     // subtasks are reviewed by whoever owns the parent
     let parent_owner = item.parent().and_then(|p| store.get_item(p)).and_then(|p| p.owner().cloned());
-    let owner = options.owner.as_deref().map(|w| config.who(&root, w)).transpose()?.flatten();
-    let owner = owner.or(parent_owner).or_else(|| (status == Some(Status::Task)).then(|| config.user(&root)));
+    let owner = match options.owner.as_deref() {
+        Some(w) => config.who(&root, w)?,
+        None => parent_owner.or_else(|| (status == Some(Status::Task)).then(|| config.user(&root))),
+    };
     item.set_owner(owner);
     item.set_due(options.due).map_err(error::invalid)?;
     item.set_deadline(options.deadline).map_err(error::invalid)?;
@@ -338,14 +340,23 @@ pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn E
 }
 
 
+/// starts your timer; an item without owner or assignee becomes yours, so it
+/// stays with you while paused
 pub fn start(config: &Config, store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("start {:?}", selector));
     let ids = select(store, &selector)?;
     let me = config.worker(store.root());
+    let user = config.user(store.root());
     for id in &ids {
         let item = store.get_item_mut(id).expect("Could not found id");
         let others = item.running().join(", ");
         item.start(&me)?;
+        if item.owner().is_none() {
+            item.set_owner(Some(user.clone()));
+        }
+        if item.assignee().is_none() {
+            item.set_assignee(Some(config.agent().unwrap_or_else(|| user.clone())));
+        }
         if !others.is_empty() {
             say!("{} runs also for {}.", id, others);
         }
@@ -494,9 +505,10 @@ pub fn set_status(
     Ok(Report::Items(ids))
 }
 
-/// Some(message) while `max_review` (store config, -1 off) items wait in review
-pub fn reviews_full(store: &Store, sc: &crate::config::StoreConfig) -> Option<String> {
-    let waiting = store.get().values().filter(|i| i.status() == Some(Status::Review)).count() as i64;
+/// Some(message) while `max_review` (store config, -1 off) items wait for a
+/// review of `user`
+pub fn reviews_full(store: &Store, sc: &crate::config::StoreConfig, user: &str) -> Option<String> {
+    let waiting = store.get().values().filter(|i| i.status() == Some(Status::Review) && i.is_open_to(user)).count() as i64;
     (sc.max_review >= 0 && waiting >= sc.max_review)
         .then(|| format!("waiting for review: {} items, max_review is {}; no new work for agents", waiting, sc.max_review))
 }
@@ -606,7 +618,8 @@ pub fn status(config: &Config, store: &Store) -> Result<Report, Box<dyn Error>> 
         .collect();
     mine.sort_by_key(|(i, _)| i.id().to_owned());
     let others = items.iter().filter(|i| i.running().iter().any(|w| *w != me)).count();
-    let ready = items.iter().filter(|i| store.is_ready(i.id())).count();
+    let people = Config::store(store.root())?.people;
+    let ready = items.iter().filter(|i| store.is_ready_for(i.id(), &me, &me, &people)).count();
     let midnight = chrono::Local::now()
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -723,8 +736,11 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
     } else {
         default_parent(store)
     };
+    // ready: what you or your agents can take, unless asked for all or for
+    // someone's
+    let only_mine = selector.ready && selector.assignee.is_empty() && (!options.all || config.agent().is_some());
     if selector.ready {
-        if let Some(msg) = policy.ready_selector(&mut selector, store)? {
+        if let Some(msg) = policy.ready_selector(&mut selector, store, &config.user(store.root()))? {
             say!("{}", msg);
             return Ok(Report::Brief(vec![]));
         }
@@ -735,12 +751,21 @@ pub fn list(config: &Config, store: &mut Store, mut selector: Selector, options:
     out::debug(&format!("list: long {} scope {}", long, scope.unwrap_or("-")));
     let show_closed = all || !selector.ids.is_empty() || !selector.status.is_empty();
     let in_scope = |id: &str| scope.is_none_or(|g| store.is_ancestor(g, id));
-    let ids: HashSet<String> = selector
+    let mut ids: HashSet<String> = selector
         .get(store, true)
         .into_iter()
         .filter(|id| show_closed || store.get_item(id).is_some_and(|i| i.status().is_none_or(|s| s.is_open())))
         .filter(|id| in_scope(id))
         .collect();
+    if only_mine {
+        let (user, worker) = (config.user(store.root()), config.worker(store.root()));
+        let people = Config::store(store.root())?.people;
+        let all = ids.len();
+        ids.retain(|id| store.is_ready_for(id, &user, &worker, &people));
+        if ids.len() < all && config.agent().is_none() {
+            say!("{} more with others: cake ready -A", all - ids.len());
+        }
+    }
     let order = tree(store, &ids);
 
     if long {

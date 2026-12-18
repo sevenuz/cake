@@ -544,6 +544,63 @@ fn agents_see_their_tasks_and_stop_when_reviews_are_full() {
 }
 
 #[test]
+fn ready_shows_your_own_your_agents_and_open_tasks() {
+    let env = Env::new();
+    let d = env.plain_store();
+    std::fs::write(d.join(".cake/config.hjson"), "{ people: [\"jul\", \"anna\"], max_review: 1 }").unwrap();
+    let (jul, anna) = ([("CAKE_AUTHOR", "jul")], [("CAKE_AUTHOR", "anna")]);
+    let jul_ai = [("CAKE_AUTHOR", "jul"), ("AI_AGENT", "claude-code")];
+    let anna_ai = [("CAKE_AUTHOR", "anna"), ("AI_AGENT", "codex")];
+    let run = |e: &[(&str, &str)], args: &[&str]| {
+        let out = env.cake_env(&d, args, e);
+        assert!(out.status.success(), "{:?}: {}", args, stderr(&out));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    let ready = |e: &[(&str, &str)], more: &[&str]| {
+        let v: serde_json::Value = serde_json::from_str(&run(e, &[&["ready", "--json"], more].concat())).unwrap();
+        let mut ids: Vec<String> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        ids.join(" ")
+    };
+    run(&jul, &["add", "goal", "--note", "--owner", "me", "-m", "# goal"]);
+    run(&jul, &["add", "jul-ai", "--task", "--assignee", "ai", "-m", "# j"]);
+    run(&jul, &["add", "to-anna", "--task", "--assignee", "anna", "-m", "# t"]);
+    run(&anna, &["add", "anna-ai", "--task", "--assignee", "ai", "-m", "# a"]);
+    run(&anna, &["add", "below", "--task", "-p", "goal", "--assignee", "ai", "-m", "# b"]);
+    run(&jul, &["add", "open", "--task", "--assignee", "ai", "--owner", "-", "-m", "# o"]);
+    assert!(!read_item(&d, "open").contains("owner:"));
+
+    assert_eq!(ready(&jul, &[]), "below jul-ai open");
+    assert_eq!(ready(&jul_ai, &[]), "below jul-ai open");
+    assert_eq!(ready(&anna, &[]), "anna-ai open to-anna");
+    assert_eq!(ready(&anna_ai, &[]), "anna-ai open");
+    assert_eq!(ready(&jul, &["-A"]), "anna-ai below jul-ai open to-anna");
+    assert_eq!(ready(&jul, &["--assignee", "anna"]), "to-anna");
+    assert!(run(&jul, &["ready"]).contains("2 more with others: cake ready -A"));
+
+    // whoever starts an open task keeps it, also while it is paused
+    run(&jul_ai, &["start", "open"]);
+    assert!(read_item(&d, "open").contains("owner: jul\n"));
+    assert_eq!(ready(&anna_ai, &[]), "anna-ai");
+    assert_eq!(ready(&jul, &[]), "below jul-ai", "an agent works on it");
+    run(&jul_ai, &["stop", "open"]);
+    assert_eq!(ready(&anna_ai, &[]), "anna-ai");
+    assert_eq!(ready(&jul, &[]), "below jul-ai open", "paused: your agents can go on");
+
+    // started without an assignee: yours
+    run(&anna, &["add", "free", "--task", "--owner", "-", "-m", "# f"]);
+    assert_eq!(ready(&jul, &[]), "below free jul-ai open");
+    run(&anna, &["start", "free"]);
+    let free = read_item(&d, "free");
+    assert!(free.contains("owner: anna\n") && free.contains("assignee: anna\n"), "{}", free);
+
+    // only your own reviews stop your agents
+    run(&anna, &["review", "anna-ai"]);
+    assert_eq!(ready(&anna_ai, &[]), "");
+    assert_eq!(ready(&jul_ai, &[]), "below jul-ai open");
+}
+
+#[test]
 fn assignees_are_checked_against_the_store_config() {
     let env = Env::new();
     let d = env.plain_store();
@@ -770,7 +827,7 @@ fn status_shows_your_timers_others_ready_and_configured_tags() {
     run(&["add", "ef", "--todo", "-m", "# e"], &jul);
     run(&["add", "rv", "--task", "-m", "# r"], &other);
     run(&["review", "rv"], &other);
-    assert_eq!(run(&["status"], &agent), "▶ ab a task with a rather lon… 0h00 · ▶ 1 others · ready 3 · review 1\n");
+    assert_eq!(run(&["status"], &agent), "▶ ab a task with a rather lon… 0h00 · ▶ 1 others · ready 2 · review 1\n");
 
     let user = env.path("config/cake/config.hjson");
     let cfg = std::fs::read_to_string(&user).unwrap().replace(
@@ -778,9 +835,9 @@ fn status_shows_your_timers_others_ready_and_configured_tags() {
         "status: [\"ready\", \"review\"]",
     );
     std::fs::write(&user, cfg).unwrap();
-    assert_eq!(run(&["status"], &jul), "ready 3 · review 1\n");
+    assert_eq!(run(&["status"], &jul), "ready 2 · review 1\n");
     let json: serde_json::Value = serde_json::from_str(&run(&["status", "--json"], &jul)).unwrap();
-    assert_eq!((json["user"].as_str(), json["others"].as_u64(), json["ready"].as_u64()), (Some("jul"), Some(1), Some(3)));
+    assert_eq!((json["user"].as_str(), json["others"].as_u64(), json["ready"].as_u64()), (Some("jul"), Some(1), Some(2)));
     assert_eq!(json["tags"]["review"], 1);
 }
 

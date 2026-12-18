@@ -204,7 +204,7 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
             format!("moved to {}", to)
         }
         Change::Timer(true) => {
-            crate::agent::Policy::new(config).check_start(store)?;
+            crate::agent::Policy::new(config).check_start(store, &config.user(store.root()))?;
             commands::start(config, store, one(id))?;
             String::new()
         }

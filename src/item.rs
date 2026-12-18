@@ -629,6 +629,11 @@ impl Item {
         self.owner.as_ref()
     }
 
+    /// `user` or their agents look after it: theirs or nobody's
+    pub fn is_open_to(&self, user: &str) -> bool {
+        self.owner.as_ref().is_none_or(|o| o == user)
+    }
+
     pub fn set_owner(&mut self, o: Option<String>) {
         self.owner = o;
     }

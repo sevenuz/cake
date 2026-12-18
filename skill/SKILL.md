@@ -29,8 +29,9 @@ changed items record your session in `sessions`, commits are tagged
 - **Plans and docs go into the store**, never as files in the repo.
 - **The user's text is theirs:** never edit the body of their items; add a
   child or a comment (`cake edit <id> --comment …`), which lands in the log.
-- **Work only on ready tasks assigned to you or to `ai`** (`cake ready`
-  shows exactly those). Never sort the inbox: that is the user's.
+- **Work only on ready tasks assigned to you or to `ai`** that your user or
+  nobody owns (`cake ready` shows exactly those; a task without owner
+  becomes your user's with `cake start`). Never sort the inbox: that is the user's.
 - **Readable without the chat:** the user decides in `cake`, days later.
   Bodies follow the layout below: as short as possible while complete. No
   internal shorthand, no bare file or function names without saying what
@@ -143,7 +144,7 @@ No depth limit; nest by meaning.
 - **Comments** (the user's change requests, remarks) are appended to the
   item's body as `comment (<who>, <date>): …`; the item is back at `task`.
 - **Tags are labels only** (`doc`, `rule`, `goal`, `cli`, …), no state.
-- **Brake:** while `max_review` items (store config, default 8, -1 off)
+- **Brake:** while `max_review` items of your user (store config, default 8, -1 off)
   wait in review, `cake ready` gives you nothing and `cake start` fails
   with `waiting_for_review`. Stop and summarize.
 - **Time budget:** when the user gives one ("work 1h", "until 15:00"),

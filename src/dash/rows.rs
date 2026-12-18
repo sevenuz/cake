@@ -100,9 +100,9 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
         if !blocking.is_empty() {
             focus.push(cx.info(n, format!("? {} answer(s) block agents", blocking.len()), Some(Module::Answer)));
         }
-        let review: Vec<&Item> = items.iter().copied().filter(|i| i.status() == Some(Status::Review)).collect();
+        let review: Vec<&Item> = items.iter().copied().filter(|i| i.status() == Some(Status::Review) && i.is_open_to(&srcs[n].user)).collect();
         if !review.is_empty() {
-            let full = reviews_full(s, &srcs[n].config).is_some();
+            let full = reviews_full(s, &srcs[n].config, &srcs[n].user).is_some();
             let text = format!("{} {} review(s){}", g.review, review.len(), if full { ", limit hit: agents stopped" } else { "" });
             focus.push(cx.info(n, text, Some(Module::Review)));
         }
@@ -143,14 +143,14 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
         for i in own.into_iter().take(OWN) {
             focus.push(cx.item(n, g.todo, i, String::new(), Some(Module::Mine)));
         }
-        // ai queue: ready tasks of others by score
-        let mut ai: Vec<&Item> = items.iter().copied().filter(|i| !mine(i) && i.assignee().is_some() && s.is_ready(i.id()) && !i.is_started()).collect();
+        // ai queue: ready tasks your agents can take, by score
+        let mut ai: Vec<&Item> = items.iter().copied().filter(|i| !mine(i) && i.assignee().is_some() && s.is_ready_for(i.id(), &srcs[n].user, &srcs[n].user, &srcs[n].config.people) && !i.is_started()).collect();
         ai.sort_by_cached_key(|i| (std::cmp::Reverse(s.score(i.id(), now)), i.id().clone()));
         queue_more += ai.len().saturating_sub(QUEUE);
         for i in ai.into_iter().take(QUEUE) {
             queue.push(cx.item(n, g.todo, i, String::new(), None));
         }
-        if let Some(msg) = reviews_full(s, &srcs[n].config) {
+        if let Some(msg) = reviews_full(s, &srcs[n].config, &srcs[n].user) {
             stops.push(format!("{}: {}", srcs[n].name, msg.split(';').next().unwrap_or("")));
         }
     }

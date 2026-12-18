@@ -492,7 +492,8 @@ pub fn run(root: &Path, config: &Config, user: &str, o: Options) -> Result<(), B
         let mut others = 0;
         for (_, r) in &stores {
             let store = crate::store::Store::new_except(r, &[])?;
-            others += store.get().iter().filter(|(id, i)| store.is_ready(id) && i.assignee().is_some_and(|a| a != user)).count();
+            let people = crate::config::Config::store(r)?.people;
+            others += store.get().iter().filter(|(id, i)| store.is_ready_for(id, user, user, &people) && i.assignee().is_some_and(|a| a != user)).count();
         }
         hint.push("Nothing waits for you.".to_string());
         if others > 0 {

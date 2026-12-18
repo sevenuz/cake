@@ -257,7 +257,8 @@ pub enum Commands {
         #[arg(long, value_name = "WHO")]
         assignee: Option<String>,
 
-        /// who reviews it, default: the parent's owner, else you
+        /// who reviews it, default: the parent's owner, else you; -: open to
+        /// everyone's agents
         #[arg(long, value_name = "WHO")]
         owner: Option<String>,
 
@@ -363,7 +364,7 @@ pub enum Commands {
         #[command(flatten)]
         selector: SelectorArgs,
 
-        /// also done and dropped items
+        /// also done and dropped items; with --ready: everyone's tasks
         #[arg(short = 'A', long)]
         all: bool,
 

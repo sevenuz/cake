@@ -234,6 +234,21 @@ fn both_change_one_item_without_a_conflict() {
 }
 
 #[test]
+fn an_open_task_started_on_both_sides_is_reported() {
+    let env = Env::new();
+    let (a, b) = two_clones(&env);
+    env.cake_ok(&a, &["edit", "one", "--owner", "-"]);
+    env.cake_ok(&a, &["sync"]);
+    env.cake_ok(&b, &["sync"]);
+    for (repo, who) in [(&a, "anna"), (&b, "bob")] {
+        assert!(env.cake_env(repo, &["start", "one"], &[("CAKE_AUTHOR", who)]).status.success());
+    }
+    let (item, out) = sync_both(&env, &a, &b, "one.md");
+    assert!(item.contains("owner: bob\n") && item.contains("  anna:") && item.contains("  bob:"), "{}", item);
+    assert!(out.contains("one: both changed owner, kept bob, not anna"), "{}", out);
+}
+
+#[test]
 fn removed_or_moved_on_one_side_and_changed_on_the_other() {
     let env = Env::new();
     let (a, b) = two_clones(&env);

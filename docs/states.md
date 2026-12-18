@@ -32,6 +32,8 @@ Every item has one status, or none: an item without a status is a note.
 
 - `assignee` (`--assignee WHO`) does the work.
 - `owner` (`--owner WHO`) checks it in `review` and closes it.
+- The owner also decides whose agents may take an `ai` task: only theirs. A task without owner (`--owner -`) is open to everyone's.
+- New tasks take over the owner of their parent, so a goal you own stays with you and your agents.
 - `WHO` is `me` (you), `ai` (any agent), a person or an agent name, or `-` for nobody.
 
 ## Ready
@@ -42,7 +44,15 @@ A task is **ready** when:
 - none of its `blocked_by` items is open, and
 - it has no open work children.
 
-`cake ready` lists ready tasks by score. For an agent it lists only the tasks assigned to that agent or to `ai`. While `max_review` items (store config, default 8, -1 turns it off) wait in `review`, `cake ready` gives agents nothing and `cake start` refuses.
+`cake ready` lists the ready tasks you can take, by score:
+
+- **you** see tasks assigned to you, and those you own or nobody owns. Tasks for someone else named in `people` (store config) are left out. `cake ready -A` lists everyone's, `--assignee WHO` someone's.
+- **an agent** sees tasks assigned to it or to `ai` that its person owns or nobody owns.
+- while someone else's timer runs on a task, it is not listed.
+
+`cake start` makes a task without owner yours, and one without assignee too. A paused task therefore stays with you, and your agents can continue it. To give it back: `cake edit <id> --owner - --assignee -`. If two people start the same open task before a sync, `cake sync` reports it.
+
+While `max_review` items you own or nobody owns (store config, default 8, -1 turns it off) wait in `review`, `cake ready` gives your agents nothing and `cake start` refuses.
 
 A task with work children is a plan. When all of its children are closed, the plan goes to `review` by itself.
 

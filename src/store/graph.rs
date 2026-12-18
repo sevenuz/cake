@@ -236,6 +236,18 @@ impl Store {
             && self.open_children(id) == 0
     }
 
+    /// ready for `worker`, who is `user` or one of their agents: nobody else's
+    /// timer runs on it, and it is assigned to `user` or theirs to look after;
+    /// `people`: whoever the store config names besides agents
+    pub fn is_ready_for(&self, id: &str, user: &str, worker: &str, people: &[String]) -> bool {
+        self.is_ready(id)
+            && self.items.get(id).is_some_and(|i| {
+                let mine = i.assignee().is_some_and(|a| a == user);
+                let anothers = i.assignee().is_some_and(|a| people.contains(a));
+                i.running().iter().all(|w| *w == worker) && (mine || (i.is_open_to(user) && !anothers))
+            })
+    }
+
     /// tasks whose work children are all closed go to review by themselves
     pub fn settle(&mut self) -> Vec<String> {
         let ids: Vec<String> = self

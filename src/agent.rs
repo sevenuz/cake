@@ -27,11 +27,11 @@ impl Policy {
     }
 
     /// an agent starts no work while the reviews are full
-    pub fn check_start(&self, store: &Store) -> Result<(), Box<dyn Error>> {
+    pub fn check_start(&self, store: &Store, user: &str) -> Result<(), Box<dyn Error>> {
         if self.agent.is_none() {
             return Ok(());
         }
-        match reviews_full(store, &Config::store(store.root())?) {
+        match reviews_full(store, &Config::store(store.root())?, user) {
             Some(msg) => Err(error::coded("waiting_for_review", msg)),
             None => Ok(()),
         }
@@ -40,13 +40,13 @@ impl Policy {
     /// `ready` for an agent: its own tasks and those for any agent, unless
     /// assignees are given; Some(reason) while the reviews are full, then
     /// nothing is ready
-    pub fn ready_selector(&self, selector: &mut Selector, store: &Store) -> Result<Option<String>, Box<dyn Error>> {
+    pub fn ready_selector(&self, selector: &mut Selector, store: &Store, user: &str) -> Result<Option<String>, Box<dyn Error>> {
         let Some(agent) = &self.agent else {
             return Ok(None);
         };
         if selector.assignee.is_empty() {
             selector.assignee = vec![agent.clone(), "ai".into()];
         }
-        Ok(reviews_full(store, &Config::store(store.root())?))
+        Ok(reviews_full(store, &Config::store(store.root())?, user))
     }
 }
