@@ -1,17 +1,18 @@
 ---
 id: ready-who
-status: doing
+status: review
 tags: [collab]
 parent: "[[stats]]"
 created: 2026-12-18T21:50:52+01:00
 by: claude-code
+commits: [7cadaf0]
 sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: claude-code
 owner: sevenuz
 prio: 10
 time:
   sevenuz/claude-code:
-    - 2026-12-18T21:50:52+01:00/
+    - 2026-12-18T21:50:52+01:00/2026-12-18T21:53:36+01:00
 ---
 # Ready list per person: own, own agents and open tasks
 
@@ -34,3 +35,6 @@ Change:
 Done when: tests with two people and their agents cover each rule.
 
 Not: a separate setting for who may take what; syncing inside `cake start`, it would make every start wait for the network.
+
+## Log
+- 2026-12-18 changed: cake ready shows own, own agents' and open tasks (-A: everyone's), cake start claims open tasks, only your own reviews stop your agents; try: cake ready, cake ready -A
