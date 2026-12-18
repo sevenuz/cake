@@ -1,47 +1,67 @@
 # States
 
-Every item has one status, or none: an item without a status is a note.
+Every item is in one of five states:
 
-```
- cake add ──► inbox ──(you sort it)──► note | task
-                                              │
-                      task ──review──► review ──done──► done
-                        ▲                 │
-                        └──── comment ◄───┘
-```
-
-| status | meaning | how it gets there |
+| state | meaning | how it gets there |
 |---|---|---|
-| `inbox` | new, not sorted yet | `cake add` without `--task` or `--note` |
-| none (note) | knowledge, an idea, a goal, a rule; nothing to do | `cake add --note`, `cake note <id>` |
-| `task` | to do or in progress | `cake add --task`, `cake do <id>`, `cake start <id>`, a comment on work in `review` |
-| `review` | finished, the owner checks it | `cake review <id>`, or by itself (below) |
+| `inbox` | new, not sorted yet | `cake add` |
+| note (no status) | knowledge, an idea, a goal, a rule; nothing to do | `cake add --note`, `cake note <id>` |
+| `task` | to do or in progress | `cake add --task`, `cake do <id>`, `cake start <id>` |
+| `review` | finished, the owner checks it | `cake review <id>` |
 | `done` | finished and accepted | `cake done <id>` |
 
-Whether someone works on a task follows from its tracked time: it is **running** while a timer runs, and **paused** when there is time on it but no timer. `cake ls --started` and `cake ls --paused` list them.
-
-`cake set <status> <ids>` sets any status directly. `-m TEXT` adds a line to the item's `## Log`.
-
-## Dropping
-
-`cake drop <id> -m "why"` is for what won't be done. The item and everything below it move to the archive, and their timers stop. Views skip the archive, stats count it.
-
-- `cake ls --archive --status dropped` lists dropped items, `cake show <id>` finds them.
-- `cake archive --back <id>` brings an item back as it was.
-- `cake archive` without an id moves subtrees that were done long ago.
-
-## A shorter flow
-
-A store can leave out `inbox` and `review`, separately for people and agents, in its config (`cake config --store`):
-
-```hjson
-flow: {
-  people: ["task", "done"]
-  agents: ["inbox", "task", "review", "done"]
-}
+```
+ cake add ──► inbox ──► note
+                │
+                └─────► task ──────────────────────► done
+                          │ ▲                         ▲
+                   review │ │ comment                 │
+                          ▼ │                         │
+                         review ──────────────────────┘
 ```
 
-Without `inbox`, new items are tasks right away. Without `review`, `cake review` closes the item. A plan whose children are all closed goes to review if an agent tracked time in it, else it follows the flow for people. `task` and `done` cannot be left out.
+There is no state for work in progress. It follows from the timer: a task is **running** while one runs, and **paused** when time was tracked but no timer runs (`cake ls --started`, `cake ls --paused`). What won't be done is [dropped](#dropping) into the archive.
+
+`cake set <state> <ids>` sets any state directly. With `-m TEXT`, `set`, `done` and `review` add a line to the item's `## Log`.
+
+## The usual ways through
+
+**You do it yourself.** The timer is optional.
+
+```sh
+cake add tax --task -m "# Tax return"
+cake start tax
+cake done tax
+```
+
+**You have an idea and sort it later.** `cake` opens the form, which goes through the inbox one by one.
+
+```sh
+cake add -m "# Try a standing desk"
+cake
+```
+
+**An agent does it, you check it.**
+
+```sh
+cake add parser --task --assignee ai -m "# Faster parser"
+# the agent: cake start parser … cake review parser -m "changed: …"
+cake done parser                              # it is fine
+cake edit parser --comment "also for CSV"     # or not: back to task
+```
+
+**An agent needs your decision.** It adds a task for you that blocks its own. Your answer closes the question, and the agent's task is ready again.
+
+**You pass it to someone else.**
+
+```sh
+cake edit parser --assignee anna    # anna does it, you still check it
+cake give parser anna               # anna's from now on, also for checking
+```
+
+**A bigger task has parts.** Add them with `-p <id>`. The parts are worked on, the parent waits. When all of them are closed, the parent goes to `review` by itself.
+
+**It won't be done.** `cake drop parser -m "the library does it now"`
 
 ## What `cake add` creates
 
@@ -75,7 +95,13 @@ A task is **ready** when:
 
 While `max_review` items you own or nobody owns (store config, default 8, -1 turns it off) wait in `review`, `cake ready` gives your agents nothing and `cake start` refuses.
 
-A task with work children is a plan. When all of its children are closed, the plan goes to `review` by itself.
+## Dropping
+
+`cake drop <id> -m "why"` is for what won't be done. The item and everything below it move to the archive, and their timers stop. Views skip the archive, stats count it.
+
+- `cake ls --archive --status dropped` lists dropped items, `cake show <id>` finds them.
+- `cake archive --back <id>` brings an item back as it was.
+- `cake archive` without an id moves subtrees that were done long ago.
 
 ## Comments
 
@@ -107,3 +133,16 @@ time:
 - the age.
 
 The priority is a number, and a higher number comes first: `--prio 3` comes before `--prio 1`, and any number works. A child without its own priority takes the nearest parent's. Each step is worth `score.per_prio` points (default 10).
+
+## A shorter flow
+
+A store can leave out `inbox` and `review`, separately for people and agents, in its config (`cake config --store`):
+
+```hjson
+flow: {
+  people: ["task", "done"]
+  agents: ["inbox", "task", "review", "done"]
+}
+```
+
+Without `inbox`, new items are tasks right away. Without `review`, `cake review` closes the item. A plan whose children are all closed goes to review if an agent tracked time in it, else it follows the flow for people. `task` and `done` cannot be left out.
