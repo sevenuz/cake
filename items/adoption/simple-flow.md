@@ -1,10 +1,11 @@
 ---
 id: simple-flow
-status: task
+status: review
 tags: [idea, collab]
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:32+01:00
 by: claude-code
+commits: [58d73e7]
 sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: sevenuz
 owner: sevenuz
@@ -43,3 +44,4 @@ Not: freely named states as in Emacs Org mode: ready, timer, score, review brake
 
 ## Log
 - 2026-12-18 comment (claude-code): agreed in chat 2026-12-18: the status doing goes, running and paused come from the tracked time; stores migrate once, together with the flow setting. Dropped is still being discussed: cake drop archives at once, stats count the archive, agents no longer revert commits of dropped items.
+- 2026-12-18 changed: states doing and dropped are gone (running/paused from the timer, cake drop archives with everything below, cake archive --back restores), stats count the archive, flow in the store config leaves out inbox/review for people or agents, cake give <id> <who>, aliases take $1 $2; try: cake ls --paused, cake drop, cake give, flow in cake config --store
