@@ -1,0 +1,21 @@
+---
+id: rule-parts
+status: task
+tags: [collab]
+parent: "[[adoption]]"
+created: 2026-12-18T23:46:34+01:00
+by: claude-code
+sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
+assignee: claude-code
+owner: sevenuz
+prio: 9
+---
+# Parts: a task stays open while a task in it is open
+
+Context: rule 2 in [[six-rules]]. Today a task can be closed with open parts, and it finishes by itself when its last part closes.
+
+Why: the rule in the README is not true yet.
+
+Change: refuse closing with open parts, look through notes, ignore inbox items, no automatic finish, reopen on a new open part, also after a sync. Unassigned parents leave the form's inbox until their parts are closed.
+
+Done when: tests cover each edge case listed in the design, and `docs/states.md` and the skill describe it.
