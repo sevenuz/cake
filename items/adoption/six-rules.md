@@ -4,7 +4,7 @@ tags: [doc, collab]
 parent: "[[adoption]]"
 created: 2026-12-18T23:46:34+01:00
 by: claude-code
-sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253]
+sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2]
 ---
 # Six rules: decisions and design
 
@@ -21,7 +21,7 @@ Decided:
 
 Goals go as a concept. Of the 12 items tagged `goal`, 10 are areas that never end (notes containing items) and 2 can be finished (tasks with parts). The tag may stay as a label, but no tag means anything to the core. Only the alias `cake rules` filters by the tag `rule`.
 
-Subgoals: a task in a task, at any depth, each with its own date. The user worries that subgoals get lost. What does get lost is the time per nested goal in the stats, which would group by the top item of the tree. Proposal, not agreed yet: stats for any item, grouped by its children (`cake stats -p gekkofs`, and opening a group in the dashboard).
+Subgoals: a task in a task, at any depth, each with its own date. The user worries that subgoals get lost. What does get lost is the time per nested goal in the stats, which would group by the top item of the tree. Agreed on 2026-12-19: stats for any item, grouped by its children (`cake stats -p gekkofs`, and opening a group in the dashboard).
 
 Edge cases:
 
@@ -42,10 +42,10 @@ Not covered by the rules:
 - Ongoing duties: a note that contains tasks.
 - Repeating tasks: left out until someone needs them.
 
-Open questions for the user:
+Answered on 2026-12-19:
 
-- Make `osdi` and `xurkat` (phd store) tasks? Not answered, do not touch them before.
-- Stats per item as above, to keep subgoals visible?
+- `osdi` and `xurkat` (phd store) are tasks now.
+- Stats per item as above: yes, built with [[no-goal-tag]].
 
 Not:
 
