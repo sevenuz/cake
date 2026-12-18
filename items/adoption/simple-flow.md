@@ -10,16 +10,30 @@ assignee: sevenuz
 owner: sevenuz
 prio: 6
 ---
-# Simpler states and workflow for manual stores
+# Flow per store: which states people and agents use
 
-Context: the full flow (inbox, note or task, doing, review, done, assignee and owner, review brake) fits agents doing work for the user. Two people tracking their own tasks need less: add, do, done.
+Context: the full flow (inbox, task, doing, review, done, assignee and owner, review brake) fits agents doing work for the user. Two people tracking their own tasks need less: add, do, done.
 
 Why: the number of states is the main thing a new user has to learn.
 
-Change (proposal, to decide): one store setting for the status of new items, `new: task` (default `inbox`), committed with the store so the whole team shares it. `cake add` then creates a task. `cake done` already closes a task directly, so the daily flow is add and done. Doing and review stay available and keep their meaning, agents still hand in for review.
+Decided (user, 2026-12-18): the flow is configurable per store, the default stays as it is now.
 
-To check: what the form shows when inbox and review are empty, and whether a plan whose children are all done should still go to review in such a store.
+Change (proposal, to confirm): the store config, shared by the team, lists the states in use, separately for people and agents:
 
-Done when: decided with the user; then a task to build it.
+```hjson
+flow: {
+  people: [task, done]
+  agents: [task, doing, review, done]
+}
+```
 
-Not: freely named states as in Emacs Org mode (`TODO NEXT WAIT | DONE`): ready, timer, score, review brake and form modules all depend on what a state means, every store would need its own explanation, and agents could not rely on the skill. A tag such as `waiting` covers own labels.
+- The names and their meaning stay fixed; a store only leaves states out. Default for both: inbox, task, doing, review, done.
+- New items get the first state of whoever adds them.
+- A state left out is skipped: `cake review` by a person in the store above closes the item.
+- Notes and dropped always exist. `task` and `done` cannot be left out.
+- A plan whose children are all closed goes to review if an agent worked on one of them, else it follows the people's flow.
+- The form shows no module for a state nobody uses.
+
+Done when: the proposal is confirmed; then tasks to build it.
+
+Not: freely named states as in Emacs Org mode: ready, timer, score, review brake and form modules depend on what a state means, and agents could not rely on the skill. A tag such as `waiting` covers own labels.
