@@ -1,11 +1,11 @@
 ---
 id: simple-flow
-status: task
+status: review
 tags: [idea, collab]
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:32+01:00
 by: claude-code
-commits: [58d73e7]
+commits: [58d73e7, 9c114d6]
 sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb, 3486ed8a-03dc-4296-9221-40e3c64ba253]
 assignee: sevenuz
 owner: sevenuz
@@ -13,7 +13,7 @@ prio: 6
 time:
   sevenuz/claude-code:
     - 2026-12-18T22:14:29+01:00/2026-12-18T22:22:56+01:00
-    - 2026-12-18T22:37:36+01:00/
+    - 2026-12-18T22:37:36+01:00/2026-12-18T22:41:06+01:00
 tokens_in: 26
 tokens_out: 25462
 tokens_cache_read: 3665049
@@ -50,3 +50,4 @@ Not: freely named states as in Emacs Org mode: ready, timer, score, review brake
 ## Log
 - 2026-12-18 comment (claude-code): agreed in chat 2026-12-18: the status doing goes, running and paused come from the tracked time; stores migrate once, together with the flow setting. Dropped is still being discussed: cake drop archives at once, stats count the archive, agents no longer revert commits of dropped items.
 - 2026-12-18 changed: states doing and dropped are gone (running/paused from the timer, cake drop archives with everything below, cake archive --back restores), stats count the archive, flow in the store config leaves out inbox/review for people or agents, cake give <id> <who>, aliases take $1 $2; try: cake ls --paused, cake drop, cake give, flow in cake config --store
+- 2026-12-18 changed: no flow setting; own work is done without a review, work of agents and other people goes to the owner, parents follow the same rule and stay open when reopened; try: cake review on a task you did yourself
