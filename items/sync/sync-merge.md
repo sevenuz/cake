@@ -1,5 +1,6 @@
 ---
 id: sync-merge
+status: task
 tags: [git]
 parent: "[[sync]]"
 created: 2026-10-27T12:30:10+01:00
