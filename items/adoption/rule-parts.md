@@ -13,6 +13,10 @@ prio: 9
 time:
   sevenuz/claude-code:
     - 2026-12-19T00:01:06+01:00/2026-12-19T00:04:55+01:00
+tokens_in: 20
+tokens_out: 13076
+tokens_cache_read: 1076085
+tokens_cache_write: 88379
 ---
 # Parts: a task stays open while a task in it is open
 
