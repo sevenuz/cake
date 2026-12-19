@@ -13,6 +13,10 @@ prio: 7
 time:
   sevenuz/claude-code:
     - 2026-12-19T01:21:40+01:00/2026-12-19T01:24:11+01:00
+tokens_in: 10
+tokens_out: 3906
+tokens_cache_read: 1657842
+tokens_cache_write: 16388
 ---
 # Goals without a special tag
 
