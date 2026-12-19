@@ -12,6 +12,10 @@ owner: sevenuz
 time:
   sevenuz/claude-code:
     - 2026-12-19T00:59:35+01:00/2026-12-19T01:05:36+01:00
+tokens_in: 24
+tokens_out: 21905
+tokens_cache_read: 1963482
+tokens_cache_write: 48913
 ---
 # Plan dates from past timers
 
