@@ -212,8 +212,8 @@ pub(super) fn path_lines(srcs: &[Loaded], blocks: &[PathBlock], width: usize, no
         for p in &b.plan {
             let len = match p.step {
                 Step::Question => "◆".to_string(),
-                Step::Review => format!("✓{}", hm(p.end - p.start)),
-                _ => format!("{}{}", if p.guess { "~" } else { "" }, hm(p.end - p.start)),
+                Step::Review => format!("✓{}", hm(p.work)),
+                _ => format!("{}{}", if p.guess { "~" } else { "" }, hm(p.work)),
             };
             let len_w = len.chars().count();
             let here = sel == Some(row);
@@ -257,7 +257,7 @@ pub(super) fn path_lines(srcs: &[Loaded], blocks: &[PathBlock], width: usize, no
         }
         lines.push((Line::default(), None));
     }
-    lines.push((Line::from(Span::styled("~ guessed · ◆ question to you · ▒ your review · │ deadline · ╎ due · path in color", dim())), None));
+    lines.push((Line::from(Span::styled("~ guessed · ◆ question to you · ▒ review · │ deadline · ╎ due · path in color", dim())), None));
     lines
 }
 

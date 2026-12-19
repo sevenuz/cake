@@ -137,3 +137,17 @@ time:
 - the age.
 
 The priority is a number, and a higher number comes first: `--prio 3` comes before `--prio 1`, and any number works. A child without its own priority takes the nearest parent's. Each step is worth `score.per_prio` points (default 10).
+
+## Plan dates
+
+The targets view of the dashboard's gantt plans all open tasks from now on and compares the end with the deadline or due date.
+
+A task is done by its assignee, without one by its owner, else by you. Each person does one task at a time, as long as its estimate. What someone else than the owner did then waits for the owner, who reviews one at a time, as long as their reviews usually take.
+
+Agent tasks follow the pace of the owner's agents (yours for a task without owner), from their timers of the last 30 days in this store, or since their first timer if that is later:
+
+- **Tasks at once:** the average while any agent worked, rounded, at least 1. `max_review` still limits it.
+- **Length:** the estimate times the usual ratio of tracked time to estimate (the median of done tasks).
+- **Hours per day:** the work is spread over days as before. With 2 hours of agent work per day, a task of 4 hours takes 2 days.
+
+Each needs at least 5 timers, or 5 done tasks with an estimate. Without them agents do one task at a time, as long as estimated, around the clock. A task without an estimate counts as long as the median of done ones, else 1 hour. The length next to an item is work, its bar is calendar time.

@@ -233,6 +233,8 @@ pub struct Planned {
     pub on_path: bool,
     /// the duration is a guess (no estimate)
     pub guess: bool,
+    /// seconds of work in it (a plan: in its tasks, without reviews); start to end also holds the pauses
+    pub work: i64,
 }
 
 /// one job of the store-wide schedule; a review step has the key `<id>#review`
@@ -244,15 +246,96 @@ struct Job {
     guess: bool,
     start: i64,
     end: i64,
+    work: i64,
     /// the job whose end decided the start (blocker, lane, review slot)
     before: Option<String>,
 }
 
+const DAY: i64 = 86400;
+/// days of agents' timers the plan learns from
+const PACE_DAYS: i64 = 30;
+/// timers or done tasks needed before it does
+const PACE_MIN: usize = 5;
 
-/// the store-wide plan from `now`: the user (and unassigned tasks) one
-/// task at a time, other assignees (agents) in parallel, at most
-/// `max_review` of them (-1: no limit) running or waiting for review; an
-/// agent task of the user's ends with a review step in the user's lane.
+/// how a person's agents worked in a store in the last days
+#[derive(Debug, PartialEq)]
+struct Pace {
+    /// tasks at once while any ran, on average
+    at_once: usize,
+    /// tracked time per estimated time, the median of done tasks
+    ratio: f64,
+    /// seconds per day with an agent at work
+    per_day: i64,
+}
+
+impl Pace {
+    /// without enough history: one task at a time, estimates as they are,
+    /// around the clock
+    fn of(store: &Store, person: &str, now: i64) -> Pace {
+        let from = now - PACE_DAYS * DAY;
+        let agent = |who: &str| who.split_once('/').is_some_and(|(p, _)| p == person);
+        let all: Vec<(i64, i64)> = store.get().values().flat_map(|i| i.intervals_of(agent)).collect();
+        let mut recent: Vec<(i64, i64)> = all.iter().map(|(s, e)| ((*s).max(from), (*e).min(now))).filter(|(s, e)| e > s).collect();
+        recent.sort();
+        let (mut at_once, mut per_day) = (1, DAY);
+        if recent.len() >= PACE_MIN {
+            let total: i64 = recent.iter().map(|(s, e)| e - s).sum();
+            // time with at least one at work
+            let (mut busy, mut until) = (0, from);
+            for (s, e) in &recent {
+                busy += (e - until.max(*s)).max(0);
+                until = until.max(*e);
+            }
+            // a younger store: since their first timer
+            let since = all.iter().map(|(s, _)| *s).min().unwrap_or(from).max(from);
+            at_once = ((total as f64 / busy as f64).round() as usize).max(1);
+            per_day = (busy * DAY / (now - since).max(DAY)).clamp(1, DAY);
+        }
+        // in millionths; plans hold the time of their own only, not their tasks'
+        let ratios: Vec<i64> = store
+            .get()
+            .values()
+            .filter(|i| i.status() == Some(Status::Done) && i.children().is_empty())
+            .filter_map(|i| {
+                let runs = i.intervals_of(agent);
+                let tracked: i64 = runs.iter().map(|(s, e)| e - s).sum();
+                let lately = runs.iter().any(|(_, e)| *e > from);
+                i.estimate().filter(|e| *e > 0 && tracked >= 60 && lately).map(|e| tracked * 1_000_000 / e)
+            })
+            .collect();
+        let ratio = if ratios.len() >= PACE_MIN { median(ratios).unwrap_or(1_000_000) as f64 / 1e6 } else { 1.0 };
+        Pace { at_once, ratio, per_day }
+    }
+
+    /// from start to end for `work` seconds
+    fn span(&self, work: i64) -> i64 {
+        (work as f64 * DAY as f64 / self.per_day as f64) as i64
+    }
+}
+
+/// a person in the schedule
+struct Person {
+    /// of their agents
+    pace: Pace,
+    /// seconds they take to review
+    review: i64,
+    /// when their lane is free, and the job that ends then
+    free: (i64, Option<String>),
+    /// tasks to review: (ready at, task)
+    reviews: Vec<(i64, String)>,
+    /// work for them running or in review: the end of its review (None: not
+    /// yet planned)
+    slots: Vec<Option<i64>>,
+    /// their agents at work: (end, task)
+    at_work: Vec<(i64, String)>,
+}
+
+/// the store-wide plan from `now`. A task is done by its assignee, else its
+/// owner, else the user. Each person does one task at a time; their agents
+/// (an agent's person is the task's owner, else the user) as many at once,
+/// as long and as many hours a day as they did lately (`Pace`), at most
+/// `max_review` (-1: no limit) running or waiting for review. What someone
+/// else than the owner did ends with a review step in the owner's lane.
 /// Order in a lane: the nearest target date first, then score.
 fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collections::HashMap<String, Job> {
     use std::collections::{HashMap, HashSet};
@@ -262,15 +345,24 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
     let question = |i: &Item| i.assignee().is_some_and(|a| a == user) && items.values().any(|o| !mine(o.assignee()) && o.blocked_by().iter().any(|b| b == i.id()));
     // history: how long the user takes to answer and to review
     let answer = median(items.values().filter(|i| i.status() == Some(Status::Done) && question(i)).filter_map(|i| i.closed().map(|c| c - i.timestamp())).filter(|d| *d >= 60).collect()).unwrap_or(86400);
-    let review = median(
-        items
-            .values()
-            .filter(|i| i.status() == Some(Status::Done) && !mine(i.assignee()) && mine(i.owner()))
-            .filter_map(|i| Some(i.closed()? - i.intervals().iter().map(|(_, e)| *e).max()?))
-            .filter(|d| *d >= 60)
-            .collect(),
-    )
-    .unwrap_or(900);
+    let owner = |i: &Item| i.owner().cloned().unwrap_or(user.to_string());
+    let doer = |i: &Item| i.assignee().cloned().unwrap_or_else(|| owner(i));
+    let agent = |i: &Item| {
+        let d = doer(i);
+        d != user && !store.people().contains(&d)
+    };
+    let reviewed = |i: &Item| i.status() == Some(Status::Review) || doer(i) != owner(i);
+    let review_time = |person: &str| {
+        median(
+            items
+                .values()
+                .filter(|i| i.status() == Some(Status::Done) && doer(i) != owner(i) && owner(i) == person)
+                .filter_map(|i| Some(i.closed()? - i.intervals().iter().map(|(_, e)| *e).max()?))
+                .filter(|d| *d >= 60)
+                .collect(),
+        )
+        .unwrap_or(900)
+    };
     // open work: tasks with a status (not inbox), plans apart
     let work = |i: &Item| matches!(i.status(), Some(Status::Task | Status::Review));
     let kids = |id: &str| -> Vec<String> { items.get(id).map_or(vec![], |i| i.children().iter().filter(|c| !i.blocked_by().contains(c)).filter(|c| items.get(*c).is_some_and(&work)).cloned().collect()) };
@@ -299,11 +391,11 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         i64::MAX
     };
     let mut jobs: HashMap<String, Job> = HashMap::new();
-    let mut todo: Vec<&Item> = items.values().filter(|i| work(i) && !plans.contains(i.id())).collect();
+    // what waits for review is worked already
+    let mut todo: Vec<&Item> = items.values().filter(|i| i.status() == Some(Status::Task) && !plans.contains(i.id())).collect();
     todo.sort_by_key(|i| (target_date(i), std::cmp::Reverse(store.score(i.id(), now)), i.id().clone()));
     let last_key = |id: &str| -> String {
-        let i = &items[id];
-        if !mine(i.assignee()) && mine(i.owner()) { format!("{}#review", id) } else { id.to_string() }
+        if reviewed(&items[id]) { format!("{}#review", id) } else { id.to_string() }
     };
     // when everything an item waits for is done: (time, the job that ended last)
     let ready = |i: &Item, jobs: &HashMap<String, Job>| -> Option<(i64, Option<String>)> {
@@ -320,66 +412,86 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         }
         Some(at)
     };
-    let length = |i: &Item| store.expected(i.id()).unwrap_or((3600, true));
-    let mut you_free = (now, None::<String>);
-    // review jobs waiting for the user's lane: (ready at, agent task)
-    let mut reviews: Vec<(i64, String)> = items.values().filter(|i| i.status() == Some(Status::Review) && !mine(i.assignee()) && mine(i.owner())).map(|i| (now, i.id().clone())).collect();
-    reviews.sort();
-    // agent slots in use: ends of their review steps (None: not yet planned)
-    let mut slots: Vec<Option<i64>> = reviews.iter().map(|_| None).collect();
+    let mut waiting: Vec<&Item> = items.values().filter(|i| i.status() == Some(Status::Review) && !plans.contains(i.id())).collect();
+    waiting.sort_by_key(|i| i.id().clone());
+    let names: std::collections::BTreeSet<String> = todo.iter().chain(&waiting).flat_map(|i| [Some(owner(i)), (!agent(i)).then(|| doer(i))]).flatten().collect();
+    let mut people: std::collections::BTreeMap<String, Person> = names
+        .into_iter()
+        .map(|p| {
+            let reviews: Vec<(i64, String)> = waiting.iter().filter(|i| owner(i) == p).map(|i| (now, i.id().clone())).collect();
+            let slots = reviews.iter().map(|_| None).collect();
+            let person = Person { pace: Pace::of(store, &p, now), review: review_time(&p), free: (now, None), reviews, slots, at_work: vec![] };
+            (p, person)
+        })
+        .collect();
+    let lane = |who: &str| if who == user { "you".to_string() } else { who.to_string() };
+    // (work, from start to end, guessed)
+    let length = |i: &Item, pace: &Pace| {
+        let (work, guess) = store.expected(i.id()).unwrap_or((3600, true));
+        if !agent(i) {
+            return (work, work, guess);
+        }
+        let work = if i.estimate().is_some() { ((work as f64 * pace.ratio) as i64).max(60) } else { work };
+        (work, pace.span(work), guess)
+    };
     let mut t = now;
     for _ in 0..100_000 {
         let pending: Vec<&Item> = todo.iter().copied().filter(|i| !jobs.contains_key(i.id())).collect();
-        if pending.is_empty() && reviews.is_empty() {
+        if pending.is_empty() && people.values().all(|p| p.reviews.is_empty()) {
             break;
         }
         let mut progressed = false;
         // agents and questions start as soon as they can
-        for i in pending.iter().filter(|i| !mine(i.assignee()) || question(i)) {
+        for i in pending.iter().filter(|i| agent(i) || question(i)) {
             let Some((at, before)) = ready(i, &jobs) else { continue };
             if at > t {
                 continue;
             }
             if question(i) {
-                jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Question, lane: "you".into(), guess: false, start: at, end: at + answer, before });
+                jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Question, lane: "you".into(), guess: false, start: at, end: at + answer, work: answer, before });
                 progressed = true;
                 continue;
             }
-            let busy = slots.iter().filter(|s| s.is_none_or(|e| e > t)).count() as i64;
-            if max_review >= 0 && busy >= max_review {
+            let p = people.get_mut(&owner(i)).expect("every owner");
+            let busy = p.slots.iter().filter(|s| s.is_none_or(|e| e > t)).count() as i64;
+            if (max_review >= 0 && busy >= max_review) || p.at_work.iter().filter(|(e, _)| *e > t).count() >= p.pace.at_once {
                 continue;
             }
-            let (len, guess) = length(i);
-            let lane = i.assignee().cloned().unwrap_or_default();
-            jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane, guess, start: t, end: t + len, before });
-            if mine(i.owner()) {
-                reviews.push((t + len, i.id().clone()));
-                slots.push(None);
-            } else {
-                slots.push(Some(t + len));
-            }
+            let (work, len, guess) = length(i, &p.pace);
+            // ready earlier: it waited for an agent to finish
+            let before = if at < t { p.at_work.iter().find(|(e, _)| *e == t).map(|(_, id)| id.clone()).or(before) } else { before };
+            jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: doer(i), guess, start: t, end: t + len, work, before });
+            p.at_work.push((t + len, i.id().clone()));
+            p.reviews.push((t + len, i.id().clone()));
+            p.slots.push(None);
             progressed = true;
         }
-        // the user's lane: the first ready job in order, reviews first
-        if you_free.0 <= t {
-            let next_review = reviews.iter().position(|(at, _)| *at <= t);
-            if let Some(n) = next_review {
-                let (_, id) = reviews.remove(n);
+        // each person's lane: the first ready job in order, reviews first
+        let names: Vec<String> = people.iter().filter(|(_, p)| p.free.0 <= t).map(|(n, _)| n.clone()).collect();
+        for name in names {
+            let p = people.get_mut(&name).expect("from the map");
+            if let Some(n) = p.reviews.iter().position(|(at, _)| *at <= t) {
+                let (_, id) = p.reviews.remove(n);
                 let key = format!("{}#review", id);
-                let before = if jobs.contains_key(&id) && jobs[&id].end >= you_free.0 { Some(id.clone()) } else { you_free.1.clone() };
-                jobs.insert(key.clone(), Job { id: id.clone(), step: Step::Review, lane: "you".into(), guess: true, start: t, end: t + review, before });
+                let before = if jobs.get(&id).is_some_and(|j| j.end >= p.free.0) { Some(id.clone()) } else { p.free.1.clone() };
+                let end = t + p.review;
+                jobs.insert(key.clone(), Job { id, step: Step::Review, lane: lane(&name), guess: true, start: t, end, work: p.review, before });
                 // the slot this review held
-                if let Some(s) = slots.iter_mut().find(|s| s.is_none()) {
-                    *s = Some(t + review);
+                if let Some(s) = p.slots.iter_mut().find(|s| s.is_none()) {
+                    *s = Some(end);
                 }
-                you_free = (t + review, Some(key));
+                p.free = (end, Some(key));
                 progressed = true;
-            } else if let Some(i) = pending.iter().find(|i| mine(i.assignee()) && !question(i) && ready(i, &jobs).is_some_and(|(at, _)| at <= t)) {
-                let (_, b) = ready(i, &jobs).unwrap();
-                let before = if b.as_ref().is_some_and(|b| jobs[b].end >= you_free.0) { b } else { you_free.1.clone() };
-                let (len, guess) = length(i);
-                jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: "you".into(), guess, start: t, end: t + len, before });
-                you_free = (t + len, Some(i.id().clone()));
+            } else if let Some((i, b)) = pending.iter().filter(|i| !agent(i) && doer(i) == name && !question(i)).find_map(|i| ready(i, &jobs).filter(|(at, _)| *at <= t).map(|(_, b)| (*i, b))) {
+                let before = if b.as_ref().is_some_and(|b| jobs[b].end >= p.free.0) { b } else { p.free.1.clone() };
+                let (work, len, guess) = length(i, &p.pace);
+                jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: lane(&name), guess, start: t, end: t + len, work, before });
+                p.free = (t + len, Some(i.id().clone()));
+                if reviewed(i) {
+                    let o = people.get_mut(&owner(i)).expect("every owner");
+                    o.reviews.push((t + len, i.id().clone()));
+                    o.slots.push(None);
+                }
                 progressed = true;
             }
         }
@@ -387,7 +499,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
             continue;
         }
         // the next moment something ends
-        let next = jobs.values().map(|j| j.end).chain(reviews.iter().map(|r| r.0)).chain([you_free.0]).chain(slots.iter().flatten().copied()).filter(|e| *e > t).min();
+        let next = jobs.values().map(|j| j.end).filter(|e| *e > t).min();
         match next {
             Some(n) => t = n,
             // waiting on something that never comes (a cycle): stop
@@ -397,8 +509,8 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
     // the rest (cycles) from now, without order
     let rest: Vec<&Item> = todo.iter().copied().filter(|i| !jobs.contains_key(i.id())).collect();
     for i in rest {
-        let (len, guess) = length(i);
-        jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: i.assignee().filter(|a| *a != user).cloned().unwrap_or("you".into()), guess, start: now, end: now + len, before: None });
+        let (work, len, guess) = length(i, &people[&owner(i)].pace);
+        jobs.insert(i.id().clone(), Job { id: i.id().clone(), step: Step::Work, lane: lane(&doer(i)), guess, start: now, end: now + len, work, before: None });
     }
     // plans span their leaves
     for p in &plans {
@@ -406,7 +518,7 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         leaves(p, &plans, &kids, &mut ls, 0);
         let spans: Vec<&Job> = ls.iter().flat_map(|l| [jobs.get(l), jobs.get(&format!("{}#review", l))]).flatten().collect();
         let (s, e) = (spans.iter().map(|j| j.start).min().unwrap_or(now), spans.iter().map(|j| j.end).max().unwrap_or(now));
-        jobs.insert(p.to_string(), Job { id: p.to_string(), step: Step::Plan, lane: String::new(), guess: false, start: s, end: e, before: None });
+        jobs.insert(p.to_string(), Job { id: p.to_string(), step: Step::Plan, lane: String::new(), guess: false, start: s, end: e, work: spans.iter().filter(|j| j.step == Step::Work).map(|j| j.work).sum(), before: None });
     }
     jobs
 }
@@ -449,7 +561,7 @@ fn plan_of(store: &Store, jobs: &std::collections::HashMap<String, Job>, target:
         .iter()
         .map(|k| {
             let j = &jobs[k];
-            Planned { id: j.id.clone(), start: j.start, end: j.end, step: j.step, lane: j.lane.clone(), on_path: path.contains(k), guess: j.guess }
+            Planned { id: j.id.clone(), start: j.start, end: j.end, step: j.step, lane: j.lane.clone(), on_path: path.contains(k), guess: j.guess, work: j.work }
         })
         .collect();
     out.sort_by_key(|p| (p.start, p.end, p.step != Step::Plan, p.id.clone()));
@@ -613,6 +725,8 @@ mod tests {
     fn the_user_works_in_a_row_agents_in_parallel_up_to_max_review() {
         let (h, m) = (3600, 60);
         let mut s = store();
+        // two agents at a time, around the clock
+        history(&mut s, &[-3, -3, -2, -2, -1, -1].map(|d| (d * DAY, DAY, "")));
         goal(&mut s, "g");
         sub(&mut s, "u1", "g", "jul", "1h", vec![]);
         sub(&mut s, "u2", "g", "jul", "2h", vec![]);
@@ -633,7 +747,118 @@ mod tests {
         assert_eq!(get("b", Step::Work).start, 86400, "after the answer");
         assert!(get("b", Step::Review).on_path && get("q", Step::Question).on_path && !get("u1", Step::Work).on_path);
         let unlimited = plan(&s, "g", "jul", 0, -1);
-        assert_eq!(unlimited.iter().find(|x| x.id == "a3").unwrap().start, 0, "-1: no brake");
+        assert_eq!(unlimited.iter().find(|x| x.id == "a3").unwrap().start, h, "-1: waits for an agent, not for a review");
+    }
+
+    /// done tasks of an agent: (start, seconds, estimate)
+    fn history(s: &mut Store, runs: &[(i64, i64, &str)]) {
+        for (n, (start, len, est)) in runs.iter().enumerate() {
+            let mut i = task(&format!("old{}", n), "cc", vec![*start, start + len]);
+            if !est.is_empty() {
+                i.set_estimate(Some(est.to_string())).unwrap();
+            }
+            // closed now, not in the test's time: no review of the user's
+            i.set_owner(Some("anna".into()));
+            i.set_status(Status::Done);
+            s.add(i);
+        }
+    }
+
+    #[test]
+    fn pace_comes_from_the_agents_timers_of_the_last_days() {
+        let h = 3600;
+        let none = Pace { at_once: 1, ratio: 1.0, per_day: DAY };
+        assert_eq!(Pace::of(&store(), "jul", 0), none);
+        let mut s = store();
+        history(&mut s, &[(-4 * DAY, h, "10h"), (-3 * DAY, h, "10h"), (-2 * DAY, h, "10h"), (-DAY, h, "10h")]);
+        assert_eq!(Pace::of(&s, "jul", 0), none, "four are too few");
+        let mut s = store();
+        // 10 days, 2 h each on 5 of them, two tasks at a time
+        history(&mut s, &[(-10 * DAY, 2 * h, "4h"), (-10 * DAY, 2 * h, "4h"), (-8 * DAY, 2 * h, "4h"), (-8 * DAY, 2 * h, "8h"), (-6 * DAY, 2 * h, "1h"), (-6 * DAY, 2 * h, "4h")]);
+        assert_eq!(Pace::of(&s, "jul", 0), Pace { at_once: 2, ratio: 0.5, per_day: 6 * h / 10 }, "since the first timer");
+        assert_eq!(Pace::of(&s, "jul", 60 * DAY), none, "older than 30 days");
+        // the user's own timers do not count
+        let mut s = store();
+        for n in 0..9 {
+            s.add(task(&format!("mine{}", n), "jul", vec![-9 * DAY, -8 * DAY]));
+        }
+        assert_eq!(Pace::of(&s, "jul", 0), none);
+    }
+
+    #[test]
+    fn agent_tasks_take_as_long_as_past_ones_the_users_as_estimated() {
+        let h = 3600;
+        let mut s = store();
+        // half of the estimate, 2 h a day, one at a time
+        history(&mut s, &[(-5 * DAY, 2 * h, "4h"), (-4 * DAY, 2 * h, "4h"), (-3 * DAY, 2 * h, "4h"), (-2 * DAY, 2 * h, "4h"), (-DAY, 2 * h, "4h")]);
+        goal(&mut s, "g");
+        sub(&mut s, "a1", "g", "cc", "8h", vec![]);
+        sub(&mut s, "a2", "g", "cc", "4h", vec![]);
+        sub(&mut s, "u", "g", "jul", "3h", vec![]);
+        // a colleague is no agent
+        let mut other = task("seen", "anna", vec![]);
+        other.set_owner(Some("anna".into()));
+        s.add(other);
+        sub(&mut s, "c", "g", "anna", "5h", vec![]);
+        let p = plan(&s, "g", "jul", 0, -1);
+        let get = |id: &str| p.iter().find(|x| x.id == id && x.step == Step::Work).unwrap().clone();
+        let mut agents = [get("a1"), get("a2")];
+        agents.sort_by_key(|p| p.start);
+        assert_eq!(agents[0].start, 0);
+        assert_eq!(agents[1].start, agents[0].end, "one after another");
+        assert_eq!((get("a1").work, get("a1").end - get("a1").start), (4 * h, 2 * DAY));
+        assert_eq!((get("a2").work, get("a2").end - get("a2").start), (2 * h, DAY));
+        assert!(agents[0].on_path && agents[1].on_path, "the path follows the agents' lane");
+        assert_eq!((get("u").work, get("u").end - get("u").start), (3 * h, 3 * h));
+        assert_eq!((get("c").start, get("c").end), (0, 5 * h));
+    }
+
+    #[test]
+    fn several_people_have_their_own_lane_reviews_and_agents_pace() {
+        let h = 3600;
+        let mut s = store();
+        let own = |s: &mut Store, id: &str, who: &str, owner: &str, est: &str| {
+            sub(s, id, "g", who, est, vec![]);
+            let mut i = s.get_item(id).unwrap().clone();
+            i.set_owner(Some(owner.into()));
+            s.edit(i);
+        };
+        goal(&mut s, "g");
+        // anna's agents: 12 h a day; jul's have no history
+        for d in 1..=5 {
+            let mut i = Item::new(format!("old{}", d), vec![], None, vec![]);
+            i.add_time("anna/cc", vec![-d * DAY, -d * DAY + 12 * h]);
+            s.add(i);
+        }
+        assert_eq!(Pace::of(&s, "anna", 0), Pace { at_once: 1, ratio: 1.0, per_day: 12 * h });
+        own(&mut s, "anna1", "anna", "anna", "2h");
+        own(&mut s, "anna2", "anna", "anna", "2h");
+        own(&mut s, "anna-ai", "cc", "anna", "6h");
+        own(&mut s, "jul-ai", "cc", "jul", "6h");
+        own(&mut s, "forjul", "anna", "jul", "30m");
+        let p = plan(&s, "g", "jul", 0, -1);
+        let get = |id: &str, step: Step| p.iter().find(|x| x.id == id && x.step == step).unwrap().clone();
+        let mut anna: Vec<(i64, i64)> = ["anna1", "anna2", "forjul"].iter().map(|id| get(id, Step::Work)).map(|p| (p.start, p.end)).collect();
+        anna.push((get("anna-ai", Step::Review).start, get("anna-ai", Step::Review).end));
+        anna.sort();
+        assert!(anna.windows(2).all(|w| w[0].1 <= w[1].0), "one at a time, reviews too: {:?}", anna);
+        assert_eq!((get("anna-ai", Step::Work).start, get("anna-ai", Step::Work).end), (0, 12 * h), "the pace of anna's agents");
+        assert_eq!((get("jul-ai", Step::Work).start, get("jul-ai", Step::Work).end), (0, 6 * h), "at the same time, at the pace of jul's");
+        assert_eq!((get("anna-ai", Step::Review).lane.as_str(), get("jul-ai", Step::Review).lane.as_str()), ("anna", "you"));
+        assert_eq!(get("forjul", Step::Review).lane, "you", "the owner reviews what a colleague did");
+        assert!(!p.iter().any(|x| x.id == "anna1" && x.step == Step::Review), "own work needs none");
+    }
+
+    #[test]
+    fn what_waits_for_review_is_not_worked_again() {
+        let mut s = store();
+        goal(&mut s, "g");
+        sub(&mut s, "a", "g", "cc", "5h", vec![]);
+        let mut i = s.get_item("a").unwrap().clone();
+        i.set_status(Status::Review);
+        s.edit(i);
+        let p = plan(&s, "g", "jul", 0, -1);
+        assert_eq!(p.iter().map(|x| (x.step, x.start, x.end)).collect::<Vec<_>>(), [(Step::Review, 0, 900)]);
     }
 
     #[test]
