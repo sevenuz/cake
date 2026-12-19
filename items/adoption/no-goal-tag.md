@@ -5,10 +5,13 @@ tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-18T23:46:34+01:00
 by: claude-code
-sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2]
+sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2, 89a5befd-b71b-407d-9782-a6052d24c2d3]
 assignee: claude-code
 owner: sevenuz
 prio: 7
+time:
+  sevenuz/claude-code:
+    - 2026-12-19T01:21:40+01:00/
 ---
 # Goals without a special tag
 
