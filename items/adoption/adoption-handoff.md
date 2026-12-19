@@ -25,8 +25,7 @@ Open questions:
 - `cake review` refuses while a task in it is still to do. The agent added this without asking. Keep it?
 - The README example labels two tasks "a goal" and "a subgoal". Remove the labels?
 - New dates for `osdi` and `xurkat`?
-- The plan counts the usual wait until a review is closed as working time of the reviewer. Measure it differently?
-- The plan treats a task of the user that blocks a colleague as a question, as if it blocked an agent. Change it?
+- Review time and blocking tasks in the plan dates: [[plan-reviews]], for later.
 - `cake note <id>` on a task with open tasks says nothing. The agent would leave it so.
 - The skill tells agents to list what is new with `-A`: about 100 rows, nearly all closed items. Shorten?
 
