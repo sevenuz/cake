@@ -129,6 +129,11 @@ cake("add", "mytask", "--task", "--assignee", "me", "-m", "# my task")
 form(["l", "h", "t", "\r"] + ["l"] * 6 + [":q\r"])
 check("h/l: back in inbox, the idea became a task", item("zz")["status"] == "task")
 
+# L: a note until a date, today is refused
+cake("add", "lat", "-m", "# not now")
+form(["L", "today\r", "L", "2w\r", ":q\r"])
+check("inbox: L makes a note with a date", item("lat")["status"] is None and bool(item("lat")["due"]) and item("lat")["due"] > time.strftime("%Y-%m-%d"))
+
 cake("add", "yy", "-m", "# another idea")
 
 # sticky: two items sorted, h and l: both still in sort with a check

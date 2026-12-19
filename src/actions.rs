@@ -32,6 +32,8 @@ pub enum Change {
     Who(Option<String>),
     Prio(Option<u64>),
     Due(Option<String>),
+    /// a note that comes back to the inbox on that day
+    Later(String),
     Deadline(Option<String>),
     /// `a,~b` as for `cake edit --tag`
     Tags(String),
@@ -118,6 +120,7 @@ fn command(id: &str, change: &Change, user: &str) -> Vec<String> {
         Change::Who(w) => vec!["edit".into(), id.into(), "--assignee".into(), opt(w)],
         Change::Prio(p) => vec!["edit".into(), id.into(), "--prio".into(), p.unwrap_or(0).to_string()],
         Change::Due(d) => vec!["edit".into(), id.into(), "--due".into(), opt(d)],
+        Change::Later(d) => vec!["set".into(), "note".into(), id.into(), "--due".into(), d.clone()],
         Change::Deadline(d) => vec!["edit".into(), id.into(), "--deadline".into(), opt(d)],
         Change::Tags(t) => vec!["edit".into(), id.into(), "--tag".into(), t.clone()],
         Change::Est(e) => vec!["edit".into(), id.into(), "--est".into(), e.clone()],
@@ -203,6 +206,11 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
             to_task(store)?;
             edit(config, store, id, EditOptions { due: Some(opt(d)), ..Default::default() })?;
             String::new()
+        }
+        Change::Later(d) => {
+            set(config, store, id, "note", None)?;
+            edit(config, store, id, EditOptions { due: Some(d.clone()), ..Default::default() })?;
+            format!("back on {}", d)
         }
         Change::Deadline(d) => {
             to_task(store)?;
@@ -329,6 +337,18 @@ mod tests {
         let store = Store::new(&root).unwrap();
         let i = store.get_item("x").unwrap();
         assert_eq!((i.status(), i.assignee(), i.tags().len()), (Some(Status::Inbox), None, 0));
+
+        // a note that is due: sorted loses the date, undo brings both back
+        apply(&config, &root, "x", &Change::Later("2020-01-01".into()), None).unwrap();
+        let due = |root: &Path| Store::new(root).unwrap().get_item("x").map(|i| (i.status(), i.is_back(), i.due().cloned())).unwrap();
+        let back = (Some(Status::Inbox), true, Some("2020-01-01".to_string()));
+        assert_eq!(due(&root), back);
+        let before = Before { status: "note".into(), who: None, prio: None, due: Some("2020-01-01".into()), deadline: None, tags: vec![] };
+        apply(&config, &root, "x", &Change::Status("task"), None).unwrap();
+        assert_eq!(due(&root), (Some(Status::Task), false, None));
+        apply(&config, &root, "x", &Change::Undo(before), None).unwrap();
+        assert_eq!(due(&root), back);
+
         let id = add(&config, &root, "# new one", Some("x")).unwrap();
         assert_eq!(Store::new(&root).unwrap().get_item(&id).unwrap().parent(), Some("x"));
     }

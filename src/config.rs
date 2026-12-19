@@ -120,7 +120,7 @@ pub const TEMPLATE: &str = r##"// cake configuration (hjson: comments, quotes op
   //   half_down "<c-d> <pagedown>", half_up "<c-u> <pageup>",
   //   prev_module "h <left>", next_module "l <right>",
   //   open "o <space>", back "<esc>", confirm "<cr>", insert "i",
-  //   task "t", note "N", drop "dd x", complete "c", timer "s", who "w",
+  //   task "t", note "N", later "L", drop "dd x", complete "c", timer "s", who "w",
   //   prio "P", undo "u", next "n J", previous "p K",
   //   add "a", add_child "A", focus "<tab>", editor "e", feedback "F", command ":",
   //   help "?", quit "q",

@@ -773,6 +773,40 @@ fn only_the_owner_closes_a_task_and_notes_cannot_be_done() {
 }
 
 #[test]
+fn a_note_comes_back_to_the_inbox_on_its_due_date() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let inbox = || {
+        let mut v = json_ids(&env, &d, &["inbox"]);
+        v.sort();
+        v
+    };
+    for (id, due) in [("now", "today"), ("old", "2020-01-01"), ("later", "tomorrow"), ("again", "2020-01-01"), ("run", "today"), ("gone", "today")] {
+        env.cake_ok(&d, &["add", id, "--note", "--due", due, "-m", "# x"]);
+    }
+    assert_eq!(inbox(), ["again", "gone", "now", "old", "run"]);
+    assert_eq!(json_ids(&env, &d, &["ls", "--status", "note"]), ["later"]);
+    assert!(!read_item(&d, "now").contains("status:"), "nothing written by coming back");
+
+    // sorting it removes the date
+    env.cake_ok(&d, &["task", "now"]);
+    env.cake_ok(&d, &["note", "old"]);
+    env.cake_ok(&d, &["start", "run"]);
+    env.cake_ok(&d, &["drop", "gone"]);
+    for id in ["now", "old", "run"] {
+        assert!(!read_item(&d, id).contains("due:"), "{}", read_item(&d, id));
+    }
+    env.cake_ok(&d, &["edit", "again", "--due", "+3d"]);
+    assert!(inbox().is_empty());
+    // a note that would come back early keeps its date, a task too
+    env.cake_ok(&d, &["task", "later"]);
+    assert!(read_item(&d, "later").contains("due:"));
+    env.cake_ok(&d, &["add", "t", "--task", "--due", "today", "-m", "# t"]);
+    env.cake_ok(&d, &["review", "t"]);
+    assert!(read_item(&d, "t").contains("due:"));
+}
+
+#[test]
 fn start_names_what_a_task_waits_for() {
     let env = Env::new();
     let d = env.plain_store();

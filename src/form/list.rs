@@ -96,6 +96,8 @@ enum Do {
     Drop,
     Task,
     Note,
+    /// a note that comes back on a date, asked for in `handle_act`
+    Later,
     /// start or stop the timer
     Timer,
     /// news: back to the user
@@ -125,7 +127,7 @@ fn item_keys(module: Module) -> &'static [(Key, &'static str)] {
     const PRIO: (Key, &str) = (Key::Item(&[(Act::Prio, Do::Prio, false)]), "prio");
     const DUE: (Key, &str) = (Key::Hint(":due"), "");
     match module {
-        Module::Inbox => &[(Key::Item(&[(Act::Task, Do::Task, false), (Act::Note, Do::Note, true), (Act::Drop, Do::Drop, true)]), "task note drop"), WHO, PRIO, DUE],
+        Module::Inbox => &[(Key::Item(&[(Act::Task, Do::Task, false), (Act::Note, Do::Note, true), (Act::Later, Do::Later, true), (Act::Drop, Do::Drop, true)]), "task note later drop"), WHO, PRIO, DUE],
         Module::News => &[(Key::Hint("read only:"), ""), (Key::Item(&[(Act::Timer, Do::Hold, true)]), "stop agent"), (Key::Item(&[(Act::Drop, Do::Drop, true)]), "drop")],
         Module::All => &[
             (Key::Filter, ""),
@@ -154,6 +156,7 @@ fn action(module: Module, act: Act, item: &Item, whos: &[String]) -> Option<(Cha
         Do::Drop => Change::Status("dropped"),
         Do::Task => Change::Status("task"),
         Do::Note => Change::Status("note"),
+        Do::Later => return None,
         Do::Timer => Change::Timer(whos.first().is_none_or(|user| item.stoppable(user).is_empty())),
         Do::Hold => Change::Hold,
         Do::Who => {
@@ -239,6 +242,15 @@ fn parse_command(module: Module, line: &str, root: &Path, user: &str, stores: &[
         "move" => Err(format!("no store '{}': {}", arg, stores.join(", "))),
         _ => Err(unknown()),
     }
+}
+
+/// the day a note comes back: after today, else it would be back at once
+fn later(text: &str) -> Result<String, String> {
+    let day = crate::util::parse_date(text.trim())?;
+    if day.as_str() <= crate::util::parse_date("today")?.as_str() {
+        return Err(format!("{} is not after today", day));
+    }
+    Ok(day)
 }
 
 /// the state of one module run
@@ -520,7 +532,14 @@ fn handle_act(ui: &mut Ui, ctx: &Ctx, st: &mut State, v: &Shown, screen: &mut Sc
             Some(b) => change = Some(Change::Undo(b.clone())),
             None => st.note = Some(("nothing to undo here".into(), false)),
         },
-        Act::Task | Act::Note | Act::Drop | Act::Who | Act::Prio | Act::Timer | Act::Complete | Act::Insert | Act::Choose(_) | Act::Confirm if !v.editable => st.note = context(),
+        Act::Task | Act::Note | Act::Later | Act::Drop | Act::Who | Act::Prio | Act::Timer | Act::Complete | Act::Insert | Act::Choose(_) | Act::Confirm if !v.editable => st.note = context(),
+        Act::Later if kind == Module::Inbox => {
+            let Some(text) = ui.input(screen, "back in the inbox on:", "fri, +3d, 2w, 30.11.")?.filter(|t| !t.trim().is_empty()) else { return Ok(None) };
+            match later(&text) {
+                Ok(d) => (change, then_next) = (Some(Change::Later(d)), true),
+                Err(e) => st.note = Some((e, true)),
+            }
+        }
         // the box: <cr> saves the marked option
         Act::Confirm => change = choose(ui, screen, kind, v.item, v.all, st.sel)?,
         Act::Choose(n) if v.with_options => change = choose(ui, screen, kind, v.item, v.all, n as usize - 1)?,
@@ -809,7 +828,7 @@ mod tests {
         style::init("unicode");
         let keymap = Keymap::new(&Default::default()).unwrap();
         let line = |m: Module| legend(&keymap, m, false, false, 0).iter().map(|(k, w)| format!("{} {}", k, w).trim_end().to_string()).collect::<Vec<_>>().join("  ");
-        assert!(line(Module::Inbox).starts_with("n/p next prev  t/N/dd task note drop  w who  P prio  :due  o open"), "{}", line(Module::Inbox));
+        assert!(line(Module::Inbox).starts_with("n/p next prev  t/N/L/dd task note later drop  w who  P prio  :due  o open"), "{}", line(Module::Inbox));
         assert!(line(Module::Review).contains("c ok  dd drop  i not ok"), "{}", line(Module::Review));
         assert!(line(Module::All).contains("f more  c/dd/N/t done drop note task"), "{}", line(Module::All));
         assert!(line(Module::News).contains("read only:  s stop agent"), "{}", line(Module::News));
@@ -819,6 +838,8 @@ mod tests {
         let whos = vec!["jul".to_string(), "ai".to_string()];
         let act = |m: Module, a: Act| action(m, a, &item, &whos);
         assert!(matches!(act(Module::Inbox, Act::Note), Some((Change::Status("note"), true))));
+        assert!(act(Module::Inbox, Act::Later).is_none() && later("today").is_err() && later("2020-01-01").is_err() && later("nonsense").is_err());
+        assert_eq!(later("tomorrow"), crate::util::parse_date("tomorrow"));
         assert!(matches!(act(Module::All, Act::Note), Some((Change::Status("note"), false))), "ALL parks a task in place");
         assert!(act(Module::Answer, Act::Drop).is_none(), "answers are not dropped");
         assert!(matches!(act(Module::Mine, Act::Timer), Some((Change::Timer(false), false))), "your agent runs: stop");

@@ -4,7 +4,7 @@ Every item is in one of five states:
 
 | state | meaning | how it gets there |
 |---|---|---|
-| `inbox` | new, not sorted yet | `cake add` |
+| `inbox` | new, not sorted yet, or a note that is due | `cake add` |
 | note (no status) | knowledge, an idea, a goal, a rule; nothing to do | `cake add --note`, `cake note <id>` |
 | `task` | to do or in progress | `cake add --task`, `cake task <id>`, `cake start <id>` |
 | `review` | finished by someone other than the owner, who checks it | `cake review <id>`, or `cake done <id>` by someone else |
@@ -73,7 +73,9 @@ cake give parser anna               # anna's from now on, also for checking
 
 - `cake add -m "# Title"` creates an **inbox** item. Sorting the inbox is up to you: in the form (`cake`), or with `cake task`, `cake note` and `cake drop`.
 - `--task` creates a task. Its owner is you, or the owner of its parent.
-- `--note` creates a note.
+- `--note` creates a note. With `--due` it comes back to the inbox on that day.
+
+**Not sure yet what it becomes?** Press `L` in the form's inbox and give a date, or use `cake add --note --due 2w` and `cake edit <id> --due 2w`. The item is a note until that day and then shows up in the inbox again. Sorting it there (task, note, drop or a new date with `L`) removes the old date. The inbox is shared: the form shows who an item is from when it was not you.
 
 ## Who: assignee and owner
 

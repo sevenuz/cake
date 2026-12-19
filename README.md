@@ -27,7 +27,7 @@ git sync per store (in a project or personal).
 3. **New items wait in the inbox** until someone sorts them.
 4. **The assignee does a task, only the owner closes it.** Work by others goes to the owner's review.
 5. **Starting a task nobody has** makes it yours.
-6. **On its due date, a note** comes back to the inbox.
+6. **On its due date, a note comes back to the inbox.**
 
 ```
 · research                          a note: never finished
@@ -37,8 +37,6 @@ git sync per store (in a project or personal).
    │  └─ ○ draw the figures
    └─ ○ write the introduction
 ```
-
-cake does not enforce all of this yet: rule 6 is missing.
 
 How items move between states: [docs/states.md](docs/states.md). Where
 stores live and how repos share one: [docs/stores.md](docs/stores.md).

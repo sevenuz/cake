@@ -6,7 +6,8 @@ pub(super) use crate::actions::{Before, Change};
 
 pub(super) fn before(i: &Item) -> Before {
     Before {
-        status: i.status().map_or("note", |s| s.as_str()).to_string(),
+        // a note that is due comes back by its date
+        status: i.status().filter(|_| !i.is_back()).map_or("note", |s| s.as_str()).to_string(),
         who: i.assignee().cloned(),
         prio: i.priority(),
         due: i.due().cloned(),

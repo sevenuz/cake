@@ -129,7 +129,7 @@ No depth limit; nest by meaning.
 
 | status | meaning |
 |---|---|
-| `inbox` | new, not sorted; only the user sorts it |
+| `inbox` | new, not sorted, or a note whose due date has come; only the user sorts it |
 | (none) | a note: knowledge, idea, goal, rule; nothing to do |
 | `task` | to do or in progress; `assignee` does it, `owner` reviews it |
 | `review` | finished; the owner checks it |

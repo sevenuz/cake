@@ -555,6 +555,7 @@ impl Item {
         if let Some(t) = self.timetrack.iter().find(|t| t.end.is_none() && t.who == who) {
             return Err(format!("{} runs already since {}", self.id, util::format_timestamp(t.start)));
         }
+        self.sorted();
         self.timetrack.push(Interval { who: who.to_string(), start: util::timestamp(), end: None });
         self.status = Some(Status::Task);
         self.closed = None;
@@ -644,8 +645,12 @@ impl Item {
     }
 
     /// back to a plain note: no status
+    /// and no date that would bring it back at once
     pub fn set_note(&mut self) {
         self.stop_running(|_| true);
+        if self.due_reached() {
+            self.due = None;
+        }
         self.status = None;
         self.closed = None;
     }
@@ -660,12 +665,34 @@ impl Item {
         self.status() == Some(Status::Task) && !self.timetrack.is_empty() && !self.is_started()
     }
 
-    /// Dropped for a closed item that is not done, see `restore`
+    /// Dropped for a closed item that is not done, see `restore`; Inbox for
+    /// a note that is due
     pub fn status(&self) -> Option<Status> {
         match self.status {
             Some(Status::Done) => self.status,
             _ if self.closed.is_some() => Some(Status::Dropped),
+            None if self.due_reached() => Some(Status::Inbox),
             s => s,
+        }
+    }
+
+    /// the due date is today or over
+    fn due_reached(&self) -> bool {
+        self.due.as_deref().is_some_and(|d| {
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            d.get(..10).is_some_and(|d| d <= today.as_str())
+        })
+    }
+
+    /// a note back in the inbox because it is due
+    pub fn is_back(&self) -> bool {
+        self.status.is_none() && self.status() == Some(Status::Inbox)
+    }
+
+    /// sorting a note that came back removes the date that brought it
+    fn sorted(&mut self) {
+        if self.is_back() {
+            self.due = None;
         }
     }
 
@@ -679,6 +706,7 @@ impl Item {
     /// sets the status: all but task stop a running timer, done and
     /// dropped set `closed`
     pub fn set_status(&mut self, status: Status) {
+        self.sorted();
         // the timer only runs while someone works on it
         if status != Status::Task {
             self.stop_running(|_| true);

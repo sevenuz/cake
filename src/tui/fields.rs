@@ -61,6 +61,10 @@ pub fn fields(i: &Item, store: &Store, user: &str, since: i64, news: bool, conte
             parts.push((w.to_string(), Style::default().fg(t.hint)));
         }
     }
+    // the inbox is shared: who put it there, when not you
+    if let Some(by) = i.by().filter(|b| status_of(i) == "inbox" && *b != user) {
+        parts.push((format!("from {}", by), Style::default().fg(t.hint)));
+    }
     let status = match (status_of(i), i.is_started()) {
         (_, true) => Some(("running", t.doing)),
         _ if i.is_paused() => Some(("paused", t.doing)),
@@ -148,6 +152,12 @@ mod tests {
         store.add(kid);
         let text = |id: &str| Line::from(fields(store.get_item(id).unwrap(), &store, "jul", 0, false, false)).to_string();
         assert_eq!(text("a"), "me · p1 · due 20.11.");
+        for (by, shown) in [("jul", ""), ("anna", "from anna")] {
+            let mut i = item("new", Status::Inbox, None);
+            i.set_by(by.into());
+            let line = Line::from(fields(&i, &store, "jul", 0, false, false)).to_string();
+            assert_eq!(line, shown);
+        }
         assert_eq!(text("b"), "");
         assert_eq!(text("c"), "review · claude-code");
         assert_eq!(text("k"), "p1 · deadline 01.12.", "from the parent");
