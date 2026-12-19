@@ -18,8 +18,12 @@ Context: the plan (gantt, critical path) works with estimates, around the clock.
 
 Why: without a review limit it starts every unblocked agent task at once. Past timers show one agent task at a time, estimates far too long and minutes to hours of agent work per day.
 
-Change: three numbers per store from the agents' timers of the last 30 days: tasks at once (average, rounded, at least 1; a review limit still caps it), length (estimate times the usual ratio of tracked time to estimate, from 5 done tasks on) and hours worked per day (work is spread over days). Without enough history: one task at a time, estimates as they are, no spreading.
+Change: three numbers per person and store from the timers of the person's agents in the last 30 days: tasks at once (average, rounded, at least 1; a review limit still caps it), length (estimate times the usual ratio of tracked time to estimate, from 5 done tasks on) and hours worked per day (work is spread over days). Without enough history: one task at a time, estimates as they are, no spreading.
 
-Done when: tests cover each number and the case without history, docs say how the dates come about.
+With several people in a store: an agent task follows the agents of its owner. Each person does one task at a time. The owner reviews what someone else did, in their own lane.
 
-Not: the user's own tasks; there are no timers to learn from.
+Fixed on the way: tasks waiting for review were planned as work a second time.
+
+Done when: tests cover each number, the case without history and two people; docs say how the dates come about.
+
+Not: learning from people's own timers; there are hardly any.
