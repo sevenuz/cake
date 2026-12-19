@@ -13,6 +13,10 @@ prio: 9
 time:
   sevenuz/claude-code:
     - 2026-12-19T01:15:45+01:00/2026-12-19T01:17:57+01:00
+tokens_in: 6
+tokens_out: 7525
+tokens_cache_read: 638432
+tokens_cache_write: 29629
 ---
 # Only the owner closes a task, notes cannot be done
 
