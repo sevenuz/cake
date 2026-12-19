@@ -1,16 +1,17 @@
 ---
 id: plan-pace
-status: task
+status: review
 tags: [cli]
 parent: "[[adoption]]"
 created: 2026-12-19T00:59:35+01:00
 by: claude-code
+commits: [6b80a12]
 sessions: [89a5befd-b71b-407d-9782-a6052d24c2d3]
 assignee: claude-code
 owner: sevenuz
 time:
   sevenuz/claude-code:
-    - 2026-12-19T00:59:35+01:00/
+    - 2026-12-19T00:59:35+01:00/2026-12-19T01:05:36+01:00
 ---
 # Plan dates from past timers
 
@@ -27,3 +28,6 @@ Fixed on the way: tasks waiting for review were planned as work a second time.
 Done when: tests cover each number, the case without history and two people; docs say how the dates come about.
 
 Not: learning from people's own timers; there are hardly any.
+
+## Log
+- 2026-12-19 changed: plan dates follow past timers per person, see Plan dates in docs/states.md; try: the targets view of the gantt in the phd dashboard
