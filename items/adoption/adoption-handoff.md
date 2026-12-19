@@ -8,9 +8,9 @@ sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e
 ---
 # Adoption and collaboration: handoff
 
-State (2026-12-19): cake is being made ready for several people in one store. Rule 2 is built and accepted (rule-parts): a task stays open while a task in it is open. Waiting for the user's review: [[rules-alias]], [[review-limit]] (off by default, own config or store config), [[hook-linked]] (session-start hook in linked dirs), [[plan-pace]] (plan dates from past timers, per person). The live cake is built from 6b80a12, all tests passed.
+State (2026-12-19, end of day): cake is being made ready for several people in one store. All six rules are built. Waiting for the user's review: [[rules-alias]], [[review-limit]], [[hook-linked]], [[plan-pace]], [[rule-owner]], [[note-due]], [[no-goal-tag]]. All tests passed, the live cake is built from 72911dd.
 
-Next: discuss [[rule-owner]] with the user, then build it after their go. Then [[note-due]], [[no-goal-tag]], ls-find and short-help, quickstart last. The design with all edge cases is [[six-rules]].
+Next: merge the Mac's work into the phd store (see Careful), before anything is synced. Then [[ls-find]] and [[overview-focus]] need a decision on the design, [[short-help]] and [[tui-keymap]] can be built, quickstart last. The design with all edge cases is [[six-rules]].
 
 How to work: read [[rule-propose]] first. The user wants to discuss before anything changes.
 
@@ -29,8 +29,12 @@ Open questions:
 - `cake note <id>` on a task with open tasks says nothing. The agent would leave it so.
 - The skill tells agents to list what is new with `-A`: about 100 rows, nearly all closed items. Shorten?
 
+- `cake drop`, `cake rm` and `status: done` written in the editor get around rule 4 (only the owner closes). Close these ways?
+- Due dates with a time (`L` with 30m or 2h)? The format allows it, the inbox looks only at the day.
+
 Careful:
 
-- Nothing is pushed or synced: the commits from 37be61f on and the stores are local. The file format changed twice (time per participant; states doing and dropped gone). Every other machine and the colleague need the new cake before anyone syncs.
+- Nothing is pushed or synced: 18 commits on main and all stores are local. The file format changed twice (time per participant; states doing and dropped gone). Every other machine and the colleague need the new cake before anyone syncs.
+- Do not sync phd yet: its remote has 171 commits from the Mac (16 and 17 December) in the old format, 21 files changed on both sides. The new cake cannot read `status: dropped`. Migrate the remote state first, then merge.
+- habitats_tcc and the global store have no published store branch.
 - All five stores are migrated. Backups: `~/.local/state/cake-backup-2026-12-18` and `~/.local/state/cake-backup-2026-12-18-states`.
-- The skill still describes goals and the old handoff rules; it changes with the tasks above.
