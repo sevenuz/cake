@@ -83,9 +83,9 @@ pub(super) fn paint_stats(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], s
     if shown.len() > 1 {
         lines.push(Line::from(Span::styled(row("all", &stats::sum(table), String::new()), Style::default().add_modifier(Modifier::BOLD))));
     }
-    // a store's tab: its goals below
+    // a store's tab: its top items below
     if let Some(n) = scope.only {
-        for g in &table[n].goals {
+        for g in &table[n].groups {
             let name = format!("  {}", if g.id.is_empty() { "other" } else { &g.id });
             lines.push(Line::from(Span::styled(row(&name, &g.numbers, String::new()), dim())));
         }

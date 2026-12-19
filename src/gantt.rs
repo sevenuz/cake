@@ -381,7 +381,9 @@ fn schedule(store: &Store, user: &str, now: i64, max_review: i64) -> std::collec
         let mut cur = Some(i);
         let mut depth = 0;
         while let Some(c) = cur.filter(|_| depth < 64) {
-            let d = [c.deadline(), c.due()].into_iter().flatten().filter_map(|d| crate::util::date_timestamp(d)).min();
+            // a note's due only brings it back
+            let due = c.due().filter(|_| c.is_open() && !c.is_back());
+            let d = [c.deadline(), due].into_iter().flatten().filter_map(|d| crate::util::date_timestamp(d)).min();
             if let Some(d) = d {
                 return d;
             }
@@ -575,7 +577,6 @@ pub struct Target {
     pub id: String,
     pub deadline: Option<i64>,
     pub due: Option<i64>,
-    pub goal: bool,
     pub inner: Vec<Target>,
 }
 
@@ -586,14 +587,13 @@ impl Target {
     }
 }
 
-/// every open item (notes too, closed ones never) with a deadline or a
-/// due; one nested in another target's subtree is an inner target of the
-/// outermost one. By date, goals first on the same day, then id.
+/// every open item with a deadline or a due, no notes (a due date only
+/// brings them back to the inbox); one nested in another target's subtree is an inner target of the
+/// outermost one. By date, then id.
 pub fn targets(store: &Store) -> Vec<Target> {
-    let live = |i: &Item| i.status().is_none_or(|s| s.is_open());
+    let live = |i: &Item| i.is_open() && !i.is_back();
     let ts = |d: Option<&String>| d.and_then(|d| crate::util::date_timestamp(d));
-    let day = |t: &Target| t.date().div_euclid(86400);
-    let sort = |v: &mut Vec<Target>| v.sort_by_key(|t| (day(t), !t.goal, t.date(), t.id.clone()));
+    let sort = |v: &mut Vec<Target>| v.sort_by_key(|t| (t.date(), t.id.clone()));
     let mut outer: Vec<Target> = vec![];
     let mut inner: Vec<(String, Target)> = vec![];
     for i in store.get().values().filter(|i| live(i) && !store.is_archived(i.id())) {
@@ -601,7 +601,7 @@ pub fn targets(store: &Store) -> Vec<Target> {
         if deadline.is_none() && due.is_none() {
             continue;
         }
-        let t = Target { id: i.id().clone(), deadline, due, goal: i.tags().iter().any(|t| t == "goal"), inner: vec![] };
+        let t = Target { id: i.id().clone(), deadline, due, inner: vec![] };
         // the outermost open target above it, if any
         let mut top = None;
         let mut cur = i.parent().map(String::from);
@@ -716,7 +716,7 @@ mod tests {
     }
 
     fn goal(s: &mut Store, id: &str) {
-        let mut g = Item::new(id.into(), vec![], None, vec!["goal".into()]);
+        let mut g = Item::new(id.into(), vec![], None, vec![]);
         g.set_content(format!("# {}\n", id));
         s.add(g);
     }
@@ -882,8 +882,8 @@ mod tests {
     #[test]
     fn targets_are_open_items_with_a_date_nested_ones_inside() {
         let mut s = store();
-        let mut add = |id: &str, status: Option<Status>, parent: Option<&str>, deadline: Option<&str>, due: Option<&str>, goal: bool| {
-            let mut i = Item::new(id.into(), vec![], None, if goal { vec!["goal".into()] } else { vec![] });
+        let mut add = |id: &str, status: Option<Status>, parent: Option<&str>, deadline: Option<&str>, due: Option<&str>| {
+            let mut i = Item::new(id.into(), vec![], None, vec![]);
             i.set_content(format!("# {}\n", id));
             if let Some(st) = status {
                 i.set_status(st);
@@ -893,21 +893,23 @@ mod tests {
             i.set_due(due.map(String::from)).unwrap();
             s.add(i);
         };
-        add("osdi", None, None, Some("2026-12-08"), Some("2026-12-04"), true);
-        add("submit", Some(Status::Task), Some("osdi"), None, None, false);
-        add("register", Some(Status::Task), Some("submit"), Some("2026-12-01"), None, false);
-        add("final", None, Some("submit"), None, Some("2027-06-03"), false);
-        add("lone", Some(Status::Task), None, None, Some("2026-12-04"), false);
-        add("draft", Some(Status::Inbox), None, None, Some("2026-11-20"), false);
-        add("old", Some(Status::Done), None, Some("2026-11-01"), None, false);
-        add("gone", Some(Status::Dropped), Some("osdi"), Some("2026-11-02"), None, false);
+        add("osdi", Some(Status::Task), None, Some("2026-12-08"), Some("2026-12-04"));
+        add("submit", Some(Status::Task), Some("osdi"), None, None);
+        add("register", Some(Status::Task), Some("submit"), Some("2026-12-01"), None);
+        add("final", Some(Status::Task), Some("submit"), None, Some("2027-06-03"));
+        add("idea", None, Some("submit"), None, Some("2027-06-03"));
+        add("back", None, None, None, Some("2020-01-01"));
+        add("lone", Some(Status::Task), None, None, Some("2026-12-04"));
+        add("draft", Some(Status::Inbox), None, None, Some("2026-11-20"));
+        add("old", Some(Status::Done), None, Some("2026-11-01"), None);
+        add("gone", Some(Status::Dropped), Some("osdi"), Some("2026-11-02"), None);
         let t = targets(&s);
         let ids: Vec<&str> = t.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["draft", "osdi", "lone"], "by date, the goal first on 12-04, closed ones never");
-        let inner: Vec<&str> = t[1].inner.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(inner, ["register", "final"], "a task deadline and a note due far ahead, through a plan without a date");
-        assert!(t[1].goal && t[1].deadline.is_some() && t[1].due.is_some());
-        assert!(t[1].date() < t[1].deadline.unwrap(), "the due is earlier");
+        assert_eq!(ids, ["draft", "lone", "osdi"], "by date, then id; closed ones and notes never");
+        let inner: Vec<&str> = t[2].inner.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(inner, ["register", "final"], "also far ahead, through a plan without a date");
+        assert!(t[2].deadline.is_some() && t[2].due.is_some());
+        assert!(t[2].date() < t[2].deadline.unwrap(), "the due is earlier");
     }
 
     #[test]

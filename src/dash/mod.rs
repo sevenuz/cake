@@ -150,7 +150,7 @@ impl Scope {
     /// the numbers of every store for the period
     fn stats(&self, srcs: &[Loaded], logs: &[Vec<LogLine>], now: i64) -> Vec<stats::StoreStats> {
         let logs = within(logs, self.stats_from(now), now);
-        srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, &s.user, self.period, now)).collect()
+        srcs.iter().zip(&logs).map(|(s, l)| stats::of_store(&s.store, l, &s.user, self.period, now, None)).collect()
     }
 }
 
@@ -172,7 +172,7 @@ enum Then {
 }
 
 impl Overlay {
-    /// on a store's tab the overlay shows that store (its goals), on the all
+    /// on a store's tab the overlay shows that store (its items), on the all
     /// tab every store; `kind` is the key that opens it: p, s or g
     fn new(kind: char, srcs: &[Loaded], only: Option<usize>) -> Overlay {
         let scope = Scope { only, period: Period::Day };
@@ -218,6 +218,7 @@ impl Overlay {
     fn retab(&mut self, only: Option<usize>, srcs: &[Loaded]) {
         if let Overlay::Pie(p) = self {
             p.zoom = only;
+            p.open.clear();
         }
         match self {
             Overlay::Pie(Pie { scope, .. }) | Overlay::Stats(Stats { scope, .. }) | Overlay::Gantt(Gantt { scope, .. }) => scope.only = only,
@@ -237,7 +238,7 @@ impl Overlay {
     /// the key line
     fn keys(&self) -> &'static str {
         match self {
-            Overlay::Pie(_) => "v measure  d period  j/k slice  <cr> zoom  <bs> back  s stats  g gantt  q back",
+            Overlay::Pie(_) => "v measure  d period  j/k slice  <cr> open  <bs> back  s stats  g gantt  q back",
             Overlay::Stats(_) => "d period  j/k scroll  p pie  g gantt  q back",
             Overlay::Gantt(_) => "v view  d period  j/k row  <cr> tree  e edit  p pie  s stats  q back",
         }
@@ -271,11 +272,14 @@ impl Overlay {
                 self.refresh(srcs);
             }
             KeyCode::Char('k') | KeyCode::Up => *self.sel() = self.sel().saturating_sub(1),
-            KeyCode::Backspace if self.scope().only.is_none() => {
-                if let Overlay::Pie(p) = self {
-                    p.zoom = None;
+            KeyCode::Backspace => {
+                let moved = match self {
+                    Overlay::Pie(p) => p.back(srcs),
+                    _ => self.scope().only.is_none(),
+                };
+                if moved {
+                    *self.sel() = 0;
                 }
-                *self.sel() = 0;
             }
             _ => {
                 return match self {
@@ -405,7 +409,7 @@ fn paint(f: &mut ratatui::Frame, srcs: &[Loaded], v: &View, rows: &[Row], total:
     // wide: pie and who-gantt to the right of the lists
     let list = if wide {
         let [l, r] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(col.width * 45 / 100)]).areas(list);
-        // pie, the who-gantt as tall as its lanes, the stats per goal below
+        // pie, the who-gantt as tall as its lanes, the stats per item below
         let lanes = side.who.lanes.iter().filter(|l| !l.bars.is_empty()).count() as u16;
         let [pie, gantt, table] = Layout::vertical([Constraint::Length(12), Constraint::Length(lanes.max(1) + 7), Constraint::Fill(1)]).areas(r);
         paint_pie(f, pie, srcs, &side.pie);
@@ -753,7 +757,7 @@ mod tests {
         style::init("unicode");
         let now = util::timestamp();
         let day = |d: i64| util::format_timestamp(now + d * 86400)[..10].to_string();
-        let mut goal = Item::new("g".into(), vec![], None, vec!["goal".into()]);
+        let mut goal = task("g", "jul");
         goal.set_content("# Paper\n".into());
         goal.set_deadline(Some(day(10))).unwrap();
         goal.set_due(Some(day(5))).unwrap();
@@ -775,7 +779,7 @@ mod tests {
         let at = |needle: &str| t.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{} not in {:#?}", needle, t));
         assert!(at("lone ·") < at("Paper ·"), "by date: the lone due first");
         assert!(t[at("Paper ·")].contains("deadline") && t[at("Paper ·")].contains("due") && t[at("Paper ·")].contains("spare"), "{:#?}", t);
-        let rows: Vec<&String> = t.iter().skip(at("Paper ·") + 1).take(2).collect();
+        let rows: Vec<&String> = t.iter().skip(at("Paper ·") + 1).take(3).filter(|r| !r.starts_with("g ")).collect();
         assert!(rows.iter().any(|r| r.starts_with("register")) && rows.iter().any(|r| r.starts_with("write")), "{:#?}", t);
         assert!(rows.iter().all(|r| r.contains('│') && r.contains('╎')), "the goal's deadline and due cross its rows: {:#?}", t);
         assert!(t.iter().any(|l| l.starts_with("lone") && l.contains('✓')), "the agent task's review step: {:#?}", t);
@@ -792,15 +796,17 @@ mod tests {
     }
 
     #[test]
-    fn pie_slices_are_stores_or_a_stores_goals_largest_first() {
-        let mut goal = Item::new("g".into(), vec![], None, vec!["goal".into()]);
-        goal.set_content("# g\n".into());
+    fn pie_slices_are_stores_then_items_opened_level_by_level() {
+        let mut top = Item::new("g".into(), vec![], None, vec![]);
+        top.set_content("# g\n".into());
         let mut a = task("a", "ai");
         a.set_status(Status::Done);
         let mut b = task("b", "ai");
         b.set_status(Status::Done);
-        b.set_parent(Some("g".into()));
-        let srcs = vec![src("small", vec![task("x", "ai")]), src("big", vec![goal, a, b])];
+        b.set_parent(Some("plan".into()));
+        let mut plan = task("plan", "ai");
+        plan.set_parent(Some("g".into()));
+        let srcs = vec![src("small", vec![task("x", "ai")]), src("big", vec![top, plan, a, b])];
         let mut o = Pie::new(Scope { only: None, period: Period::Day }, 0);
         o.refresh(&srcs);
         o.measure = Measure::Done;
@@ -809,5 +815,15 @@ mod tests {
         let mut names: Vec<String> = o.slices(&srcs).into_iter().map(|(n, _)| n).collect();
         names.sort();
         assert_eq!(names, ["g", "other"]);
+        let names = |o: &Pie| o.slices(&srcs).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        o.sel = names(&o).iter().position(|n| n == "g").unwrap();
+        o.key(KeyCode::Enter, &srcs);
+        assert_eq!((o.open.clone(), names(&o)), (vec!["g".to_string()], vec!["plan".to_string()]));
+        o.key(KeyCode::Enter, &srcs);
+        assert_eq!(names(&o), ["b"]);
+        o.key(KeyCode::Enter, &srcs);
+        assert_eq!(o.open, ["g", "plan"], "nothing in b to open");
+        assert!(o.back(&srcs) && names(&o) == ["plan"] && o.back(&srcs) && o.open.is_empty());
+        assert!(o.back(&srcs) && o.zoom.is_none() && !o.back(&srcs), "back to the stores");
     }
 }

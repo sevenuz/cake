@@ -667,7 +667,7 @@ pub(crate) fn spark(values: &[i64]) -> String {
 }
 
 /// numbers for a period: this store, or all known stores with `all`
-pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<Report, Box<dyn Error>> {
+pub fn stats(config: &Config, store: &Store, period: &str, all: bool, parent: Option<&str>) -> Result<Report, Box<dyn Error>> {
     use crate::stats::{self, Period};
     let period = Period::parse(period).ok_or_else(|| error::invalid(format!("'{}' is no period: day, 7d, week, month, year", period)))?;
     let now = util::timestamp();
@@ -675,11 +675,12 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
     let (from, _) = period.range(now);
     let mut listed = crate::stores::here_first(store.root(), all).into_iter();
     let here = listed.next().map_or("this store".to_string(), |(n, _)| n);
-    let mut rows: Vec<(String, stats::StoreStats)> = vec![(here, stats::of_store(store, &crate::log::read(store.root(), from, now), &user, period, now))];
+    let here = parent.map_or(here, String::from);
+    let mut rows: Vec<(String, stats::StoreStats)> = vec![(here, stats::of_store(store, &crate::log::read(store.root(), from, now), &user, period, now, parent))];
     for (name, path) in listed {
         let mut s = Store::new_except(&path, &[])?;
         s.include_archive();
-        rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &config.user(&path), period, now)));
+        rows.push((name, stats::of_store(&s, &crate::log::read(&path, from, now), &config.user(&path), period, now, None)));
     }
     if !out::json() {
         let w = rows.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(5).max(5);
@@ -702,9 +703,9 @@ pub fn stats(config: &Config, store: &Store, period: &str, all: bool) -> Result<
         }
         let s = &rows[0].1;
         println!("overdue {} · review {} · questions {} · streak {} d", s.overdue, s.review, s.questions, s.streak);
-        let goals: Vec<String> = s.goals.iter().map(|g| format!("{} {}", if g.id.is_empty() { "other" } else { &g.id }, hm(g.numbers.you + g.numbers.agents))).collect();
-        if !goals.is_empty() {
-            println!("goals ({}): {}", rows[0].0, goals.join(" · "));
+        let groups: Vec<String> = s.groups.iter().map(|g| format!("{} {}", if g.id.is_empty() { "other" } else { &g.id }, hm(g.numbers.you + g.numbers.agents))).collect();
+        if !groups.is_empty() {
+            println!("in {}: {}", rows[0].0, groups.join(" · "));
         }
     }
     let stores: Vec<serde_json::Value> =
@@ -746,7 +747,7 @@ pub fn status(config: &Config, store: &Store) -> Result<Report, Box<dyn Error>> 
             let now = util::timestamp();
             let (from, _) = crate::stats::Period::Week.range(now);
             let log = crate::log::read(store.root(), from.min(now - 400 * 86400), now);
-            crate::stats::of_store(store, &log, &me, crate::stats::Period::Week, now)
+            crate::stats::of_store(store, &log, &me, crate::stats::Period::Week, now, None)
         })
     };
     let mut tags = serde_json::Map::new();

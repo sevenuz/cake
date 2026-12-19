@@ -117,7 +117,7 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
         let mut dated: Vec<(&Item, String)> = items
             .iter()
             .copied()
-            .filter(|i| i.is_open())
+            .filter(|i| i.is_open() && !i.is_back())
             .filter_map(|i| i.deadline().or(i.due()).map(|d| (i, d[..10.min(d.len())].to_string())))
             .filter(|(_, d)| *d <= soon)
             .collect();

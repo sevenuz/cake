@@ -1,6 +1,6 @@
 //! numbers for a period: the user's time (session log and their own
 //! timers), agents' time (timers of delegated items), tokens and their
-//! footprint, done items; per store and per goal, with buckets for a
+//! footprint, done items; per store and per item of the tree, with buckets for a
 //! sparkline. Pure: everything comes in as arguments, nothing is read here
 //! except through `of_store`.
 
@@ -273,8 +273,8 @@ impl Numbers {
 }
 
 #[derive(Serialize, Debug, Clone)]
-pub struct Goal {
-    /// "" for items under no goal
+pub struct Group {
+    /// "" for what is in no group
     pub id: String,
     pub title: String,
     #[serde(flatten)]
@@ -288,7 +288,8 @@ pub struct StoreStats {
     pub to: i64,
     #[serde(flatten)]
     pub numbers: Numbers,
-    pub goals: Vec<Goal>,
+    /// by `group_of`, most time first
+    pub groups: Vec<Group>,
     /// (bucket start, you + agents seconds) for a sparkline
     pub buckets: Vec<(i64, i64)>,
     /// open items past their deadline or due date
@@ -300,11 +301,15 @@ pub struct StoreStats {
     pub streak: usize,
 }
 
-/// the nearest note tagged goal at or above `id`
-pub fn goal_of<'a>(store: &'a Store, id: &str) -> Option<&'a Item> {
-    std::iter::once(store.get_item(id)?)
-        .chain(store.ancestors(id))
-        .find(|i| i.status().is_none() && i.tags().iter().any(|t| t == "goal"))
+/// what `id` counts for: in `root` the child of it at or above `id` (its own
+/// time: `root`), in the whole store the top item, when it holds others
+pub fn group_of<'a>(store: &'a Store, id: &str, root: Option<&str>) -> Option<&'a Item> {
+    let mut up = std::iter::once(store.get_item(id)?).chain(store.ancestors(id));
+    match root {
+        Some(r) if r == id => up.next(),
+        Some(r) => up.find(|i| i.parent() == Some(r)),
+        None => up.last().filter(|i| !i.children().is_empty()),
+    }
 }
 
 /// the value of the first `merge_by` key the item has
@@ -398,11 +403,14 @@ fn numbers(store: &Store, ids: &[&str], you_log: &[(i64, i64)], log: &[Line], us
     n
 }
 
-/// the numbers of `store` for `period` up to `now`; `log` its session log
-/// lines, `user` whose time is "you"
-pub fn of_store(store: &Store, log: &[Line], user: &str, period: Period, now: i64) -> StoreStats {
+/// the numbers of `store` for `period` up to `now`, with `root` only of that
+/// item and what is in it; `log` its session log lines, `user` whose time is
+/// "you"
+pub fn of_store(store: &Store, log: &[Line], user: &str, period: Period, now: i64, root: Option<&str>) -> StoreStats {
     let (from, starts) = period.range(now);
-    let all: Vec<&str> = store.get().keys().map(String::as_str).collect();
+    let inside = |id: &str| root.is_none_or(|r| store.is_ancestor(r, id));
+    let all: Vec<&str> = store.get().keys().map(String::as_str).filter(|id| inside(id)).collect();
+    let log: Vec<Line> = log.iter().filter(|l| root.is_none() || l.item.as_deref().is_some_and(inside)).cloned().collect();
     let mine: Vec<(i64, i64, Option<String>)> =
         log.iter().filter(|l| l.who == user).map(|l| (l.start, l.end, l.item.clone())).collect();
     let spans = |pick: &dyn Fn(&Option<String>) -> bool| -> Vec<(i64, i64)> { mine.iter().filter(|(_, _, i)| pick(i)).map(|(s, e, _)| (*s, *e)).collect() };
@@ -410,22 +418,22 @@ pub fn of_store(store: &Store, log: &[Line], user: &str, period: Period, now: i6
     let theirs_of = |pick: &dyn Fn(&Option<String>) -> bool| -> Vec<Line> { theirs.iter().filter(|l| pick(&l.item)).cloned().collect() };
     let total = numbers(store, &all, &spans(&|_| true), &theirs, user, from, now);
 
-    // per goal: items under it, log lines of its items; the rest is ""
-    let goal_id = |id: &str| goal_of(store, id).map_or(String::new(), |g| g.id().clone());
-    let mut by_goal: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    // per group: its items and their log lines; the rest is ""
+    let group_id = |id: &str| group_of(store, id, root).map_or(String::new(), |g| g.id().clone());
+    let mut by_group: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for id in &all {
-        by_goal.entry(goal_id(id)).or_default().push(id);
+        by_group.entry(group_id(id)).or_default().push(id);
     }
-    let mut goals: Vec<Goal> = by_goal
+    let mut groups: Vec<Group> = by_group
         .iter()
         .map(|(g, ids)| {
-            let pick = |i: &Option<String>| i.as_deref().map_or(g.is_empty(), |i| goal_id(i) == *g);
+            let pick = |i: &Option<String>| i.as_deref().map_or(g.is_empty(), |i| group_id(i) == *g);
             let title = store.get_item(g).map_or("other".to_string(), |i| i.title());
-            Goal { id: g.clone(), title, numbers: numbers(store, ids, &spans(&pick), &theirs_of(&pick), user, from, now) }
+            Group { id: g.clone(), title, numbers: numbers(store, ids, &spans(&pick), &theirs_of(&pick), user, from, now) }
         })
         .filter(|g| g.numbers != Numbers::default())
         .collect();
-    goals.sort_by_key(|g| -(g.numbers.you + g.numbers.agents));
+    groups.sort_by_key(|g| -(g.numbers.you + g.numbers.agents));
 
     let mut ends: Vec<i64> = starts.iter().skip(1).copied().collect();
     ends.push(now);
@@ -439,15 +447,15 @@ pub fn of_store(store: &Store, log: &[Line], user: &str, period: Period, now: i6
         .collect();
 
     let today = crate::util::format_timestamp(now)[..10].to_string();
-    let items: Vec<&Item> = store.get().values().collect();
+    let items: Vec<&Item> = all.iter().filter_map(|id| store.get_item(id)).collect();
     let overdue = items
         .iter()
-        .filter(|i| i.is_open() && [i.deadline(), i.due()].into_iter().flatten().any(|d| d[..10.min(d.len())] < *today))
+        .filter(|i| i.is_open() && !i.is_back() && [i.deadline(), i.due()].into_iter().flatten().any(|d| d[..10.min(d.len())] < *today))
         .count();
     let review = items.iter().filter(|i| i.status() == Some(Status::Review)).count();
     let questions = items
         .iter()
-        .filter(|i| i.is_open() && users(i, user) && items.iter().any(|o| o.is_open() && o.blocked_by().contains(i.id())))
+        .filter(|i| i.is_open() && users(i, user) && store.get().values().any(|o| o.is_open() && o.blocked_by().contains(i.id())))
         .count();
 
     // streak: whole days back from today with time or a done item
@@ -467,7 +475,7 @@ pub fn of_store(store: &Store, log: &[Line], user: &str, period: Period, now: i6
         }
     }
 
-    StoreStats { period: period.name(), from, to: now, numbers: total, goals, buckets, overdue, review, questions, streak }
+    StoreStats { period: period.name(), from, to: now, numbers: total, groups, buckets, overdue, review, questions, streak }
 }
 
 /// a pause this long ends a work day
@@ -595,13 +603,11 @@ mod tests {
     }
 
     #[test]
-    fn time_tokens_and_done_per_goal_in_the_period() {
+    fn time_tokens_and_done_per_group_in_the_period() {
         let now = Local.with_ymd_and_hms(2026, 11, 15, 18, 0, 0).unwrap().timestamp();
         let h = 3600;
         let mut s = store();
-        let mut g = item("stats", None);
-        g.append_tags(vec!["goal".into()]);
-        s.add(g);
+        s.add(item("stats", None));
         // an agent's task: 2 h yesterday, 1 h today; 900 tokens
         let mut a = item("agent-task", Some("stats"));
         a.set_status(Status::Done);
@@ -610,7 +616,7 @@ mod tests {
         a.set_field("tokens_out", serde_yaml_ng::Value::Number(900.into())).unwrap();
         init(StatsConfig { sums: vec![Sum { name: "tokens".into(), of: "tokens_in + tokens_out".into() }], ..Default::default() });
         s.add(a);
-        // the user's own task without a goal: a running timer for 30 min
+        // the user's own task at the top level: a running timer for 30 min
         let mut u = item("mine", None);
         u.set_status(Status::Task);
         u.set_assignee(Some("jul".into()));
@@ -619,20 +625,33 @@ mod tests {
         // the user chatted 1 h about agent-task, overlapping its timer 30 min
         let mut l = Line::new(now - 3 * h - h / 2, now - 2 * h - h / 2, "jul", "chat");
         l.item = Some("agent-task".into());
-        let st = of_store(&s, &[l], "jul", Period::Day, now);
+        let st = of_store(&s, &[l.clone()], "jul", Period::Day, now, None);
         assert_eq!(st.numbers.agents, h);
         // chat 1 h + own timer: the timer ran until the real now, clipped at `now`
         assert_eq!(st.numbers.you, h + h / 2);
         assert_eq!(st.numbers.sum("tokens"), 300.0, "a third of the item's time is today");
-        let stats = st.goals.iter().find(|g| g.id == "stats").unwrap();
+        let stats = st.groups.iter().find(|g| g.id == "stats").unwrap();
         assert_eq!((stats.numbers.you, stats.numbers.agents), (h, h));
-        let other = st.goals.iter().find(|g| g.id.is_empty()).unwrap();
+        let other = st.groups.iter().find(|g| g.id.is_empty()).unwrap();
         assert_eq!(other.numbers.you, h / 2);
         assert_eq!(st.buckets.len(), 18, "hours of today up to 18:00");
         // the week holds yesterday too
-        let week = of_store(&s, &[], "jul", Period::Week, now);
+        let week = of_store(&s, &[], "jul", Period::Week, now, None);
         assert_eq!(week.numbers.agents, 3 * h);
         assert_eq!(week.numbers.sum("tokens"), 900.0);
+        // one item: only what is in it, by its children, deeper ones below them
+        let mut sub = item("sub", Some("agent-task"));
+        sub.add_time("jul/claude-code", vec![now - h, now - h / 2]);
+        s.add(sub);
+        let mut own = s.get_item("stats").unwrap().clone();
+        own.add_time("jul", vec![now - h / 4, now]);
+        s.edit(own);
+        let inner = of_store(&s, &[l.clone()], "jul", Period::Day, now, Some("stats"));
+        assert_eq!(inner.numbers.you, h + h / 4, "without the task at the top level");
+        let groups: Vec<(&str, i64, i64)> = inner.groups.iter().map(|g| (g.id.as_str(), g.numbers.you, g.numbers.agents)).collect();
+        assert_eq!(groups, [("agent-task", h, h + h / 2), ("stats", h / 4, 0)], "its own time under its own id");
+        let deep = of_store(&s, &[l], "jul", Period::Day, now, Some("agent-task"));
+        assert_eq!(deep.groups.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["agent-task", "sub"]);
     }
 
     #[test]

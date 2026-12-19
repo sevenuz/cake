@@ -317,7 +317,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
             commands::list(config, store, selector(s)?, options, ctx.policy)?
         }
         Some(Commands::Status {}) => commands::status(config, store)?,
-        Some(Commands::Stats { period, all }) => commands::stats(config, store, period, *all)?,
+        Some(Commands::Stats { parent, period, all }) => commands::stats(config, store, period, *all, parent.as_deref())?,
         Some(Commands::Show { target, diff: None }) => commands::show(config, store, target)?,
         Some(Commands::Show { target, diff: Some(since) }) => commands::show_diff(config, store, target, since)?,
         Some(Commands::Init { parent }) => commands::init(config, ctx.global, ctx.store_flag.then_some(root.as_path()), parent.as_deref(), store)?,

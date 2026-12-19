@@ -55,7 +55,7 @@ impl Gantt {
         let picked = self.scope.picked(srcs.len());
         if self.view == GanttView::Targets {
             self.plans = picked.iter().flat_map(|n| srcs[*n].blocks.iter().cloned()).collect();
-            self.plans.sort_by_key(|b| (b.target.date().div_euclid(86400), !b.target.goal, b.target.date(), b.target.id.clone()));
+            self.plans.sort_by_key(|b| (b.target.date(), b.target.id.clone()));
             return;
         }
         // the tab's store or all, from the first hour with work

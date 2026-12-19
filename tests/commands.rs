@@ -1309,11 +1309,11 @@ fn stats_sum_configured_formulas() {
     env.cake_ok(&d, &["add", "t", "--todo", "-m", "# task"]);
     env.cake_ok(&d, &["edit", "t", "--set", "tokens_in=11", "--set", "tokens_out=9"]);
     env.cake_ok(&d, &["done", "t"]);
-    let v = json_value(&env, &d, &["stats", "-p", "week"]);
+    let v = json_value(&env, &d, &["stats", "--period", "week"]);
     let s = &v["stores"][0]["stats"];
     assert_eq!(s["sums"]["tokens"], 20.0);
     assert_eq!(s["sums"]["double"], 40.0);
-    let table = env.cake_ok(&d, &["stats", "-p", "week"]);
+    let table = env.cake_ok(&d, &["stats", "--period", "week"]);
     assert!(table.contains("tokens") && table.contains("double"), "{}", table);
 }
 
@@ -1331,18 +1331,27 @@ fn status_shows_the_week_and_the_streak() {
 }
 
 #[test]
-fn stats_count_done_items_per_goal_and_period() {
+fn stats_count_done_items_per_item_and_period() {
     let env = Env::new();
     let d = env.plain_store();
-    env.cake_ok(&d, &["add", "g", "--note", "-t", "goal", "-m", "# goal"]);
-    env.cake_ok(&d, &["add", "t", "--todo", "-p", "g", "-m", "# task"]);
+    env.cake_ok(&d, &["add", "g", "--note", "-m", "# area"]);
+    env.cake_ok(&d, &["add", "sub", "--task", "-p", "g", "-m", "# subgoal"]);
+    env.cake_ok(&d, &["add", "t", "--todo", "-p", "sub", "-m", "# task"]);
+    env.cake_ok(&d, &["add", "top", "--task", "-m", "# alone"]);
+    env.cake_ok(&d, &["done", "top"]);
     env.cake_ok(&d, &["done", "t"]);
-    let v = json_value(&env, &d, &["stats", "-p", "week"]);
+    let v = json_value(&env, &d, &["stats", "--period", "week"]);
     let s = &v["stores"][0]["stats"];
     assert_eq!(v["period"], "week");
-    assert_eq!(s["done"], 1);
-    assert_eq!(s["goals"][0]["id"], "g");
-    assert!(env.cake_err(&d, &["stats", "-p", "decade"]).contains("no period"));
+    assert_eq!(s["done"], 2);
+    let mut ids: Vec<&str> = s["groups"].as_array().unwrap().iter().map(|g| g["id"].as_str().unwrap()).collect();
+    ids.sort();
+    assert_eq!(ids, ["", "g"], "a top item without others counts as other");
+    let v = json_value(&env, &d, &["stats", "-p", "g"]);
+    let s = &v["stores"][0]["stats"];
+    assert_eq!((s["done"].as_i64(), s["groups"][0]["id"].as_str()), (Some(1), Some("sub")), "subgoals stay visible");
+    assert!(env.cake_err(&d, &["stats", "-p", "week"]).contains("--period week"));
+    assert!(env.cake_err(&d, &["stats", "--period", "decade"]).contains("no period"));
     assert!(env.cake_ok(&d, &["stats"]).contains("streak 1 d"));
 }
 

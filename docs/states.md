@@ -82,7 +82,7 @@ cake give parser anna               # anna's from now on, also for checking
 - `assignee` (`--assignee WHO`) does the work.
 - `owner` (`--owner WHO`) checks it in `review` and closes it.
 - The owner also decides whose agents may take an `ai` task: only theirs. A task without owner (`--owner -`) is open to everyone's.
-- New tasks take over the owner of their parent, so a goal you own stays with you and your agents.
+- New tasks take over the owner of their parent, so what is in an item you own stays with you and your agents.
 - `WHO` is `me` (you), `ai` (any agent), a person or an agent name, or `-` for nobody.
 
 ## Ready
@@ -129,7 +129,7 @@ time:
     - 2026-12-18T10:05:00+01:00/2026-12-18T10:40:00+01:00
 ```
 
-`cake stats` and the dashboard count your time, your agents' time and, where other people work in the store, theirs under `others`.
+`cake stats` and the dashboard count your time, your agents' time and, where other people work in the store, theirs under `others`. The time is listed per top item of the tree; `cake stats -p <id>` lists it per item in `<id>`, at any depth. In the dashboard's pie, Enter opens an item the same way and Backspace goes back.
 
 ## Order
 
@@ -144,7 +144,7 @@ The priority is a number, and a higher number comes first: `--prio 3` comes befo
 
 ## Plan dates
 
-The targets view of the dashboard's gantt plans all open tasks from now on and compares the end with the deadline or due date.
+The targets view of the dashboard's gantt plans all open tasks from now on and compares the end with the deadline or due date. Notes are not in it: their due date only brings them back to the inbox.
 
 A task is done by its assignee, without one by its owner, else by you. Each person does one task at a time, as long as its estimate. What someone else than the owner did then waits for the owner, who reviews one at a time, as long as their reviews usually take.
 

@@ -103,8 +103,9 @@ No depth limit; nest by meaning.
 - A child belongs to exactly one parent and is part of it: the parent is
   finished only when the child is. What touches several parents gets a
   `[[id]]` link or `--blocked-by`, not a place in the tree.
-- Goals are notes tagged `goal` and may nest (`phd` › `gekkofs` ›
-  `gekkofs-paper`); rules apply down the tree.
+- A goal is an item others are in, at any depth (`phd` › `gekkofs` ›
+  `gekkofs-paper`): a task when it can be finished (with its date), else a
+  note. A tag `goal` is only a label. Rules apply down the tree.
 - Tasks split as deep as needed; a task with tasks in it is a plan: work
   those first, then finish the plan itself.
 - Docs go under their plan. A big design: the `doc` note holds a short
@@ -185,8 +186,8 @@ Per store (`cake --store <path> … --json`), when asked to triage or work:
    <you>`).
 4. Garden (triage and agent runs): keep the tree filed and lean, per goal,
    deepest goals first (in a scoped dir only that goal's subtree).
-   - top-level items that are not goal notes: move under the matching
-     goal; direct children of a goal that are not goals, plans, docs or
+   - top-level items with nothing in them: move under the matching
+     goal (rules stay); direct children of a goal that are not goals, plans, docs or
      handoffs: move into the best fitting subgoal or plan. `cake edit <id>
      --parent <x>`, only the parent changes, never the user's text; every
      move in the summary; nothing fits → it stays, name it;
@@ -274,6 +275,7 @@ cake ls --json [selectors]              # tree: matches with children; -l adds b
 cake ready --json                       # = ls --ready: ready tasks (agents: yours and ai)
 cake show <id> --json                   # one item with body
 cake show <id> --diff [WHO|DATE] --json # + "diff": git diff since WHO's last change (default: you) or DATE
+cake stats [-p <id>] [--period week] --json  # time and done items per top item, or per item in <id>
 cake rules [<id>] --json                # alias: rules that apply to it; no id: to this dir
 cake add [ID] --json [--task|--note] [-p ID] [--assignee WHO] [-t TAGS] [--blocked-by IDS] [--prio N] [--due D] [--deadline D] [--est 2h] -m TEXT
 cake set <status> <ids> [-m TEXT] [--commit H1,H2] --json   # inbox note task review done; -m appends

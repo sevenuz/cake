@@ -1,4 +1,4 @@
-//! the pie: time, a sum or done items per store, or per goal of a store
+//! the pie: time, a sum or done items per store, or per item of a store, deeper with <cr>
 
 use super::*;
 
@@ -59,7 +59,7 @@ pub(super) fn paint_pie(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: 
     let total: f64 = slices.iter().map(|(_, v)| v).sum();
     let what = match o.zoom {
         None => "stores".to_string(),
-        Some(n) => format!("goals in {}", srcs[n].name),
+        Some(n) => std::iter::once(&srcs[n].name).chain(&o.open).cloned().collect::<Vec<_>>().join(" › "),
     };
     let block = boxed(format!(" {} · {} · {} ", o.scope.period.name(), o.measure.name(), what));
     let inner = block.inner(area);
@@ -117,7 +117,7 @@ pub(super) fn paint_pie(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: 
             ])
         })
         .collect();
-    let n = o.zoom.map_or_else(|| stats::sum(&o.stats), |z| o.stats[z].numbers.clone());
+    let n = o.shown().map_or_else(|| stats::sum(&o.stats), |s| s.numbers.clone());
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(format!("you {} · agents {}", hm(n.you), hm(n.agents)), dim())));
     for s in &stats::conf().sums {
@@ -130,8 +130,12 @@ pub(super) fn paint_pie(f: &mut ratatui::Frame, area: Rect, srcs: &[Loaded], o: 
 pub(super) struct Pie {
     pub(super) scope: Scope,
     pub(super) measure: Measure,
-    /// the store whose goals are shown, None: stores
+    /// the store whose items are shown, None: stores
     pub(super) zoom: Option<usize>,
+    /// the items opened in it, the last one is shown
+    pub(super) open: Vec<String>,
+    /// the numbers of the last opened item
+    inner: Option<stats::StoreStats>,
     /// the selected slice
     pub(super) sel: usize,
     /// per store, for the period
@@ -139,9 +143,9 @@ pub(super) struct Pie {
 }
 
 impl Pie {
-    /// on a store's tab its goals, on the all tab the stores
+    /// on a store's tab its items, on the all tab the stores
     pub(super) fn new(scope: Scope, sel: usize) -> Pie {
-        Pie { scope, measure: Measure::Time, zoom: scope.only, sel, stats: vec![] }
+        Pie { scope, measure: Measure::Time, zoom: scope.only, open: vec![], inner: None, sel, stats: vec![] }
     }
 
     pub(super) fn refresh(&mut self, srcs: &[Loaded]) {
@@ -152,20 +156,41 @@ impl Pie {
 
     pub(super) fn refresh_with(&mut self, srcs: &[Loaded], logs: &[Vec<LogLine>], now: i64) {
         self.stats = self.scope.stats(srcs, logs, now);
+        self.inner = self.zoom.zip(self.open.last()).map(|(n, id)| {
+            let log = &within(logs, self.scope.stats_from(now), now)[n];
+            stats::of_store(&srcs[n].store, log, &srcs[n].user, self.scope.period, now, Some(id))
+        });
+    }
+
+    /// the numbers of the opened item or store, None: all stores
+    fn shown(&self) -> Option<&stats::StoreStats> {
+        self.inner.as_ref().or_else(|| self.zoom.map(|n| &self.stats[n]))
+    }
+
+    /// one level up; false at the top
+    pub(super) fn back(&mut self, srcs: &[Loaded]) -> bool {
+        if self.open.pop().is_some() {
+            self.refresh(srcs);
+        } else if self.scope.only.is_none() && self.zoom.is_some() {
+            self.zoom = None;
+        } else {
+            return false;
+        }
+        true
     }
 
     /// (name, value) of the slices, largest first
     pub(super) fn slices(&self, srcs: &[Loaded]) -> Vec<(String, f64)> {
-        let mut v: Vec<(String, f64)> = match self.zoom {
+        let mut v: Vec<(String, f64)> = match self.shown() {
             None => srcs.iter().zip(&self.stats).map(|(s, st)| (s.name.clone(), self.measure.of(&st.numbers))).collect(),
-            Some(n) => self.stats[n].goals.iter().map(|g| (if g.id.is_empty() { "other".into() } else { g.id.clone() }, self.measure.of(&g.numbers))).collect(),
+            Some(s) => s.groups.iter().map(|g| (if g.id.is_empty() { "other".into() } else { g.id.clone() }, self.measure.of(&g.numbers))).collect(),
         };
         v.retain(|(_, x)| *x > 0.0);
         v.sort_by(|a, b| b.1.total_cmp(&a.1));
         v
     }
 
-    /// v the next measure, j a slice down, <cr> a store's goals
+    /// v the next measure, j a slice down, <cr> into a store or an item with others in it
     pub(super) fn key(&mut self, code: KeyCode, srcs: &[Loaded]) {
         match code {
             KeyCode::Char('v') => self.measure = self.measure.next(),
@@ -174,6 +199,17 @@ impl Pie {
                 let name = self.slices(srcs).get(self.sel).map(|(n, _)| n.clone());
                 self.zoom = name.and_then(|n| srcs.iter().position(|s| s.name == n));
                 self.sel = 0;
+            }
+            KeyCode::Enter => {
+                let name = self.slices(srcs).get(self.sel).map(|(n, _)| n.clone());
+                let store = self.zoom.map(|n| &srcs[n].store);
+                // an item's own time is shown under its own id: no way deeper
+                let deeper = |id: &String| self.open.last() != Some(id) && store.and_then(|s| s.get_item(id)).is_some_and(|i| !i.children().is_empty());
+                if let Some(id) = name.filter(deeper) {
+                    self.open.push(id);
+                    self.sel = 0;
+                    self.refresh(srcs);
+                }
             }
             _ => (),
         }

@@ -157,8 +157,8 @@ fn merged(spans: &[(i64, i64)]) -> Vec<(i64, i64)> {
     out
 }
 
-fn goal_name(store: &Store, id: &str) -> String {
-    stats::goal_of(store, id).map_or("other".to_string(), |g| g.id().clone())
+fn group_name(store: &Store, id: &str) -> String {
+    stats::group_of(store, id, None).map_or("other".to_string(), |g| g.id().clone())
 }
 
 pub fn flow(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>> {
@@ -170,7 +170,7 @@ pub fn flow(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>>
     for s in srcs {
         let items: Vec<&Item> = s.store.get().values().collect();
         for i in &items {
-            let g = goal_name(s.store, i.id());
+            let g = group_name(s.store, i.id());
             if i.status().is_none() && s.store.is_archived(i.id()) {
                 continue;
             }
@@ -216,7 +216,7 @@ pub fn flow(srcs: &[Src], from: i64, to: i64, look: &Look) -> Vec<Line<'static>>
         out.push(kv(look, "longest wait", days(answers.iter().copied().max().unwrap_or(0))));
     }
     out.push(Line::default());
-    out.push(head("per goal now:   inbox  open  done  dropped  notes"));
+    out.push(head("top items now:  inbox  open  done  dropped  notes"));
     for (g, f) in &funnel {
         out.push(Line::from(vec![Span::styled(format!("  {:<14}", g), look.dim), Span::raw(format!("{:>6} {:>5} {:>5} {:>8} {:>6}", f[0], f[1], f[2], f[3], f[4]))]));
     }

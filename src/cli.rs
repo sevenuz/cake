@@ -388,10 +388,13 @@ pub enum Commands {
     /// one line for prompts and tmux: your timers, others' timers, ready, today
     Status {},
     /// time (you, agents), the configured sums (config stats) and done items for a period,
-    /// per store and goal
+    /// per store and top item, with -p per item in ID
     Stats {
+        /// only ID and what is in it
+        #[arg(short, long, value_name = "ID", conflicts_with = "all")]
+        parent: Option<String>,
         /// day, 7d (rolling), week, month or year
-        #[arg(short, long, default_value = "day")]
+        #[arg(long, default_value = "day")]
         period: String,
         /// every store from stores.json, not only this one
         #[arg(short, long)]
@@ -548,6 +551,15 @@ impl Commands {
                 one(target)?
             }
             Commands::Rename { id, .. } => one(id)?,
+            Commands::Stats { parent: Some(p), .. } => {
+                one(p)?;
+                if store.get_item(p).is_none() && !store.is_archived(p) {
+                    return Err(match crate::stats::Period::parse(p) {
+                        Some(_) => error::invalid(format!("{} is no item id. For the period: --period {}", p, p)),
+                        None => error::not_found(p),
+                    });
+                }
+            }
             Commands::Mv { id, parent, .. } => {
                 one(id)?;
                 if let Some(p) = parent.as_mut().filter(|p| *p != "-") {

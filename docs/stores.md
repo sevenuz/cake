@@ -29,17 +29,17 @@ cake init
 cake sync --publish
 ```
 
-Give each project a goal. Goals are notes tagged `goal` and can nest.
+Give each project a note that holds its items. Notes can nest.
 
 ```sh
-cake add work --note -t goal -m "# Work"
-cake add billing --note -t goal -p work -m "# Billing service"
-cake add reports --note -t goal -p work -m "# Quarterly reports"
+cake add work --note -m "# Work"
+cake add billing --note -p work -m "# Billing service"
+cake add reports --note -p work -m "# Quarterly reports"
 ```
 
-## Linking a repo to a goal
+## Linking a repo to an item
 
-In each repo you work in, link it to the store and name its goal.
+In each repo you work in, link it to the store and name the item its work belongs under.
 
 ```sh
 cd ~/git/billing
@@ -50,9 +50,9 @@ From then on, in that repo and every directory below it:
 
 - `cake add` without `-p` puts the item under `billing`. `-p -` puts it at the top level, `-p <id>` under another item.
 - `cake ls`, `cake ready` and the form show only the `billing` subtree. `cake ls --wide` shows the whole store.
-- `-g` and `--store` ignore the goal.
+- `-g` and `--store` ignore the link's item.
 
-Run the same command with another `--parent` to change the goal. Leave out `--parent` to link without a goal. In `~/git/work` itself you always see the whole store.
+Run the same command with another `--parent` to change the item. Leave out `--parent` to link to the whole store. In `~/git/work` itself you always see the whole store.
 
 The link lives in `~/.config/cake/stores.json`:
 
@@ -68,7 +68,7 @@ The link lives in `~/.config/cake/stores.json`:
 }
 ```
 
-The deepest linked directory wins. A `.cake` in the directory tree always wins over a link. If the goal is renamed with `cake rename`, the link follows. If it is removed, items land at the top level with a warning.
+The deepest linked directory wins. A `.cake` in the directory tree always wins over a link. If the item is renamed with `cake rename`, the link follows. If it is removed, items land at the top level with a warning.
 
 `cake --store <dir> init` never creates a store. If `<dir>` has none, it fails and tells you to run `cake init` there first.
 
