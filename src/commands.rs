@@ -369,6 +369,10 @@ pub fn start(config: &Config, store: &mut Store, selector: Selector) -> Result<R
         if !others.is_empty() {
             say!("{} runs also for {}.", id, others);
         }
+        let waits = store.open_blockers(id);
+        if !waits.is_empty() {
+            say!("{} waits for {}.", id, waits.join(", "));
+        }
     }
     say!("{} started.", ids.len());
     Ok(Report::Items(ids))
@@ -552,9 +556,41 @@ pub fn set_status(
     Ok(Report::Items(ids))
 }
 
+/// a note has nothing to finish
+fn check_no_notes(store: &Store, ids: &[String]) -> Result<(), Box<dyn Error>> {
+    match ids.iter().find(|id| store.get_item(id).is_some_and(|i| i.status().is_none())) {
+        Some(id) => Err(error::invalid(format!("{} is a note and cannot be done. Make it a task (cake task {}) or drop it (cake drop {}).", id, id, id))),
+        None => Ok(()),
+    }
+}
+
+/// closes the user's items and those without an owner; someone else's go to
+/// their owner for review
+pub fn done(config: &Config, store: &mut Store, selector: Selector, note: Option<String>, commits: &[String]) -> Result<Report, Box<dyn Error>> {
+    let ids = select(store, &selector)?;
+    check_no_notes(store, &ids)?;
+    let user = config.user(store.root());
+    // what the owner closed stays closed
+    let (own, others): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| store.get_item(id).is_some_and(|i| i.is_open_to(&user) || i.status() == Some(Status::Done)));
+    let of = |ids: Vec<String>| Selector { ids, ..Default::default() };
+    // others first: one may be in an own one, which then stays open
+    if !others.is_empty() {
+        set_status(store, of(others.clone()), Status::Review, note.clone(), commits)?;
+        for id in &others {
+            let owner = store.get_item(id).and_then(|i| i.owner().cloned()).unwrap_or_default();
+            say!("{} waits for a review by {}: only the owner closes a task.", id, owner);
+        }
+    }
+    if !own.is_empty() {
+        set_status(store, of(own), Status::Done, note, commits)?;
+    }
+    Ok(Report::Items(ids))
+}
+
 /// finished work: to its owner for review, done when the owner did it alone
 pub fn review(config: &Config, store: &mut Store, selector: Selector, note: Option<String>, commits: &[String]) -> Result<Report, Box<dyn Error>> {
     let ids = select(store, &selector)?;
+    check_no_notes(store, &ids)?;
     let user = config.user(store.root());
     let (own, others): (Vec<String>, Vec<String>) = ids.iter().cloned().partition(|id| {
         config.agent().is_none() && store.get_item(id).is_some_and(|i| i.is_open_to(&user)) && store.finished(id) == Status::Done

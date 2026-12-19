@@ -7,8 +7,8 @@ Every item is in one of five states:
 | `inbox` | new, not sorted yet | `cake add` |
 | note (no status) | knowledge, an idea, a goal, a rule; nothing to do | `cake add --note`, `cake note <id>` |
 | `task` | to do or in progress | `cake add --task`, `cake task <id>`, `cake start <id>` |
-| `review` | finished by someone other than the owner, who checks it | `cake review <id>` |
-| `done` | finished and accepted | `cake done <id>` |
+| `review` | finished by someone other than the owner, who checks it | `cake review <id>`, or `cake done <id>` by someone else |
+| `done` | finished and accepted | `cake done <id>` by the owner |
 
 ```
  cake add ──► inbox ──► note
@@ -22,7 +22,9 @@ Every item is in one of five states:
 
 There is no state for work in progress. It follows from the timer: a task is **running** while one runs, and **paused** when time was tracked but no timer runs (`cake ls --started`, `cake ls --paused`). What won't be done is [dropped](#dropping) into the archive.
 
-`cake set <state> <ids>` sets any state directly. With `-m TEXT`, `set`, `done` and `review` add a line to the item's `## Log`.
+Only the owner closes a task: `cake done` by anyone else sends it to the owner's review. An agent closes for its person, and a task nobody owns can be closed by everyone. If the owner is away, take the task over first: `cake give <id> me`. A note cannot be done: make it a task or drop it.
+
+`cake set <state> <ids>` does the same as the command named after the state. With `-m TEXT`, `set`, `done` and `review` add a line to the item's `## Log`.
 
 ## The usual ways through
 
@@ -95,7 +97,7 @@ A task is **ready** when:
 - **an agent** sees tasks assigned to it or to `ai` that its person owns or nobody owns.
 - while someone else's timer runs on a task, it is not listed.
 
-`cake start` makes a task without owner yours, and one without assignee too. A paused task therefore stays with you, and your agents can continue it. `cake give <id> anna` hands it over: anna becomes assignee and owner, your timer stops. With `cake edit <id> --assignee anna`, anna does it and you still check it. To give it back to everyone: `--owner -`. If two people start the same open task before a sync, `cake sync` reports it.
+`cake start` makes a task without owner yours, and one without assignee too. A paused task therefore stays with you, and your agents can continue it. `cake give <id> anna` hands it over: anna becomes assignee and owner, your timer stops. With `cake edit <id> --assignee anna`, anna does it and you still check it. To give it back to everyone: `--owner -`. Starting a task that is blocked works, and cake names what it waits for. If two people start the same open task before a sync, `cake sync` reports it.
 
 While `max_review` items you own or nobody owns wait in `review`, `cake ready` gives your agents nothing and `cake start` refuses. The limit is off by default (`-1`); set it in your own config for all stores or in the store's config, which wins.
 

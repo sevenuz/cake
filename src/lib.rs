@@ -308,6 +308,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
                 Some(Status::Review) => {
                     commands::review(config, store, selector, message, &commits)?
                 }
+                Some(Status::Done) => commands::done(config, store, selector, message, &commits)?,
                 Some(st) => commands::set_status(store, selector, st, message, &commits)?,
             }
         }

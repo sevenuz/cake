@@ -203,12 +203,13 @@ impl Store {
 
     /// open item with at least one open blocker
     pub fn is_blocked(&self, id: &str) -> bool {
-        self.items.get(id).is_some_and(|i| {
-            i.is_open()
-                && i.blocked_by()
-                    .iter()
-                    .any(|b| self.items.get(b).is_some_and(|b| b.is_open()))
-        })
+        self.items.get(id).is_some_and(|i| i.is_open()) && !self.open_blockers(id).is_empty()
+    }
+
+    /// what `id` still waits for (its open `blocked_by` items)
+    pub fn open_blockers(&self, id: &str) -> Vec<String> {
+        let open = |b: &&String| self.items.get(*b).is_some_and(|b| b.is_open());
+        self.items.get(id).map_or(vec![], |i| i.blocked_by().iter().filter(open).cloned().collect())
     }
 
     /// the open tasks in `id`, at any depth, also inside notes; notes and

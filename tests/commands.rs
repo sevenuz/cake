@@ -722,6 +722,70 @@ fn only_the_work_of_others_needs_a_review() {
 }
 
 #[test]
+fn only_the_owner_closes_a_task_and_notes_cannot_be_done() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let (jul, anna) = ([("CAKE_AUTHOR", "jul")], [("CAKE_AUTHOR", "anna")]);
+    let ai = [("CAKE_AUTHOR", "jul"), ("AI_AGENT", "claude-code")];
+    let run = |e: &[(&str, &str)], args: &[&str]| {
+        let out = env.cake_env(&d, args, e);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out)))
+    };
+    let status = |id: &str, s: &str| assert!(read_item(&d, id).contains(&format!("status: {}\n", s)), "{}", read_item(&d, id));
+    for id in ["a", "b", "plan"] {
+        run(&jul, &["add", id, "--task", "-m", "# x"]);
+    }
+    run(&jul, &["add", "step", "--task", "-p", "plan", "-m", "# x"]);
+    run(&jul, &["add", "free", "--task", "-m", "# x"]);
+    run(&jul, &["edit", "free", "--owner", "-"]);
+
+    let (ok, out) = run(&anna, &["done", "a", "-m", "all in"]);
+    assert!(ok && out.contains("a waits for a review by jul: only the owner closes a task."), "{}", out);
+    status("a", "review");
+    assert!(read_item(&d, "a").contains("all in"));
+    assert!(run(&anna, &["done", "a"]).0, "again: still in review");
+    status("a", "review");
+    assert!(run(&ai, &["done", "a"]).0, "an agent closes for its person");
+    status("a", "done");
+    assert!(run(&anna, &["done", "a"]).0);
+    status("a", "done");
+    assert!(run(&anna, &["done", "free"]).0, "nobody owns it");
+    status("free", "done");
+
+    // the owner is away: take it over
+    run(&anna, &["give", "b", "anna"]);
+    run(&anna, &["done", "b"]);
+    status("b", "done");
+
+    // a plan given to anna with a step of jul's stays open
+    run(&jul, &["edit", "plan", "--owner", "anna"]);
+    let (ok, out) = run(&anna, &["done", "plan", "step"]);
+    assert!(!ok && out.contains("plan cannot be closed, tasks in it are open: step"), "{}", out);
+    status("plan", "task");
+    status("step", "task");
+
+    run(&jul, &["add", "idea", "--note", "-m", "# idea"]);
+    for cmd in ["done", "review"] {
+        let (ok, out) = run(&jul, &[cmd, "idea"]);
+        assert!(!ok && out.contains("idea is a note and cannot be done. Make it a task (cake task idea) or drop it (cake drop idea)."), "{}", out);
+    }
+    assert!(!read_item(&d, "idea").contains("status:"));
+}
+
+#[test]
+fn start_names_what_a_task_waits_for() {
+    let env = Env::new();
+    let d = env.plain_store();
+    env.cake_ok(&d, &["add", "q", "--task", "-m", "# q"]);
+    env.cake_ok(&d, &["add", "x", "--task", "--blocked-by", "q", "-m", "# x"]);
+    let out = env.cake_ok(&d, &["start", "x"]);
+    assert!(out.contains("x waits for q.") && out.contains("1 started."), "{}", out);
+    env.cake_ok(&d, &["done", "q"]);
+    env.cake_ok(&d, &["stop", "x"]);
+    assert!(!env.cake_ok(&d, &["start", "x"]).contains("waits for"));
+}
+
+#[test]
 fn a_task_stays_open_while_a_task_in_it_is_open() {
     let env = Env::new();
     let d = env.plain_store();

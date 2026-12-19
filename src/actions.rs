@@ -89,11 +89,20 @@ fn set(config: &Config, store: &mut Store, id: &str, status: &str, note: Option<
         Some(Status::Dropped) => {
             commands::archive_items(store, one(id), note, &[], false)?;
         }
+        Some(Status::Done) => {
+            commands::done(config, store, one(id), note, &[])?;
+        }
         Some(st) => {
             commands::set_status(store, one(id), st, note, &[])?;
         }
     }
     Ok(())
+}
+
+/// for the form: a closed item that went to its owner instead
+fn with_owner(store: &Store, id: &str) -> Option<String> {
+    let item = store.get_item(id).filter(|i| i.status() == Some(Status::Review))?;
+    Some(format!("to {} for review", item.owner()?))
 }
 
 fn edit(config: &Config, store: &mut Store, id: &str, options: EditOptions) -> Result<(), Box<dyn Error>> {
@@ -161,7 +170,7 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
         }
         Change::Status(s) => {
             set(config, store, id, s, None)?;
-            String::new()
+            with_owner(store, id).filter(|_| *s == "done").unwrap_or_default()
         }
         Change::Who(w) => {
             to_task(store)?;
@@ -231,10 +240,15 @@ pub fn apply(config: &Config, root: &Path, id: &str, change: &Change, sort_who: 
         }
         Change::Answer(text) => {
             set(config, store, id, "done", Some(format!("answer: {}", text)))?;
-            text.clone()
+            with_owner(store, id).map_or(text.clone(), |w| format!("{} · {}", text, w))
         }
         Change::Undo(b) => {
-            set(config, store, id, &b.status, None)?;
+            // exactly as it was, also someone else's that was done
+            if b.status == "done" {
+                commands::set_status(store, one(id), Status::Done, None, &[])?;
+            } else {
+                set(config, store, id, &b.status, None)?;
+            }
             let back = EditOptions { assignee: Some(opt(&b.who)), priority: Some(b.prio.unwrap_or(0)), due: Some(opt(&b.due)), deadline: Some(opt(&b.deadline)), ..Default::default() };
             edit(config, store, id, back)?;
             let tags: Vec<String> = b.tags.iter().cloned().chain(now_tags.iter().filter(|t| !b.tags.contains(t)).map(|t| format!("~{}", t))).collect();

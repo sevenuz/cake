@@ -133,7 +133,7 @@ No depth limit; nest by meaning.
 | (none) | a note: knowledge, idea, goal, rule; nothing to do |
 | `task` | to do or in progress; `assignee` does it, `owner` reviews it |
 | `review` | finished; the owner checks it |
-| `done` | closed |
+| `done` | closed, only by its owner (you act for your user) |
 
 - **Running and paused** follow from the timer: `cake ls --started`, `cake ls
   --paused` (begun, no timer). Finish your paused tasks before new ones.
@@ -141,7 +141,9 @@ No depth limit; nest by meaning.
   "why"`, everything below goes along; `cake archive --back <id>` restores).
   Commits of dropped items stay unless the user asks for a revert.
 - **Review is for others' work:** your `cake review` always goes to the
-  owner; what the owner did alone is done right away.
+  owner; what the owner did alone is done right away. `cake done` on someone
+  else's task sends it to their review; on a note it fails. Never `cake done`
+  your own work without the user's ok.
 
 - **Ready** = task without open blockers and without an open task in it, at
   any depth, also inside notes; notes and inbox items don't count. While one

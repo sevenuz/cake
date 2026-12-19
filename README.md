@@ -38,8 +38,7 @@ git sync per store (in a project or personal).
    └─ ○ write the introduction
 ```
 
-cake does not enforce all of this yet: rule 4 still lets you close too much,
-and rule 6 is missing.
+cake does not enforce all of this yet: rule 6 is missing.
 
 How items move between states: [docs/states.md](docs/states.md). Where
 stores live and how repos share one: [docs/stores.md](docs/stores.md).
