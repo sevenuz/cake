@@ -13,6 +13,10 @@ prio: 8
 time:
   sevenuz/claude-code:
     - 2026-12-19T01:17:57+01:00/2026-12-19T01:21:40+01:00
+tokens_in: 20
+tokens_out: 23717
+tokens_cache_read: 2727328
+tokens_cache_write: 90216
 ---
 # Notes with a due date come back to the inbox
 
