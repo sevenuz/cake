@@ -1,17 +1,18 @@
 ---
 id: edit-fields
-status: task
+status: review
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-21T00:33:22+01:00
 by: claude-code
+commits: [b9c612c]
 sessions: [0bc469b9-160a-4067-8c10-5d27dd2f6b69]
 assignee: claude-code
 owner: sevenuz
 estimate: 4h
 time:
   sevenuz/claude-code:
-    - 2026-12-21T00:41:39+01:00/
+    - 2026-12-21T00:41:39+01:00/2026-12-21T00:46:36+01:00
 ---
 # Editor: every header field through the command checks
 
@@ -34,3 +35,6 @@ Broken today:
 Change: compare the edited header with the old one and apply each changed field through the code the command flags use: status through set/done/review/drop, owner and assignee through name resolution and the owner rule ([[rule-owner-gaps]]), parent through move (cycle check), blocked_by through block/unblock, due and deadline through the date parser. `closed` is not edited: done and drop set it. `time`: your own lists and your agents' can be corrected, a running interval cannot be added. Body, title, tags and free fields are taken as they are; typed free fields are checked against the store's field types. Any error: nothing is written, the message names the field, the edited text stays in the temp file as today.
 
 Done when: a test per field in tests/commands.rs: each change from the list above either works like the command or is refused naming the field.
+
+## Log
+- 2026-12-21 changed: the editor applies each changed field through the code of its command (status, assignee, owner, due, deadline, parent, blocked_by, typed free fields); closed is refused, only your own and your agents' time can be corrected, no timer can be written; 6 unit tests in commands.rs; try: cake edit other, write status: done on a task with an open task in it, or parent: <one of its children>
