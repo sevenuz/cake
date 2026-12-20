@@ -9,7 +9,8 @@ closed: 2026-11-15T23:32:45+01:00
 assignee: claude-code
 owner: sevenuz
 time:
-  - 2026-11-15T23:19:47+01:00/2026-11-15T23:19:47+01:00
+  sevenuz/claude-code:
+    - 2026-11-15T23:19:47+01:00/2026-11-15T23:19:47+01:00
 ---
 # Tree: set tags in the form
 

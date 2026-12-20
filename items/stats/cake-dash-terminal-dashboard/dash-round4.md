@@ -10,7 +10,8 @@ closed: 2026-11-16T17:04:07+01:00
 assignee: claude-code
 owner: sevenuz
 time:
-  - 2026-11-16T01:25:12+01:00/2026-11-16T01:25:13+01:00
+  sevenuz/claude-code:
+    - 2026-11-16T01:25:12+01:00/2026-11-16T01:25:13+01:00
 ---
 # Dashboard and form: feedback round 4
 

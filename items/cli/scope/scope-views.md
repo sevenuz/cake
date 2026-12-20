@@ -12,7 +12,8 @@ assignee: sevenuz
 owner: sevenuz
 estimate: 2h
 time:
-  - 2026-11-18T17:15:22+01:00/2026-11-18T17:20:42+01:00
+  sevenuz:
+    - 2026-11-18T17:15:22+01:00/2026-11-18T17:20:42+01:00
 tokens_in: 60
 tokens_out: 16414
 tokens_cache_read: 6423992

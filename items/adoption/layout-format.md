@@ -1,17 +1,19 @@
 ---
 id: layout-format
-status: review
+status: done
 parent: "[[adoption]]"
 created: 2026-12-17T17:24:13+01:00
 by: claude-code
 commits: [92e7c81]
 sessions: [e2f8bc0a-3c6e-47ff-95ab-8aa0a4f5ecbb]
+closed: 2026-12-19T00:32:19+01:00
 assignee: ai
 owner: sevenuz
 prio: 3
 estimate: 1h
 time:
-  - 2026-12-17T17:43:38+01:00/2026-12-17T17:46:39+01:00
+  sevenuz/claude-code:
+    - 2026-12-17T17:43:38+01:00/2026-12-17T17:46:39+01:00
 tokens_in: 38
 tokens_out: 8775
 tokens_cache_read: 1713938

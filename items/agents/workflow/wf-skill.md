@@ -11,7 +11,8 @@ assignee: claude-code
 owner: sevenuz
 estimate: 1h30m
 time:
-  - 2026-11-18T16:52:48+01:00/2026-11-18T16:53:31+01:00
+  sevenuz/claude-code:
+    - 2026-11-18T16:52:48+01:00/2026-11-18T16:53:31+01:00
 tokens_in: 20
 tokens_out: 9478
 tokens_cache_read: 1282260

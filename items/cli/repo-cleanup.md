@@ -10,7 +10,8 @@ closed: 2026-11-21T01:12:33+01:00
 assignee: ai
 owner: sevenuz
 time:
-  - 2026-11-20T23:11:33+01:00/2026-11-20T23:12:32+01:00
+  sevenuz/claude-code:
+    - 2026-11-20T23:11:33+01:00/2026-11-20T23:12:32+01:00
 ---
 we still have cake.md and todo.md in the repo root. remove
 

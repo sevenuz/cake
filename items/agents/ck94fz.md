@@ -10,7 +10,8 @@ closed: 2026-11-15T19:48:42+01:00
 assignee: claude-code
 owner: sevenuz
 time:
-  - 2026-10-27T12:19:28+01:00/2026-10-27T12:21:42+01:00
+  sevenuz/claude-code:
+    - 2026-10-27T12:19:28+01:00/2026-10-27T12:21:42+01:00
 ---
 # Agent skill: how agents use cake
 
