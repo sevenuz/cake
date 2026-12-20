@@ -13,6 +13,10 @@ estimate: 4h
 time:
   sevenuz/claude-code:
     - 2026-12-21T00:41:39+01:00/2026-12-21T00:46:36+01:00
+tokens_in: 50
+tokens_out: 17360
+tokens_cache_read: 4303374
+tokens_cache_write: 40547
 ---
 # Editor: every header field through the command checks
 
