@@ -507,7 +507,7 @@ impl Item {
     }
 
     /// who tracked time, first come first
-    fn participants(&self) -> Vec<&str> {
+    pub fn participants(&self) -> Vec<&str> {
         let mut out: Vec<&str> = vec![];
         for t in &self.timetrack {
             if !out.contains(&t.who.as_str()) {
@@ -907,6 +907,35 @@ impl Item {
         let children = std::mem::take(&mut self.children);
         *self = item;
         self.children = children;
+    }
+
+    /// the status as written, without what `closed` and a due date make of it
+    pub fn stored_status(&self) -> Option<Status> {
+        self.status
+    }
+
+    /// the intervals of a participant, in order
+    pub fn intervals_by(&self, who: &str) -> Vec<&Interval> {
+        self.timetrack.iter().filter(|t| t.who == who).collect()
+    }
+
+    /// takes the tracked time of `other`
+    pub fn set_timetrack_of(&mut self, other: &Item) {
+        self.timetrack = other.timetrack.clone();
+    }
+
+    /// the fields commands change only through their checks, from `other`:
+    /// status, closed, assignee, owner, parent, blockers, dates, time
+    pub fn keep_checked_fields(&mut self, other: &Item) {
+        self.status = other.status;
+        self.closed = other.closed;
+        self.assignee = other.assignee.clone();
+        self.owner = other.owner.clone();
+        self.parent = other.parent.clone();
+        self.blocked_by = other.blocked_by.clone();
+        self.due = other.due.clone();
+        self.deadline = other.deadline.clone();
+        self.timetrack = other.timetrack.clone();
     }
 }
 

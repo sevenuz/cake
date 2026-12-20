@@ -227,6 +227,7 @@ pub fn edit(config: &Config, store: &mut Store, ids: &[String], options: EditOpt
         let mut id = id.clone();
         if options.changes_fields() {
             edit_fields(config, store, &id, &options, &assignee, &owner)?;
+            view::print_items(config, store, std::slice::from_ref(&id))?;
         } else if let Some(edited) = &options.edited {
             id = apply_edited(config, store, &id, edited)?;
         }
@@ -304,13 +305,18 @@ fn edit_fields(
         item.stop_side(&me);
     }
     store.get_item_mut(id).unwrap().set(item);
-    view::print_items(config, store, &[id.to_string()])
+    Ok(())
 }
 
-/// the item as written in the editor, refused if it changed meanwhile; a
-/// new `id:` renames it like `cake rename`. The id it has now.
+/// the item as written in the editor, refused if it changed meanwhile.
+/// Every changed field goes through the code of the command that sets it,
+/// with its checks: assignee and owner like --assignee/--owner, dates like
+/// --due/--deadline, the parent like --parent, blockers like
+/// --blocked-by, the status like cake done/review/task/note; a new `id:`
+/// renames it like `cake rename`. Any error: nothing is written. The id it
+/// has now.
 fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(String, String)) -> Result<String, Box<dyn Error>> {
-    let old = store.get_item(id).unwrap();
+    let old = store.get_item(id).unwrap().clone();
     if old.to_markdown() != *text {
         return Err(error::conflict(format!(
             "{} changed while you were editing it, nothing written. Your version: {}",
@@ -322,18 +328,111 @@ fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(
         say!("{} unchanged.", id);
         return Ok(id.to_string());
     }
-    let mut item = Item::from_markdown(edited, id, old.timestamp())?;
-    // the other changes first, under the old id; then the rename, which
-    // moves children, blockers and links along
-    let new = item.id().clone();
-    item.set_id(id.to_string());
-    store.check_existence(&item, true)?;
-    store.edit(item);
-    if new != id {
-        rename(store, id, &new)?;
+    let mut new = Item::from_markdown(edited, id, old.timestamp())?;
+    let new_id = new.id().clone();
+    new.set_id(id.to_string());
+    let root = store.root().to_path_buf();
+    let me = config.user(&root);
+    let field = |name: &str, e: Box<dyn Error>| -> Box<dyn Error> { error::invalid(format!("{}: {}", name, e)) };
+    check_edited_time(&old, &new, &me)?;
+    if new.closed() != old.closed() && new.stored_status() == old.stored_status() {
+        return Err(error::invalid(format!(
+            "closed: set by cake done and cake drop, not written; change the status, or bring a dropped item back with cake archive --back {}.",
+            id
+        )));
     }
-    view::print_items(config, store, std::slice::from_ref(&new))?;
-    Ok(new)
+    // body, title, tags, estimate, prio, commits and free fields as written;
+    // the rest below, through the commands
+    let mut plain = new.clone();
+    plain.keep_checked_fields(&old);
+    let defs = Config::store(&root)?.fields;
+    for (k, v) in new.fields() {
+        let key = crate::fields::text(k).unwrap_or_default();
+        if old.field(&key) == Some(v) || !defs.contains_key(&key) {
+            continue;
+        }
+        if let Some(raw) = crate::fields::text(v) {
+            let typed = crate::fields::typed(&defs, &key, &raw).map_err(error::invalid)?;
+            plain.set_field(&key, typed).map_err(error::invalid)?;
+        }
+    }
+    store.edit(plain);
+    // assignee, owner and dates as their flags
+    let dash = |v: Option<&String>| Some(v.cloned().unwrap_or("-".into()));
+    let mut flags = EditOptions::default();
+    if new.due() != old.due() {
+        flags.due = dash(new.due());
+    }
+    if new.deadline() != old.deadline() {
+        flags.deadline = dash(new.deadline());
+    }
+    let who = |v: Option<&String>| -> Result<Option<Option<String>>, Box<dyn Error>> { Ok(Some(config.who(&root, v.map_or("-", |s| s.as_str()))?)) };
+    let assignee = if new.assignee() != old.assignee() { who(new.assignee())? } else { None };
+    let owner = if new.owner() != old.owner() { who(new.owner())? } else { None };
+    edit_fields(config, store, id, &flags, &assignee, &owner)?;
+    if new.parent() != old.parent() {
+        store.move_item(id, new.parent()).map_err(|e| field("parent", e))?;
+    }
+    if new.blocked_by() != old.blocked_by() {
+        let added: Vec<String> = new.blocked_by().iter().filter(|b| !old.blocked_by().contains(b)).cloned().collect();
+        let removed: Vec<String> = old.blocked_by().iter().filter(|b| !new.blocked_by().contains(b)).cloned().collect();
+        store.unblock(id, &removed)?;
+        if added.iter().any(|b| b == id) {
+            return Err(error::invalid(format!("blocked_by: {} cannot wait for itself.", id)));
+        }
+        store.block(id, &added).map_err(|e| field("blocked_by", e))?;
+    }
+    if new.participants() != old.participants() || new.intervals() != old.intervals() {
+        store.get_item_mut(id).unwrap().set_timetrack_of(&new);
+    }
+    // the status last: done and review look at the open tasks in it
+    if new.stored_status() != old.stored_status() {
+        let one = Selector { ids: vec![id.to_string()], ..Default::default() };
+        match new.stored_status() {
+            None => {
+                to_note(store, one, &[])?;
+            }
+            Some(Status::Done) => {
+                done(config, store, one, None, &[])?;
+            }
+            Some(Status::Review) => {
+                review(config, store, one, None, &[])?;
+            }
+            Some(Status::Task) => {
+                let report = set_status(store, one, Status::Task, None, &[])?;
+                default_owner(store, &report, &me);
+            }
+            Some(st) => {
+                set_status(store, one, st, None, &[])?;
+            }
+        }
+    }
+    if new_id != id {
+        rename(store, id, &new_id)?;
+    }
+    view::print_items(config, store, std::slice::from_ref(&new_id))?;
+    Ok(new_id)
+}
+
+/// tracked time in the editor: your own and your agents' can be corrected,
+/// nobody else's; a timer is started with cake start, not written
+fn check_edited_time(old: &Item, new: &Item, me: &str) -> Result<(), Box<dyn Error>> {
+    let mut who: Vec<&str> = old.participants();
+    who.extend(new.participants().into_iter().filter(|w| !old.participants().contains(w)));
+    for w in who {
+        let (before, after) = (old.intervals_by(w), new.intervals_by(w));
+        if before == after {
+            continue;
+        }
+        if w != me && !crate::item::is_agent_of(w, me) {
+            return Err(error::invalid(format!("time: the time of {} is theirs to change, nothing written.", w)));
+        }
+        let running = |l: &[&crate::item::Interval]| l.iter().filter(|t| t.end.is_none()).map(|t| t.start).collect::<Vec<_>>();
+        if running(&after).iter().any(|s| !running(&before).contains(s)) {
+            return Err(error::invalid("time: a timer is started with cake start, not written; give the interval an end.".to_string()));
+        }
+    }
+    Ok(())
 }
 
 /// ids for commands that change items: refuses an empty selector (it would
@@ -1318,6 +1417,104 @@ fn cut_to(s: &str, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// a store with plan > sub, other, bobs (bob's, assigned to alice) and a
+    /// note nt; the user is alice
+    fn editor_store() -> (tempfile::TempDir, Store, Config) {
+        let dir = tempfile::tempdir().unwrap();
+        let items = dir.path().join("items");
+        fs::create_dir_all(items.join("plan")).unwrap();
+        let write = |path: &str, header: &str, title: &str| {
+            fs::write(items.join(path), format!("---\n{}\ncreated: 2026-12-20T10:00:00+01:00\n---\n# {}\n", header, title)).unwrap()
+        };
+        write("plan.md", "id: plan\nstatus: task\nowner: alice", "Plan");
+        write("plan/sub.md", "id: sub\nstatus: task\nowner: alice", "Sub");
+        write("other.md", "id: other\nstatus: task\nowner: alice", "Other");
+        write("bobs.md", "id: bobs\nstatus: task\nassignee: alice\nowner: bob", "Bobs");
+        write("nt.md", "id: nt", "A note");
+        fs::write(dir.path().join("config.hjson"), "{ fields: { hours: { type: \"number\" } } }").unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let config = Config { user: Some("alice".into()), ..Default::default() };
+        (dir, store, config)
+    }
+
+    /// `id` as the editor would give it back after `change`
+    fn edit_text(store: &mut Store, config: &Config, id: &str, change: impl Fn(&str) -> String) -> Result<String, Box<dyn Error>> {
+        let text = store.get_item(id).unwrap().to_markdown();
+        let edited = change(&text);
+        super::apply_edited(config, store, id, &(text, edited))
+    }
+
+    /// a header line added before the closing ---
+    fn with(line: &str) -> impl Fn(&str) -> String + '_ {
+        move |t: &str| t.replacen("\n---\n", &format!("\n{}\n---\n", line), 1)
+    }
+
+    fn err(r: Result<String, Box<dyn Error>>) -> String {
+        r.expect_err("the editor change is refused").to_string()
+    }
+
+    #[test]
+    fn the_status_in_the_editor_goes_through_done_and_review() {
+        let (_d, mut store, config) = editor_store();
+        let done = |t: &str| t.replacen("status: task", "status: done", 1);
+        assert!(err(edit_text(&mut store, &config, "plan", done)).contains("tasks in it are open: sub"));
+        assert!(err(edit_text(&mut store, &config, "nt", with("status: done"))).contains("is a note and cannot be done"));
+        edit_text(&mut store, &config, "bobs", done).unwrap();
+        assert_eq!(store.get_item("bobs").unwrap().status(), Some(Status::Review));
+        edit_text(&mut store, &config, "other", done).unwrap();
+        let other = store.get_item("other").unwrap();
+        assert_eq!(other.status(), Some(Status::Done));
+        assert!(other.closed().is_some());
+        edit_text(&mut store, &config, "sub", |t| t.replacen("status: task", "status: note", 1)).unwrap();
+        assert_eq!(store.get_item("sub").unwrap().status(), None);
+    }
+
+    #[test]
+    fn closed_is_not_written_in_the_editor() {
+        let (_d, mut store, config) = editor_store();
+        assert!(err(edit_text(&mut store, &config, "other", with("closed: 2026-12-20T12:00:00+01:00"))).contains("closed: set by cake done and cake drop"));
+        assert_eq!(store.get_item("other").unwrap().status(), Some(Status::Task));
+    }
+
+    #[test]
+    fn parent_and_blockers_in_the_editor_are_checked() {
+        let (_d, mut store, config) = editor_store();
+        assert!(err(edit_text(&mut store, &config, "plan", with("parent: sub"))).contains("that would be a cycle"));
+        assert!(err(edit_text(&mut store, &config, "other", with("parent: nothere"))).contains("nothere"));
+        assert!(err(edit_text(&mut store, &config, "other", with("blocked_by: [other]"))).contains("cannot wait for itself"));
+        assert!(err(edit_text(&mut store, &config, "other", with("blocked_by: [nothere]"))).contains("blocked_by: nothere not found"));
+        assert!(err(edit_text(&mut store, &config, "sub", with("blocked_by: [plan]"))).contains("blocked_by: plan is above sub"));
+        edit_text(&mut store, &config, "other", with("parent: plan")).unwrap();
+        assert!(store.get_item("plan").unwrap().children().contains(&"other".to_string()));
+        edit_text(&mut store, &config, "other", with("blocked_by: [bobs]")).unwrap();
+        assert_eq!(store.get_item("other").unwrap().blocked_by(), &vec!["bobs".to_string()]);
+    }
+
+    #[test]
+    fn names_dates_and_typed_fields_in_the_editor_are_read_like_their_flags() {
+        let (_d, mut store, config) = editor_store();
+        edit_text(&mut store, &config, "other", with("assignee: me\ndue: 2026-12-24")).unwrap();
+        let other = store.get_item("other").unwrap();
+        assert_eq!(other.assignee().map(String::as_str), Some("alice"));
+        assert_eq!(other.due().map(String::as_str), Some("2026-12-24"));
+        assert!(err(edit_text(&mut store, &config, "other", |t| t.replacen("due: 2026-12-24", "due: whenever", 1))).contains("due: 'whenever' is no date"));
+        assert!(err(edit_text(&mut store, &config, "other", with("deadline: never"))).contains("deadline: 'never' is no date"));
+        assert!(err(edit_text(&mut store, &config, "other", with("hours: lots"))).contains("'hours' is a number"));
+        edit_text(&mut store, &config, "other", with("hours: 3")).unwrap();
+    }
+
+    #[test]
+    fn only_your_own_time_is_corrected_in_the_editor() {
+        let (_d, mut store, config) = editor_store();
+        let closed = "[2026-12-20T10:00:00+01:00/2026-12-20T11:00:00+01:00]";
+        assert!(err(edit_text(&mut store, &config, "other", with(&format!("time: {{bob: {}}}", closed)))).contains("the time of bob is theirs"));
+        assert!(err(edit_text(&mut store, &config, "other", with("time: {alice: [2026-12-20T10:00:00+01:00/]}"))).contains("a timer is started with cake start"));
+        edit_text(&mut store, &config, "other", with(&format!("time: {{alice/claude-code: {}}}", closed))).unwrap();
+        assert_eq!(store.get_item("other").unwrap().tracked_seconds(), 3600);
+    }
+
     #[test]
     fn union_counts_overlaps_once() {
         assert_eq!(super::union_seconds(vec![(0, 10), (5, 15), (20, 30)]), 25);
