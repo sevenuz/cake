@@ -4,7 +4,7 @@ tags: [handoff]
 parent: "[[adoption]]"
 created: 2026-12-18T23:46:35+01:00
 by: claude-code
-sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2, 89a5befd-b71b-407d-9782-a6052d24c2d3]
+sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2, 89a5befd-b71b-407d-9782-a6052d24c2d3, 0bc469b9-160a-4067-8c10-5d27dd2f6b69]
 ---
 # Adoption and collaboration: handoff
 
@@ -34,7 +34,8 @@ Open questions:
 
 Careful:
 
-- Nothing is pushed or synced: 18 commits on main and all stores are local. The file format changed twice (time per participant; states doing and dropped gone). Every other machine and the colleague need the new cake before anyone syncs.
-- Do not sync phd yet: its remote has 171 commits from the Mac (16 and 17 December) in the old format, 21 files changed on both sides. The new cake cannot read `status: dropped`. Migrate the remote state first, then merge.
+- 2026-12-20, on the Mac (air): the cake store merged origin; phd and bala were migrated there with the same rules as the other stores (time per participant, agents as `<person>/<agent>` in the session log, dropped items archived), bala after taking github's 3 new commits. Backups: `~/.local/state/cake-backup-2026-12-20`. Nothing pushed yet.
+- Once phd is pushed, the other machine merges its own migrated phd with it; changes made the same way on both sides merge without a conflict.
+- bala is shared with gordofreemo: they need the new cake before the migrated bala is pushed.
 - habitats_tcc and the global store have no published store branch.
-- All five stores are migrated. Backups: `~/.local/state/cake-backup-2026-12-18` and `~/.local/state/cake-backup-2026-12-18-states`.
+
