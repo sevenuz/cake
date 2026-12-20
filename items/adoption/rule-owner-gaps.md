@@ -1,17 +1,18 @@
 ---
 id: rule-owner-gaps
-status: task
+status: review
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-21T00:33:22+01:00
 by: claude-code
+commits: [912f74d]
 sessions: [0bc469b9-160a-4067-8c10-5d27dd2f6b69]
 assignee: claude-code
 owner: sevenuz
 estimate: 3h
 time:
   sevenuz/claude-code:
-    - 2026-12-21T00:49:16+01:00/
+    - 2026-12-21T00:49:16+01:00/2026-12-21T00:55:40+01:00
 ---
 # Owner rule: close the ways around it
 
@@ -30,3 +31,6 @@ Decided (user, 2026-12-21), with the messages to confirm before building:
 Edge cases: the owner's agents act for the owner (as with `cake done`). Items without an owner: anyone closes, drops and removes them. `cake drop` of a tree: each task in it that belongs to someone else becomes a drop request, the rest is dropped.
 
 Done when: each of the five ways has a test in tests/commands.rs that a non-owner cannot close, remove or take over a task without the owner seeing it.
+
+## Log
+- 2026-12-21 changed: cake drop on someone else's task makes it a drop request in their review (log line 'drop request (who): why'), a tree with others' open tasks is refused; cake rm only own items and ones nobody owns; --owner (also in the editor and form) only by the owner, cake give stays open and logs 'owner X → Y (who)'; cake sync reports 'X was closed by Y, not by its owner Z' (author of the pulled commit); tests in tests/commands.rs and tests/sync.rs; try: CAKE_AUTHOR=anna cake drop <your task> -m why
