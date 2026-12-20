@@ -9,6 +9,9 @@ sessions: [0bc469b9-160a-4067-8c10-5d27dd2f6b69]
 assignee: claude-code
 owner: sevenuz
 estimate: 4h
+time:
+  sevenuz/claude-code:
+    - 2026-12-21T00:41:39+01:00/
 ---
 # Editor: every header field through the command checks
 
