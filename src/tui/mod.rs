@@ -31,12 +31,31 @@ pub fn exe() -> PathBuf {
 }
 
 /// runs `cake --store <root> <args>` on the real terminal, then takes the
-/// terminal back; an error when it could not start
+/// terminal back; when it failed, only after a key, so its error stays
+/// readable. An error when it could not start.
 pub fn suspend(term: &mut DefaultTerminal, root: &Path, args: &[&str]) -> std::io::Result<()> {
     ratatui::restore();
     let status = Command::new(exe()).arg("--store").arg(root).args(args).status();
+    if status.as_ref().is_ok_and(|s| !s.success()) {
+        any_key();
+    }
     *term = ratatui::init();
     status.map(|_| ())
+}
+
+/// "press any key to return to cake", then waits for one
+fn any_key() {
+    use ratatui::crossterm::event::{self, Event, KeyEventKind};
+    eprintln!("\npress any key to return to cake");
+    if ratatui::crossterm::terminal::enable_raw_mode().is_err() {
+        return;
+    }
+    while let Ok(e) = event::read() {
+        if matches!(e, Event::Key(k) if k.kind == KeyEventKind::Press) {
+            break;
+        }
+    }
+    let _ = ratatui::crossterm::terminal::disable_raw_mode();
 }
 
 pub fn dim() -> Style {

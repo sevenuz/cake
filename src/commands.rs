@@ -221,13 +221,17 @@ pub fn edit(config: &Config, store: &mut Store, ids: &[String], options: EditOpt
     let owner = options.owner.as_deref().map(|w| config.who(&root, w)).transpose()?;
     let (tag, untag) = options.tags.as_deref().map(util::split_marked).unwrap_or_default();
     let (block, unblock) = options.blocked_by.as_deref().map(util::split_marked).unwrap_or_default();
+    let mut done = vec![];
     for id in ids {
         store.get_item(id).ok_or_else(|| error::not_found(id))?;
+        let mut id = id.clone();
         if options.changes_fields() {
-            edit_fields(config, store, id, &options, &assignee, &owner)?;
+            edit_fields(config, store, &id, &options, &assignee, &owner)?;
         } else if let Some(edited) = &options.edited {
-            apply_edited(config, store, id, edited)?;
+            id = apply_edited(config, store, &id, edited)?;
         }
+        let id = &id;
+        done.push(id.clone());
         let item = store.get_item_mut(id).unwrap();
         for (k, v) in &sets {
             item.set_field(k, v.clone()).map_err(error::invalid)?;
@@ -256,7 +260,7 @@ pub fn edit(config: &Config, store: &mut Store, ids: &[String], options: EditOpt
             comment(store, id, &config.author(&root), c)?;
         }
     }
-    Ok(Report::Items(ids.to_vec()))
+    Ok(Report::Items(done))
 }
 
 /// body and plain header fields of `id`
@@ -303,8 +307,9 @@ fn edit_fields(
     view::print_items(config, store, &[id.to_string()])
 }
 
-/// the item as written in the editor, refused if it changed meanwhile
-fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(String, String)) -> Result<(), Box<dyn Error>> {
+/// the item as written in the editor, refused if it changed meanwhile; a
+/// new `id:` renames it like `cake rename`. The id it has now.
+fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(String, String)) -> Result<String, Box<dyn Error>> {
     let old = store.get_item(id).unwrap();
     if old.to_markdown() != *text {
         return Err(error::conflict(format!(
@@ -315,15 +320,20 @@ fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(
     }
     if edited == text {
         say!("{} unchanged.", id);
-        return Ok(());
+        return Ok(id.to_string());
     }
-    let item = Item::from_markdown(edited, id, old.timestamp())?;
-    if item.id() != id {
-        return Err(error::invalid("Changing the id is not supported."));
-    }
+    let mut item = Item::from_markdown(edited, id, old.timestamp())?;
+    // the other changes first, under the old id; then the rename, which
+    // moves children, blockers and links along
+    let new = item.id().clone();
+    item.set_id(id.to_string());
     store.check_existence(&item, true)?;
     store.edit(item);
-    view::print_items(config, store, &[id.to_string()])
+    if new != id {
+        rename(store, id, &new)?;
+    }
+    view::print_items(config, store, std::slice::from_ref(&new))?;
+    Ok(new)
 }
 
 /// ids for commands that change items: refuses an empty selector (it would
