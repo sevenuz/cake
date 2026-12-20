@@ -261,6 +261,35 @@ empty = tmux_screen(["\x1b"], args=("form", "answer"))
 if empty is not None:
     check("nothing waits: dump, then the last tab", "open work, by score" in empty and "dump" in empty)
 
+# e: a new id: in the editor renames the item, children, blockers and
+# links follow; a taken or invalid id writes nothing and the error stays
+# on the screen until a key
+def editor(script):
+    path = f"{TMP}/editor.sh"
+    with open(path, "w") as f:
+        f.write(f"#!/bin/sh\nsed -i.bak {shlex.quote(script)} \"$1\"\n")
+    os.chmod(path, 0o755)
+    with open(f"{TMP}/config/cake/config.hjson", "w") as f:
+        f.write(f'{{ sort_who: "-", editor: "{path}" }}\n')
+
+
+cake("add", "ed1", "--task", "--assignee", "me", "-m", "# edit me")
+cake("add", "ed1c", "--task", "-p", "ed1", "--assignee", "me", "-m", "# below it")
+cake("add", "ed2", "--task", "--assignee", "me", "--blocked-by", "ed1", "-m", "# waits for [[ed1]]")
+editor("s/^id: ed1$/id: ed-new/; s/^# edit me$/# edited/")
+out = form(["e", ":q\r"], args=("form", "all", "--at", "ed1"))
+ids = [i["id"] for i in cake("ls", "-A")["items"]]
+check("editor id: renamed with the other changes", item("ed-new")["title"] == "edited" and "ed1" not in ids)
+check("editor id: child, blocker and link follow", item("ed1c")["parent"] == "ed-new" and item("ed2")["blocked_by"] == ["ed-new"] and "[[ed-new]]" in item("ed2")["body"])
+check("editor id: no key asked after success", "press any key" not in out)
+editor("s/^id: ed-new$/id: ed2/; s/^# edited$/# lost/")
+out = form(["e", " ", ":q\r"], args=("form", "all", "--at", "ed-new"))
+check("editor id: a taken id writes nothing", item("ed-new")["title"] == "edited" and item("ed2")["title"] == "waits for [[ed-new]]")
+check("editor id: the error waits for a key", "ed2 already exists." in out and "press any key to return to cake" in out)
+editor("s/^id: ed-new$/id: .hidden/")
+out = form(["e", " ", ":q\r"], args=("form", "all", "--at", "ed-new"))
+check("editor id: an invalid id writes nothing", item("ed-new")["title"] == "edited" and "is not a valid id" in out)
+
 # bare cake: the dashboard with its sections; q quits
 dash = tmux_screen([], args=("--store", f"{STORE}/.cake"))
 if dash is not None:
