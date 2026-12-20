@@ -773,6 +773,51 @@ fn only_the_owner_closes_a_task_and_notes_cannot_be_done() {
 }
 
 #[test]
+fn only_the_owner_drops_removes_or_hands_over_a_task() {
+    let env = Env::new();
+    let d = env.plain_store();
+    let (jul, anna) = ([("CAKE_AUTHOR", "jul")], [("CAKE_AUTHOR", "anna")]);
+    let run = |e: &[(&str, &str)], args: &[&str]| {
+        let out = env.cake_env(&d, args, e);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out)))
+    };
+    for id in ["a", "b", "c", "plan"] {
+        run(&jul, &["add", id, "--task", "-m", "# x"]);
+    }
+    run(&jul, &["add", "step", "--task", "-p", "plan", "-m", "# x"]);
+    run(&anna, &["add", "own", "--task", "-m", "# x"]);
+
+    // drop: someone else's task goes to them as a request
+    let (ok, out) = run(&anna, &["drop", "a", "-m", "not needed"]);
+    assert!(ok && out.contains("a goes to jul as a drop request: only the owner closes a task."), "{}", out);
+    let a = read_item(&d, "a");
+    assert!(a.contains("status: review\n") && !a.contains("closed:") && a.contains("drop request (anna): not needed"), "{}", a);
+    assert!(run(&jul, &["drop", "a"]).0, "the owner drops it");
+    assert!(read_item(&d, "a").contains("closed:"));
+    // a tree with someone else's task in it is refused
+    run(&jul, &["edit", "plan", "--owner", "anna", "--assignee", "anna"]);
+    let (ok, out) = run(&anna, &["drop", "plan"]);
+    assert!(!ok && out.contains("Nothing dropped: tasks of others are in plan: step (jul)."), "{}", out);
+    assert!(!read_item(&d, "plan").contains("closed:"));
+    assert!(run(&anna, &["drop", "own"]).0, "her own");
+
+    // rm: only your own items and ones nobody owns
+    let (ok, out) = run(&anna, &["rm", "b"]);
+    assert!(!ok && out.contains("b belongs to jul, nothing removed. Drop it instead: cake drop b -m WHY."), "{}", out);
+    run(&jul, &["edit", "c", "--owner", "-"]);
+    assert!(run(&anna, &["rm", "c"]).0, "nobody owns it");
+
+    // the owner: only its owner changes it, cake give is open and logged
+    let (ok, out) = run(&anna, &["edit", "b", "--owner", "anna"]);
+    assert!(!ok && out.contains("Only jul changes the owner of b. To take it over: cake give b me."), "{}", out);
+    assert!(read_item(&d, "b").contains("owner: jul\n"));
+    assert!(run(&anna, &["give", "b", "me"]).0);
+    let b = read_item(&d, "b");
+    assert!(b.contains("owner: anna\n") && b.contains("owner jul → anna (anna)"), "{}", b);
+    assert!(run(&anna, &["edit", "b", "--owner", "jul"]).0, "the owner hands it on");
+}
+
+#[test]
 fn a_note_comes_back_to_the_inbox_on_its_due_date() {
     let env = Env::new();
     let d = env.plain_store();

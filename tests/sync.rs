@@ -440,3 +440,28 @@ fn a_task_added_on_the_other_side_opens_a_closed_task() {
         assert!(plan.contains("status: task\n") && !plan.contains("closed:"), "{}", plan);
     }
 }
+
+#[test]
+fn a_task_closed_by_someone_else_than_its_owner_is_reported() {
+    let env = Env::new();
+    let a = env.repo("a");
+    git(&a, &["config", "user.name", "Cake Test"]);
+    env.cake_ok(&a, &["init"]);
+    env.cake_ok(&a, &["add", "one", "--task", "-m", "# one"]);
+    env.cake_ok(&a, &["add", "two", "--task", "-m", "# two"]);
+    env.cake_ok(&a, &["sync", "--publish"]);
+    let b = env.repo("b");
+    git(&b, &["config", "user.name", "Cake Test"]);
+    env.cake_ok(&b, &["init"]);
+
+    // carol closes one by hand (an old cake, an editor), the owner closes two
+    let store = b.join(".cake");
+    let file = store.join("items/one.md");
+    fs::write(&file, fs::read_to_string(&file).unwrap().replace("status: task", "status: done")).unwrap();
+    git(&store, &["commit", "-q", "-am", "done by hand", "--author", "carol <carol@example.com>"]);
+    env.cake_ok(&b, &["done", "two"]);
+    env.cake_ok(&b, &["sync"]);
+    let out = env.cake_ok(&a, &["sync"]);
+    assert!(out.contains("one was closed by carol, not by its owner Cake Test."), "{}", out);
+    assert!(!out.contains("two was closed"), "{}", out);
+}

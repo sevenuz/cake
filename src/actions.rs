@@ -89,7 +89,7 @@ fn set(config: &Config, store: &mut Store, id: &str, status: &str, note: Option<
             commands::default_owner(store, &report, &config.user(store.root()));
         }
         Some(Status::Dropped) => {
-            commands::archive_items(store, one(id), note, &[], false)?;
+            commands::archive_items(config, store, one(id), note, &[], false)?;
         }
         Some(Status::Done) => {
             commands::done(config, store, one(id), note, &[])?;

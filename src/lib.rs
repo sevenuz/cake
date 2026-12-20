@@ -278,7 +278,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
             let options = commands::EditOptions { edited, body: message, comment, ..c.edit_options().unwrap() };
             commands::edit(config, store, ids, options)?
         }
-        Some(Commands::Remove { selector: s }) => commands::remove(store, selector(s)?)?,
+        Some(Commands::Remove { selector: s }) => commands::remove(config, store, selector(s)?)?,
         Some(Commands::Start { selector: s }) => {
             ctx.policy.check_start(store, &config.user(root))?;
             commands::start(config, store, selector(s)?)?
@@ -291,7 +291,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
         }
         Some(Commands::Mv { .. }) => unreachable!("clap requires a parent or --to-store"),
         Some(Commands::Rename { id, new }) => commands::rename(store, id, new)?,
-        Some(Commands::Archive { selector: s, message: _, back, .. }) if *back || !selector(s)?.is_empty() => commands::archive_items(store, selector(s)?, message, &[], *back)?,
+        Some(Commands::Archive { selector: s, message: _, back, .. }) if *back || !selector(s)?.is_empty() => commands::archive_items(config, store, selector(s)?, message, &[], *back)?,
         Some(Commands::Archive { older, dry_run, .. }) => commands::archive(store, older, *dry_run)?,
         Some(Commands::Set { to, selector: s, commit, .. }) => {
             let selector = selector(s)?;
@@ -304,7 +304,7 @@ fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: In
                     commands::default_owner(store, &report, &config.user(root));
                     report
                 }
-                Some(Status::Dropped) => commands::archive_items(store, selector, message, &commits, false)?,
+                Some(Status::Dropped) => commands::archive_items(config, store, selector, message, &commits, false)?,
                 Some(Status::Review) => {
                     commands::review(config, store, selector, message, &commits)?
                 }

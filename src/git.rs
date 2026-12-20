@@ -5,6 +5,7 @@ use std::{
 };
 
 use crate::error;
+use crate::item::{Item, Status};
 use crate::store::Store;
 
 pub mod merge;
@@ -234,6 +235,7 @@ pub fn sync(dir: &Path, notes: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
         commit(dir, &[log], "cake session log")?;
     }
     sync_step(dir, "fetch", &["fetch", "-q", &remote])?;
+    let before = git(dir, &["rev-parse", "HEAD"])?;
     let out = merge::run_merge(dir)?;
     notes.extend(merge::notes(&out));
     if let Err(e) = step_result("merge", out) {
@@ -248,6 +250,7 @@ pub fn sync(dir: &Path, notes: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
     }
     // one side closed a task, the other added a task to it
     let mut store = Store::new_except(dir, &[])?;
+    notes.extend(closed_by_others(dir, &before, &store)?);
     let reopened = store.reopen();
     if !reopened.is_empty() {
         commit(dir, &store.save()?, "cake sync: open tasks")?;
@@ -255,6 +258,30 @@ pub fn sync(dir: &Path, notes: &mut Vec<String>) -> Result<(), Box<dyn Error>> {
     }
     sync_step(dir, "push", &["push", "-q", &remote, "HEAD"])?;
     Ok(())
+}
+
+/// tasks the pulled commits closed that their owner did not close: a line
+/// for each, by the author of the last pulled commit on the item
+fn closed_by_others(dir: &Path, before: &str, store: &Store) -> Result<Vec<String>, Box<dyn Error>> {
+    let range = format!("{}..HEAD", before);
+    let mut notes = vec![];
+    for path in git(dir, &["diff", "--name-only", before, "HEAD", "--", "items"])?.lines() {
+        let Some(id) = Path::new(path).file_stem().and_then(|s| s.to_str()) else { continue };
+        let Some(item) = store.get_item(id) else { continue };
+        let (Some(Status::Done), Some(owner)) = (item.status(), item.owner()) else { continue };
+        let was_done = git(dir, &["show", &format!("{}:{}", before, path)])
+            .ok()
+            .and_then(|text| Item::from_markdown(&text, id, 0).ok())
+            .is_some_and(|old| old.status() == Some(Status::Done));
+        if was_done {
+            continue;
+        }
+        let author = git(dir, &["log", "-1", "--format=%an", &range, "--", path])?;
+        if !author.is_empty() && author != *owner {
+            notes.push(format!("{} was closed by {}, not by its owner {}.", id, author, owner));
+        }
+    }
+    Ok(notes)
 }
 
 /// pushes the current branch to `remote` and sets it as upstream

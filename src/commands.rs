@@ -290,14 +290,21 @@ fn edit_fields(
     if options.estimate.is_some() {
         item.set_estimate(value(&options.estimate)).map_err(error::invalid)?;
     }
+    let me = config.user(store.root());
+    if let Some(o) = owner {
+        if let Some(current) = item.owner().filter(|c| Some(*c) != o.as_ref() && **c != me).cloned() {
+            // cake give hands over owner and assignee together
+            if assignee.as_ref() != Some(o) {
+                return Err(error::invalid(format!("Only {} changes the owner of {}. To take it over: cake give {} me.", current, id, id)));
+            }
+            item.append_log(&format!("owner {} → {} ({})", current, o.as_deref().unwrap_or("-"), config.author(store.root())));
+        }
+        item.set_owner(o.clone());
+    }
     if let Some(a) = assignee {
         item.set_assignee(a.clone());
     }
-    if let Some(o) = owner {
-        item.set_owner(o.clone());
-    }
     // now someone else's: your timer and your agents' stop
-    let me = config.user(store.root());
     let sc = Config::store(store.root())?;
     let given = owner.as_ref().is_some_and(|o| o.as_ref().is_some_and(|o| *o != me))
         || assignee.as_ref().is_some_and(|a| a.as_ref().is_some_and(|a| *a != me && store.is_person(a, &sc)));
@@ -447,9 +454,19 @@ fn select(store: &Store, selector: &Selector) -> Result<Vec<String>, Box<dyn Err
     Ok(selector.get(store, true))
 }
 
-pub fn remove(store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
+/// removes your own items and ones nobody owns
+pub fn remove(config: &Config, store: &mut Store, selector: Selector) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("remove {:?}", selector));
     let ids = select(store, &selector)?;
+    let user = config.user(store.root());
+    if let Some(i) = ids.iter().filter_map(|id| store.get_item(id)).find(|i| !i.is_open_to(&user)) {
+        return Err(error::invalid(format!(
+            "{} belongs to {}, nothing removed. Drop it instead: cake drop {} -m WHY.",
+            i.id(),
+            i.owner().unwrap(),
+            i.id()
+        )));
+    }
     for id in &ids {
         store.remove(id)?;
     }
@@ -539,10 +556,36 @@ pub fn rename(store: &mut Store, id: &str, new: &str) -> Result<Report, Box<dyn 
 
 /// `cake drop`: the items with everything below go to the archive, what was
 /// open there as dropped; with `back` they return as they were
-pub fn archive_items(store: &mut Store, selector: Selector, note: Option<String>, commits: &[String], back: bool) -> Result<Report, Box<dyn Error>> {
+pub fn archive_items(config: &Config, store: &mut Store, selector: Selector, note: Option<String>, commits: &[String], back: bool) -> Result<Report, Box<dyn Error>> {
     out::debug(&format!("archive {:?} back {}", selector, back));
     let ids = select(store, &selector)?;
+    let user = config.user(store.root());
+    // only the owner closes a task: someone else's goes to them as a request
+    let theirs = |i: &Item| matches!(i.status(), Some(Status::Task | Status::Review)) && !i.is_open_to(&user);
+    if !back {
+        for id in &ids {
+            let others: Vec<String> = store.descendants(id).into_iter().filter(|i| theirs(i)).map(|i| format!("{} ({})", i.id(), i.owner().unwrap())).collect();
+            if !others.is_empty() {
+                return Err(error::invalid(format!(
+                    "Nothing dropped: tasks of others are in {}: {}. Drop them on their own first: each goes to its owner as a drop request.",
+                    id,
+                    others.join(", ")
+                )));
+            }
+        }
+    }
+    let mut dropped = 0;
     for id in &ids {
+        if !back && store.get_item(id).is_some_and(theirs) {
+            let author = config.author(store.root());
+            let item = store.get_item_mut(id).unwrap();
+            let owner = item.owner().cloned().unwrap_or_default();
+            item.set_status(Status::Review);
+            item.append_log(&format!("drop request ({}){}", author, note.as_deref().map_or(String::new(), |n| format!(": {}", n.trim()))));
+            item.add_commits(commits);
+            say!("{} goes to {} as a drop request: only the owner closes a task.", id, owner);
+            continue;
+        }
         if back {
             store.restore_tree(id);
         } else {
@@ -553,8 +596,11 @@ pub fn archive_items(store: &mut Store, selector: Selector, note: Option<String>
             item.append_log(n);
         }
         item.add_commits(commits);
+        dropped += 1;
     }
-    say!("{} {}.", ids.len(), if back { "back from the archive" } else { "archived" });
+    if back || dropped > 0 {
+        say!("{} {}.", dropped, if back { "back from the archive" } else { "archived" });
+    }
     Ok(Report::Items(ids))
 }
 
