@@ -7,6 +7,9 @@ by: claude-code
 assignee: ai
 owner: gordofreemo
 estimate: 1h30m
+time:
+  gordofreemo/claude-code:
+    - 2026-12-20T23:29:41+01:00/
 ---
 # Edit in the editor: id change renames, errors stay
 
