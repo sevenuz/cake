@@ -4,7 +4,7 @@ tags: [doc, collab]
 parent: "[[adoption]]"
 created: 2026-12-18T23:46:34+01:00
 by: claude-code
-sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2]
+sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2, 0bc469b9-160a-4067-8c10-5d27dd2f6b69]
 ---
 # Six rules: decisions and design
 
@@ -47,8 +47,17 @@ Answered on 2026-12-19:
 - `osdi` and `xurkat` (phd store) are tasks now.
 - Stats per item as above: yes, built with [[no-goal-tag]].
 
+Answered on 2026-12-21:
+
+- Rule 1: `cake note` on a task with open tasks in it stays as it is: the note only holds them, nothing is lost.
+- Rule 2: `cake review` keeps refusing while a task in it is still open: unfinished work is not ready for review.
+- Rule 3: the wording stays for now ("New stateless items wait in the inbox" was considered, not clearer). `cake add --task/--note` sorts an item while adding it.
+- Rule 4: all ways around it get closed: [[rule-owner-gaps]], and every field in the editor goes through the command checks: [[edit-fields]].
+- Rule 6: due and deadline get a time of day in general: [[due-time]].
+
 Not:
 
 - The word "part" for a task in a task: one more term besides item, task and note (2026-12-19).
 - A tag or the tree deciding what a goal is (implies dates, stats and exceptions).
 - A `flow` setting per store: it was built and removed again.
+
