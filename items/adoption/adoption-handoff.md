@@ -36,6 +36,7 @@ Careful:
 
 - 2026-12-20, on the Mac (air): the cake store merged origin; phd and bala were migrated there with the same rules as the other stores (time per participant, agents as `<person>/<agent>` in the session log, dropped items archived), bala after taking github's 3 new commits. Backups: `~/.local/state/cake-backup-2026-12-20`. Nothing pushed yet.
 - Once phd is pushed, the other machine merges its own migrated phd with it; changes made the same way on both sides merge without a conflict.
-- bala is shared with gordofreemo: they need the new cake before the migrated bala is pushed.
+- bala: github is its one remote (user, 2026-12-20). The other machine's bala on gitlab (18-19 Dec, already migrated) is merged into the Mac's bala; nothing pushed. gordofreemo needs the new cake before the push; the other machine switches its bala to github.
 - habitats_tcc and the global store have no published store branch.
+
 
