@@ -1,15 +1,16 @@
 ---
 id: edit-rename
-status: task
+status: review
 parent: "[[form]]"
 created: 2026-12-20T23:28:32+01:00
 by: claude-code
+commits: [247cdcf]
 assignee: ai
 owner: gordofreemo
 estimate: 1h30m
 time:
   gordofreemo/claude-code:
-    - 2026-12-20T23:29:41+01:00/
+    - 2026-12-20T23:29:41+01:00/2026-12-20T23:36:10+01:00
 ---
 # Edit in the editor: id change renames, errors stay
 
@@ -22,3 +23,6 @@ Change: a save from the editor that changes `id:` applies the other changes firs
 Done when: changing `id:` in the editor renames the item with its links; a taken or invalid id leaves the item untouched with the message readable on screen; tests in the CLI tests for both.
 
 Not: a header closed by `--- ` with a trailing space is still read as no header, so the whole edit becomes the body (axrbfb in SAE_experiments, 2026-12-20, repaired by hand); separate fix if wanted.
+
+## Log
+- 2026-12-20 changed: in the editor (e in the form or dashboard, or cake edit <id>), a changed id: renames the item like cake rename, after the other changes; children, blockers, [[links]] and goal links follow, message 'aa is now x-y.'. A taken or invalid id writes nothing. When a command started from the form or the dashboard fails, its error stays with 'press any key to return to cake'. Tests: six checks with real keys in the form scenarios. Open: after a rename the form's cursor jumps to the first row, as the old id is gone; try: cake form all, e on an item, change id: and save
