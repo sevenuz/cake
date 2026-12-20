@@ -1,12 +1,13 @@
 ---
 id: edit-fields
-status: review
+status: done
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-21T00:33:22+01:00
 by: claude-code
 commits: [b9c612c]
 sessions: [0bc469b9-160a-4067-8c10-5d27dd2f6b69]
+closed: 2026-12-21T00:49:16+01:00
 assignee: claude-code
 owner: sevenuz
 estimate: 4h
