@@ -4,7 +4,7 @@ status: task
 parent: "[[form]]"
 created: 2026-12-20T23:28:32+01:00
 by: claude-code
-assignee: gordofreemo
+assignee: ai
 owner: gordofreemo
 estimate: 1h30m
 ---
