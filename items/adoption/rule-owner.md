@@ -1,12 +1,13 @@
 ---
 id: rule-owner
-status: review
+status: done
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-18T23:46:34+01:00
 by: claude-code
 commits: [d430fa0]
 sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, 89a5befd-b71b-407d-9782-a6052d24c2d3]
+closed: 2026-12-21T00:30:25+01:00
 assignee: claude-code
 owner: sevenuz
 prio: 9
