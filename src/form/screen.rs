@@ -333,7 +333,8 @@ pub(super) fn paint_max(f: &mut ratatui::Frame, header_lines: &[Line<'static>], 
     if !screen.card_title.is_empty() {
         card_block = card_block.title(title);
     }
-    if max_scroll > 0 {
+    // not while typing: the keys go to the input, the hint gave its row
+    if max_scroll > 0 && screen.input.is_empty() {
         let more = match (scroll > 0, scroll < max_scroll) {
             (true, true) => " ↑↓ more <c-u> <c-d> ",
             (false, _) => " ↓ more <c-d> ",
@@ -459,6 +460,7 @@ mod tests {
         assert_eq!(y as usize, end, "the cursor on the row of the last word");
         assert_eq!(x as usize, col(&rows[end], " END") + 4, "right after it");
         assert!(rows.iter().any(|r| r.contains("DUMP")), "the tree keeps its rows: {:#?}", rows);
+        assert!(!rows.iter().any(|r| r.contains("more")), "no scroll marker while typing: {:#?}", rows);
     }
 
     /// too long for any box: the rows up to the cursor, the first ones
