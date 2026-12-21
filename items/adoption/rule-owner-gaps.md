@@ -1,6 +1,6 @@
 ---
 id: rule-owner-gaps
-status: review
+status: task
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-21T00:33:22+01:00
@@ -13,6 +13,7 @@ estimate: 3h
 time:
   sevenuz/claude-code:
     - 2026-12-21T00:49:16+01:00/2026-12-21T00:55:40+01:00
+    - 2026-12-21T01:04:44+01:00/
 tokens_in: 52
 tokens_out: 18805
 tokens_cache_read: 5169740
