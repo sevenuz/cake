@@ -787,17 +787,18 @@ fn only_the_owner_drops_removes_or_hands_over_a_task() {
     run(&jul, &["add", "step", "--task", "-p", "plan", "-m", "# x"]);
     run(&anna, &["add", "own", "--task", "-m", "# x"]);
 
-    // drop: someone else's task goes to them as a request
+    // drop: someone else's task is taken over first
     let (ok, out) = run(&anna, &["drop", "a", "-m", "not needed"]);
-    assert!(ok && out.contains("a goes to jul as a drop request: only the owner closes a task."), "{}", out);
+    assert!(!ok && out.contains("Nothing dropped: a belongs to jul. Ask jul, or take it over first: cake give a me."), "{}", out);
+    assert!(read_item(&d, "a").contains("status: task\n") && !read_item(&d, "a").contains("closed:"));
+    run(&anna, &["give", "a", "me"]);
+    assert!(run(&anna, &["drop", "a", "-m", "not needed"]).0, "hers now");
     let a = read_item(&d, "a");
-    assert!(a.contains("status: review\n") && !a.contains("closed:") && a.contains("drop request (anna): not needed"), "{}", a);
-    assert!(run(&jul, &["drop", "a"]).0, "the owner drops it");
-    assert!(read_item(&d, "a").contains("closed:"));
-    // a tree with someone else's task in it is refused
+    assert!(a.contains("closed:") && a.contains("owner jul → anna (anna)"), "{}", a);
+    // a tree with someone else's task in it too
     run(&jul, &["edit", "plan", "--owner", "anna", "--assignee", "anna"]);
     let (ok, out) = run(&anna, &["drop", "plan"]);
-    assert!(!ok && out.contains("Nothing dropped: tasks of others are in plan: step (jul)."), "{}", out);
+    assert!(!ok && out.contains("Nothing dropped: tasks of others are in plan: step (jul). Ask them, or take each over first: cake give step me."), "{}", out);
     assert!(!read_item(&d, "plan").contains("closed:"));
     assert!(run(&anna, &["drop", "own"]).0, "her own");
 
