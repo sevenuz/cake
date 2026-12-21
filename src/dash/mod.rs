@@ -32,7 +32,7 @@ use gantt_view::{paint_gantt, paint_strip, path_blocks, Gantt, GanttView, PathBl
 use pie::{paint_pie, palette, Pie};
 #[cfg(test)]
 use pie::Measure;
-use rows::{rows, Row};
+use rows::{find_rows, rows, Row};
 use stats_view::{paint_stats, Stats};
 
 /// ai queue lines per store
@@ -377,6 +377,82 @@ struct View {
     sel: usize,
     note: Option<String>,
     overlay: Option<Overlay>,
+    /// `/`: the list shows what matches
+    find: Option<Find>,
+}
+
+/// a find on the dashboard: typed into the prompt, then its results
+#[derive(Debug, Default, PartialEq)]
+struct Find {
+    query: String,
+    /// keys go into the query; else to the results
+    typing: bool,
+}
+
+/// what a key does to a find
+#[derive(Debug, PartialEq)]
+enum FindKey {
+    /// the query changed: rows again, the first one selected
+    Query,
+    /// move the selection
+    Down,
+    Up,
+    /// <cr> on the results: the selected item in the form's tree
+    Open,
+    /// <esc>: the dashboard as before
+    Close,
+    Quit,
+    /// nothing for the find: as on the dashboard
+    Pass,
+    /// handled, nothing else to do
+    Done,
+}
+
+impl Find {
+    /// `k` while typing or on the results
+    fn key(&mut self, k: ratatui::crossterm::event::KeyEvent) -> FindKey {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if !self.typing {
+            return match k.code {
+                KeyCode::Esc => FindKey::Close,
+                KeyCode::Enter => FindKey::Open,
+                KeyCode::Char('/') => {
+                    self.typing = true;
+                    FindKey::Done
+                }
+                _ => FindKey::Pass,
+            };
+        }
+        match k.code {
+            KeyCode::Esc => FindKey::Close,
+            KeyCode::Enter => {
+                self.typing = false;
+                FindKey::Done
+            }
+            KeyCode::Down => FindKey::Down,
+            KeyCode::Up => FindKey::Up,
+            KeyCode::Char('c') if ctrl => FindKey::Quit,
+            KeyCode::Char('u') if ctrl => {
+                self.query.clear();
+                FindKey::Query
+            }
+            KeyCode::Char('w') if ctrl => {
+                let kept = self.query.trim_end().len();
+                let cut = self.query[..kept].rfind(' ').map_or(0, |i| i + 1);
+                self.query.truncate(cut);
+                FindKey::Query
+            }
+            KeyCode::Backspace => {
+                self.query.pop();
+                FindKey::Query
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.query.push(c);
+                FindKey::Query
+            }
+            _ => FindKey::Done,
+        }
+    }
 }
 
 /// terminal widths where the main screen shows more
@@ -468,9 +544,29 @@ fn paint(f: &mut ratatui::Frame, srcs: &[Loaded], v: &View, rows: &[Row], total:
     let (title, body) = rows.get(v.sel).map_or((String::new(), vec![]), |r| card(srcs, r, card_area.width));
     let block = boxed(if title.is_empty() { String::new() } else { format!(" {} ", title) });
     f.render_widget(Paragraph::new(body).wrap(Wrap { trim: false }).block(block), card_area);
+    // typing a find: the prompt like vim's, its keys on the right
+    if let Some(find) = v.find.as_ref().filter(|f| f.typing) {
+        let help = "↓/↑ pick  <cr> keep  <esc> cancel";
+        let used = 1 + find.query.chars().count();
+        let room = (keys.width as usize).saturating_sub(used + 2);
+        let line = Line::from(vec![
+            Span::styled("/", Style::default().fg(t.hint)),
+            Span::raw(find.query.clone()),
+            Span::styled(format!("{:>w$}", cut(help, room), w = room + 2), dim()),
+        ]);
+        f.render_widget(Paragraph::new(line), keys);
+        let x = ratatui::text::Span::raw(format!("/{}", find.query)).width() as u16;
+        f.set_cursor_position((keys.x + x.min(keys.width.saturating_sub(1)), keys.y));
+        return;
+    }
+    let help = if v.find.is_some() {
+        "j/k  <cr> tree  e edit  / search  h/l store  <esc> close"
+    } else {
+        "h/l store  j/k  <cr> open  / find  a add  e edit  F form  T tree  D dump  p pie  s stats  g gantt  q quit"
+    };
     let keys_line = match &v.note {
         Some(n) => Line::from(Span::styled(n.clone(), Style::default().fg(t.error))),
-        None => Line::from(Span::styled("h/l store  j/k  <cr> open  a add  e edit  F form  T tree  D dump  p pie  s stats  g gantt  q quit", dim())),
+        None => Line::from(Span::styled(help, dim())),
     };
     f.render_widget(Paragraph::new(keys_line), keys);
 }
@@ -512,7 +608,7 @@ pub fn run(root: &Path, config: &Config) -> Result<(), Box<dyn Error>> {
     let user = &config.user(root);
     let mut srcs = load(root, config)?;
     // tab 0 is all, the nearest store is tab 1
-    let mut v = View { tab: 1.min(srcs.len()), sel: 0, note: None, overlay: None };
+    let mut v = View { tab: 1.min(srcs.len()), sel: 0, note: None, overlay: None, find: None };
     let mut term = ratatui::init();
     let result = (|| -> Result<(), Box<dyn Error>> {
         let mut total = totals(&srcs);
@@ -526,7 +622,10 @@ pub fn run(root: &Path, config: &Config) -> Result<(), Box<dyn Error>> {
         loop {
             let tab = (v.tab > 0).then(|| v.tab - 1);
             if shown != Some(tab) {
-                list = rows(&srcs, tab);
+                list = match &v.find {
+                    Some(f) => find_rows(&srcs, tab, &f.query),
+                    None => rows(&srcs, tab),
+                };
                 shown = Some(tab);
             }
             let rows = &list;
@@ -557,6 +656,42 @@ pub fn run(root: &Path, config: &Config) -> Result<(), Box<dyn Error>> {
                 continue;
             }
             v.note = None;
+            if let Some(f) = v.find.as_mut().filter(|_| v.overlay.is_none()) {
+                match f.key(k) {
+                    FindKey::Query => {
+                        (v.sel, shown) = (0, None);
+                        continue;
+                    }
+                    FindKey::Down => {
+                        v.sel = selectable(rows, v.sel, true);
+                        continue;
+                    }
+                    FindKey::Up => {
+                        v.sel = selectable(rows, v.sel, false);
+                        continue;
+                    }
+                    FindKey::Open => {
+                        match rows.get(v.sel).and_then(|r| r.store.zip(r.id.clone())) {
+                            Some((n, id)) => {
+                                suspend(&mut term, &srcs[n].root.clone(), &["form", "all", "--at", &id], &mut v.note);
+                                srcs = load(root, config)?;
+                                total = totals(&srcs);
+                                side.refresh(&srcs);
+                                shown = None;
+                            }
+                            None => v.note = Some("no item on this line".into()),
+                        }
+                        continue;
+                    }
+                    FindKey::Close => {
+                        (v.find, v.sel, shown) = (None, 0, None);
+                        continue;
+                    }
+                    FindKey::Quit => return Ok(()),
+                    FindKey::Done => continue,
+                    FindKey::Pass => (),
+                }
+            }
             let tabs = srcs.len() + 1;
             // h/l change the tab also under an overlay, which follows it
             let step = match k.code {
@@ -632,6 +767,9 @@ pub fn run(root: &Path, config: &Config) -> Result<(), Box<dyn Error>> {
                     srcs = load(root, config)?;
                             shown = None;
                 }
+                KeyCode::Char('/') => {
+                    (v.find, v.sel, shown) = (Some(Find { query: String::new(), typing: true }), 0, None);
+                }
                 KeyCode::Char(c @ ('p' | 's' | 'g')) => v.overlay = Some(Overlay::new(c, &srcs, tab)),
                 // the form: what waits (F), the whole tree (T), a dump (D)
                 KeyCode::Char(c @ ('F' | 'T' | 'D')) => {
@@ -698,6 +836,55 @@ mod tests {
         assert!(!t.iter().any(|l| l.contains("○ work")), "blocked work waits");
         assert!(at("○ mine") < at("ai queue"), "own ready task in the focus");
         assert_eq!(rows[at("answer(s) block")].module, Some(Module::Answer));
+    }
+
+    #[test]
+    fn find_lists_matches_from_the_whole_store_best_first() {
+        style::init("unicode");
+        let mut lost = task("error-hints", "x");
+        lost.set_content("# Error messages say what to do\n".into());
+        lost.set_assignee(None);
+        let s = src("cake", vec![task("other", "ai"), lost, task("edit-rename", "jul")]);
+        let srcs = [s];
+        let t = text(&find_rows(&srcs, Some(0), "errhint"));
+        assert_eq!(t[0], "find  · 1 match");
+        assert_eq!(t[1], "  Error messages say what to do  error-hints · task · -", "nobody assigned shows as -");
+        let rows = find_rows(&srcs, Some(0), "errhint");
+        assert_eq!((rows[1].store, rows[1].id.as_deref(), rows[1].module), (Some(0), Some("error-hints"), None));
+        assert_eq!(text(&find_rows(&srcs, Some(0), ""))[1], "  type to find any item in cake");
+        assert_eq!(text(&find_rows(&srcs, Some(0), "zzz "))[1], "  no match for \"zzz\"");
+        assert!(find_rows(&srcs, Some(0), "zzz")[1].store.is_none(), "hint rows are not selectable");
+        let all = text(&find_rows(&srcs, None, "other"));
+        assert!(all[1].contains("cake") && all[1].contains("other"), "the all tab names the store: {:?}", all);
+        assert_eq!(text(&find_rows(&srcs, None, ""))[1], "  type to find any item in all stores");
+    }
+
+    #[test]
+    fn find_keys_type_then_keep_then_open() {
+        use ratatui::crossterm::event::KeyEvent;
+        let key = |c: KeyCode| KeyEvent::new(c, KeyModifiers::NONE);
+        let ctrl = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let mut f = Find { query: String::new(), typing: true };
+        for c in "err hint".chars() {
+            assert_eq!(f.key(key(KeyCode::Char(c))), FindKey::Query);
+        }
+        assert_eq!(f.query, "err hint");
+        assert_eq!(f.key(key(KeyCode::Char('j'))), FindKey::Query, "j is a letter while typing");
+        assert_eq!(f.key(key(KeyCode::Backspace)), FindKey::Query);
+        assert_eq!(f.key(ctrl('w')), FindKey::Query);
+        assert_eq!(f.query, "err ", "<c-w> takes the last word");
+        assert_eq!(f.key(key(KeyCode::Down)), FindKey::Down, "arrows pick while typing");
+        assert_eq!(f.key(key(KeyCode::Enter)), FindKey::Done);
+        assert!(!f.typing, "<cr> keeps the query, the results take the keys");
+        assert_eq!(f.key(key(KeyCode::Char('j'))), FindKey::Pass, "j moves as on the dashboard");
+        assert_eq!(f.key(key(KeyCode::Char('e'))), FindKey::Pass, "e edits as on the dashboard");
+        assert_eq!(f.key(key(KeyCode::Enter)), FindKey::Open);
+        assert_eq!(f.key(key(KeyCode::Char('/'))), FindKey::Done);
+        assert!(f.typing && f.query == "err ", "/ edits the query again");
+        assert_eq!(f.key(ctrl('u')), FindKey::Query);
+        assert!(f.query.is_empty());
+        assert_eq!(f.key(key(KeyCode::Esc)), FindKey::Close);
+        assert_eq!(f.key(ctrl('c')), FindKey::Quit);
     }
 
     #[test]

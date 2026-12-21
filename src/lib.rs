@@ -7,6 +7,7 @@ mod config;
 mod dash;
 mod error;
 mod fields;
+mod find;
 mod form;
 mod gantt;
 mod git;

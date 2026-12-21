@@ -142,9 +142,10 @@ cake("add", "s1", "-m", "# sticky one")
 cake("add", "s2", "-m", "# sticky two")
 
 
-def tmux_screen(keys, args=()):
+def tmux_screen(keys, args=(), wait=0):
     """runs `cake` in a detached tmux session, types `keys`, returns the
-    screen as text (the real screen: ratatui sends only changed cells)"""
+    screen as text (the real screen: ratatui sends only changed cells);
+    `wait` seconds more before reading it, e.g. for a form to start"""
     if not shutil.which("tmux"):
         return None
     args = args or ("form",)
@@ -156,6 +157,7 @@ def tmux_screen(keys, args=()):
     for k in keys:
         subprocess.run(["tmux", "send-keys", "-t", name, "-l", k])
         time.sleep(0.5)
+    time.sleep(wait)
     text = subprocess.run(["tmux", "capture-pane", "-p", "-t", name], capture_output=True, text=True).stdout
     subprocess.run(["tmux", "kill-session", "-t", name], capture_output=True)
     return text
@@ -289,6 +291,18 @@ check("editor id: the error waits for a key", "ed2 already exists." in out and "
 editor("s/^id: ed-new$/id: .hidden/")
 out = form(["e", " ", ":q\r"], args=("form", "all", "--at", "ed-new"))
 check("editor id: an invalid id writes nothing", item("ed-new")["title"] == "edited" and "is not a valid id" in out)
+
+# / on the dashboard finds an item no row shows (a task nobody is
+# assigned to); <cr> keeps the results, <cr> again opens it in the tree
+cake("add", "lost1", "--task", "--assignee", "-", "-m", "# Lost task nobody has")
+found = tmux_screen(["/", "lostnob"], args=("--store", f"{STORE}/.cake"))
+if found is not None:
+    check("dashboard find: the task without assignee is listed", "find  · 1 match" in found and "Lost task nobody has  lost1 · task · -" in found)
+    check("dashboard find: the prompt shows the query", "/lostnob" in found)
+    opened = tmux_screen(["/", "lostnob", "\r", "\r"], args=("--store", f"{STORE}/.cake"), wait=2)
+    check("dashboard find: <cr><cr> opens it in the tree", "› ○ Lost task nobody has" in opened and "╭ Lost task nobody has" in opened)
+    missing = tmux_screen(["/", "qqqzz"], args=("--store", f"{STORE}/.cake"))
+    check("dashboard find: no match says so", 'no match for "qqqzz"' in missing)
 
 # bare cake: the dashboard with its sections; q quits
 dash = tmux_screen([], args=("--store", f"{STORE}/.cake"))
