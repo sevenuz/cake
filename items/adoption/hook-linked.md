@@ -1,12 +1,13 @@
 ---
 id: hook-linked
-status: review
+status: done
 tags: [cli]
 parent: "[[adoption]]"
 created: 2026-12-19T00:53:37+01:00
 by: claude-code
 commits: [248517c]
 sessions: [89a5befd-b71b-407d-9782-a6052d24c2d3]
+closed: 2026-12-21T00:31:53+01:00
 assignee: claude-code
 owner: sevenuz
 time:

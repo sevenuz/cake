@@ -1,12 +1,13 @@
 ---
 id: no-goal-tag
-status: review
+status: done
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-18T23:46:34+01:00
 by: claude-code
 commits: [72911dd]
 sessions: [3486ed8a-03dc-4296-9221-40e3c64ba253, d4cbba22-55e7-4ce8-840e-8af432e71bf2, 89a5befd-b71b-407d-9782-a6052d24c2d3]
+closed: 2026-12-21T00:31:30+01:00
 assignee: claude-code
 owner: sevenuz
 prio: 7

@@ -1,12 +1,13 @@
 ---
 id: rules-alias
-status: review
+status: done
 tags: [cli]
 parent: "[[adoption]]"
 created: 2026-12-19T00:41:21+01:00
 by: claude-code
 commits: [81b8793]
 sessions: [89a5befd-b71b-407d-9782-a6052d24c2d3]
+closed: 2026-12-21T00:31:33+01:00
 assignee: claude-code
 owner: sevenuz
 time:
