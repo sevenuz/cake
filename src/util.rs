@@ -190,12 +190,15 @@ pub fn split_marked(s: &str) -> (Vec<String>, Vec<String>) {
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 const CONFIG_FILE: &str = "config.hjson";
 
+/// opens `<tmp>/<name>` in `editor`, first written with `text`; what it
+/// holds afterwards
 pub fn input_from_external_editor(
     editor: &str,
+    name: &str,
     text: Option<&String>,
 ) -> Result<String, Box<dyn Error>> {
     let mut file_path = temp_dir();
-    file_path.push("editable.md");
+    file_path.push(name);
     File::create(&file_path).expect("Could not create file.");
 
     if let Some(t) = text {

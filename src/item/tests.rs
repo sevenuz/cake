@@ -50,6 +50,31 @@ fn missing_frontmatter_uses_defaults() {
 }
 
 #[test]
+fn header_lines_may_end_in_spaces() {
+    let item = Item::from_markdown("--- \nid: x\nstatus: task\n---\t\r\nbody\n", "stem", 0).unwrap();
+    assert_eq!(item.id(), "x");
+    assert_eq!(item.stored_status(), Some(Status::Task));
+    assert_eq!(item.content(), "body\n");
+    assert!(item.to_markdown().starts_with("---\nid: x\n"), "written with a plain ---");
+    let empty = Item::from_markdown("---\n---\nbody\n", "stem", 0).unwrap();
+    assert_eq!(empty.content(), "body\n");
+}
+
+#[test]
+fn unclosed_header_is_told_apart() {
+    assert!(super::unclosed_header("---\nid: x\nstatus: task\n--- x\nbody\n"));
+    assert!(!super::unclosed_header("---\nid: x\n--- \nbody\n"));
+    assert!(!super::unclosed_header("just text\n---\n"));
+}
+
+#[test]
+fn yaml_errors_name_the_line_of_the_file() {
+    let Err(e) = Item::from_markdown("---\nid: x\ntags: [a\nstatus: task\n---\n", "x", 0) else { panic!("parsed") };
+    assert!(e.message.contains("at line 4 column"), "{}", e.message);
+    assert!(e.message.contains("flow sequence at line 3 column 7"), "{}", e.message);
+}
+
+#[test]
 fn malformed_known_field_is_an_error() {
     assert!(Item::from_markdown("---\nstatus: maybe\n---\n", "x", 0).is_err());
     assert!(Item::from_markdown("---\ntime: [nope]\n---\n", "x", 0).is_err());

@@ -32,11 +32,12 @@ pub fn exe() -> PathBuf {
 
 /// runs `cake --store <root> <args>` on the real terminal, then takes the
 /// terminal back; when it failed, only after a key, so its error stays
-/// readable. An error when it could not start.
+/// readable (not after a discarded edit: that took a key already). An
+/// error when it could not start.
 pub fn suspend(term: &mut DefaultTerminal, root: &Path, args: &[&str]) -> std::io::Result<()> {
     ratatui::restore();
     let status = Command::new(exe()).arg("--store").arg(root).args(args).status();
-    if status.as_ref().is_ok_and(|s| !s.success()) {
+    if status.as_ref().is_ok_and(|s| !s.success() && s.code() != Some(crate::commands::EDIT_DISCARDED)) {
         any_key();
     }
     *term = ratatui::init();
@@ -45,17 +46,25 @@ pub fn suspend(term: &mut DefaultTerminal, root: &Path, args: &[&str]) -> std::i
 
 /// "press any key to return to cake", then waits for one
 fn any_key() {
-    use ratatui::crossterm::event::{self, Event, KeyEventKind};
     eprintln!("\npress any key to return to cake");
-    if ratatui::crossterm::terminal::enable_raw_mode().is_err() {
-        return;
-    }
+    key();
+}
+
+/// waits for one key press; None without a terminal that has a raw mode
+pub fn key() -> Option<ratatui::crossterm::event::KeyCode> {
+    use ratatui::crossterm::event::{self, Event, KeyEventKind};
+    ratatui::crossterm::terminal::enable_raw_mode().ok()?;
+    let mut code = None;
     while let Ok(e) = event::read() {
-        if matches!(e, Event::Key(k) if k.kind == KeyEventKind::Press) {
-            break;
+        if let Event::Key(k) = e {
+            if k.kind == KeyEventKind::Press {
+                code = Some(k.code);
+                break;
+            }
         }
     }
     let _ = ratatui::crossterm::terminal::disable_raw_mode();
+    code
 }
 
 pub fn dim() -> Style {

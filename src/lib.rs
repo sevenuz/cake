@@ -94,19 +94,34 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     if route_interactive(&cli, &ctx)? {
         return Ok(());
     }
-    let inputs = read_inputs(&cli, &ctx)?;
+    let mut inputs = read_inputs(&cli, &ctx)?;
     let mut command = cli.command;
-    let (report, store) = match &mut command {
-        // before loading: conflicted items may not parse
-        Some(Commands::Sync { publish, cont, abort }) => {
-            (commands::sync(&config, &ctx.root, publish, *cont, *abort)?, None)
-        }
-        command => {
-            let mut session = StoreSession::open(&config, &ctx.root, command.as_ref().is_some_and(|c| c.writes()))?;
-            resolve_ids(&mut session.store, command.as_mut())?;
-            let report = dispatch(&ctx, &mut session.store, command.as_ref(), inputs)?;
-            (report, Some(session.finish(&ctx.commit_message())?))
-        }
+    let (report, store) = loop {
+        break match &mut command {
+            // before loading: conflicted items may not parse
+            Some(Commands::Sync { publish, cont, abort }) => {
+                (commands::sync(&config, &ctx.root, publish, *cont, *abort)?, None)
+            }
+            command => {
+                let mut session = StoreSession::open(&config, &ctx.root, command.as_ref().is_some_and(|c| c.writes()))?;
+                resolve_ids(&mut session.store, command.as_mut())?;
+                let report = match dispatch(&ctx, &mut session.store, command.as_ref(), inputs.clone()) {
+                    Ok(report) => report,
+                    // a refused editor save: edit again or discard; a
+                    // conflict is not offered, the text would overwrite
+                    // the other change
+                    Err(e) => match (&inputs.edited, &inputs.editing) {
+                        (Some(edited), Some(id)) if !error::is_conflict(e.as_ref()) => {
+                            drop(session);
+                            inputs.edited = Some(commands::edit_again(&config, id, edited, e.as_ref())?);
+                            continue;
+                        }
+                        _ => return Err(e),
+                    },
+                };
+                (report, Some(session.finish(&ctx.commit_message())?))
+            }
+        };
     };
     if out::json() {
         out::report(report, store.as_ref());
@@ -134,12 +149,14 @@ impl Ctx<'_> {
 }
 
 /// editor and stdin contents, read before the lock
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Inputs {
     message: Option<String>,
     comment: Option<String>,
     /// (before, after) from the editor
     edited: Option<(String, String)>,
+    /// the item open in the editor
+    editing: Option<String>,
 }
 
 /// output flags before parsing (errors and debug lines come first), the
@@ -218,12 +235,14 @@ fn read_inputs(cli: &Cli, ctx: &Ctx) -> Result<Inputs, Box<dyn Error>> {
         Some(Commands::Add { message: m, .. }) => {
             inputs.message = read_message(m)?;
             if inputs.message.is_none() && std::io::stdin().is_terminal() && !out::json() {
-                inputs.message = Some(util::input_from_external_editor(&ctx.config.editor, None)?);
+                inputs.message = Some(util::input_from_external_editor(&ctx.config.editor, "editable.md", None)?);
             }
         }
         Some(c @ Commands::Edit { ids, message: m, comment: k, .. }) => {
             if ids.len() == 1 && c.edit_options().is_some_and(|o| o.is_empty()) {
-                inputs.edited = Some(commands::edit_in_editor(ctx.config, &ctx.root, &ids[0])?);
+                let (id, edited) = commands::edit_in_editor(ctx.config, &ctx.root, &ids[0])?;
+                inputs.edited = Some(edited);
+                inputs.editing = Some(id);
             } else {
                 // stdin may come from another cake command that needs the lock
                 inputs.message = read_message(m)?;
@@ -251,7 +270,7 @@ fn resolve_ids(store: &mut Store, command: Option<&mut Commands>) -> Result<(), 
 /// runs the command
 fn dispatch(ctx: &Ctx, store: &mut Store, command: Option<&Commands>, inputs: Inputs) -> Result<commands::Report, Box<dyn Error>> {
     let (root, config) = (&ctx.root, ctx.config);
-    let Inputs { message, comment, edited } = inputs;
+    let Inputs { message, comment, edited, .. } = inputs;
     let selector = |s: &cli::SelectorArgs| s.to_selector(root, config);
     Ok(match command {
         Some(Commands::Add { ids, children, parents, tags, task, note, assignee, owner, due, deadline, prio, est, blocked_by, .. }) => {

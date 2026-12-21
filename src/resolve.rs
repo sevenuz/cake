@@ -214,7 +214,7 @@ fn answer(config: &Config, p: &Place) -> Result<Option<String>, Box<dyn Error>> 
             Some('t') => Some(p.theirs.clone()),
             Some('b') => Some(both),
             Some('e') => {
-                let mut text = util::input_from_external_editor(&config.editor, Some(&both))?;
+                let mut text = util::input_from_external_editor(&config.editor, "editable.md", Some(&both))?;
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');
                 }

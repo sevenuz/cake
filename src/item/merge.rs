@@ -43,7 +43,7 @@ pub fn merge(id: &str, base: &str, ours: &str, theirs: &str, text: TextMerge) ->
 }
 
 fn parse(id: &str, s: &str) -> Result<Item, ParseError> {
-    if !s.starts_with("---\n") && !s.starts_with("---\r\n") {
+    if !s.lines().next().is_some_and(super::fence) {
         return Err(super::err("no header".into()));
     }
     Item::from_markdown(s, id, 0)

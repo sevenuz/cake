@@ -190,17 +190,81 @@ impl EditOptions {
     }
 }
 
+/// the file an item is edited in: one per item, so a refused edit is not
+/// overwritten by the next edit of another item
+pub fn edit_path(id: &str) -> PathBuf {
+    std::env::temp_dir().join(edit_file_name(id))
+}
+
+fn edit_file_name(id: &str) -> String {
+    format!("cake-edit-{}.md", id)
+}
+
+/// exit code of `cake edit` after a refused save was discarded: the form
+/// and the dashboard return without waiting for a key
+pub const EDIT_DISCARDED: i32 = 3;
+
+/// a refusal shown in the reopened text, as a YAML comment in the header
+const NOTE: &str = "# cake: ";
+
 /// opens the item file (frontmatter and body) in the editor, without the
-/// lock, so other cake commands keep working meanwhile
-pub fn edit_in_editor(config: &Config, root: &Path, id: &str) -> Result<(String, String), Box<dyn Error>> {
+/// lock, so other cake commands keep working meanwhile; the resolved id and
+/// (text before, text saved)
+pub fn edit_in_editor(config: &Config, root: &Path, id: &str) -> Result<(String, (String, String)), Box<dyn Error>> {
     let store = Store::new_except(root, &[])?;
-    let id = &store.resolve(id)?;
-    let text = store.get_item(id).ok_or_else(|| error::not_found(id))?.to_markdown();
+    let id = store.resolve(id)?;
+    let text = store.get_item(&id).ok_or_else(|| error::not_found(&id))?.to_markdown();
     if !std::io::stdin().is_terminal() || out::json() {
         return Err(error::invalid("cake edit without -m/--prio/--due needs a terminal and no --json."));
     }
-    let edited = util::input_from_external_editor(&config.editor, Some(&text))?;
-    Ok((text, edited))
+    let edited = open_editor(config, &id, &text)?;
+    Ok((id, (text, edited)))
+}
+
+/// `text` in the editor; `# cake:` notes cake put in are dropped again
+fn open_editor(config: &Config, id: &str, text: &str) -> Result<String, Box<dyn Error>> {
+    let edited = util::input_from_external_editor(&config.editor, &edit_file_name(id), Some(&text.to_string()))?;
+    Ok(strip_notes(&edited))
+}
+
+/// `text` with `# cake: <message>` as the first header line; unchanged
+/// without a header, where the note would become the title
+fn add_note(text: &str, message: &str) -> String {
+    match text.split_once('\n') {
+        Some((first, rest)) if first.trim_end() == "---" => {
+            format!("{}\n{}{}\n{}", first, NOTE, message.replace('\n', " "), rest)
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// `text` without the `# cake:` notes right after its first header line
+fn strip_notes(text: &str) -> String {
+    match text.split_once('\n') {
+        Some((first, mut rest)) if first.trim_end() == "---" => {
+            while let Some(r) = rest.strip_prefix(NOTE) {
+                rest = r.split_once('\n').map_or("", |(_, r)| r);
+            }
+            format!("{}\n{}", first, rest)
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// after a refused editor save: shows `refused`, then `e` opens the editor
+/// again with the saved text (the new text saved), any other key discards
+/// it, which ends cake with EDIT_DISCARDED
+pub fn edit_again(config: &Config, id: &str, (text, edited): &(String, String), refused: &dyn Error) -> Result<(String, String), Box<dyn Error>> {
+    use ratatui::crossterm::{event::KeyCode, style::Stylize};
+    let path = edit_path(id);
+    eprintln!("Error: {}", refused.to_string().red());
+    eprintln!("e: edit again with your text, any other key: discard it (kept in {})", path.display());
+    if crate::tui::key() != Some(KeyCode::Char('e')) {
+        eprintln!("Discarded, nothing written. Your text: {}", path.display());
+        std::process::exit(EDIT_DISCARDED);
+    }
+    let again = open_editor(config, id, &add_note(edited, &refused.to_string()))?;
+    Ok((text.clone(), again))
 }
 
 /// applies `options` to every item of `ids`; an editor result is refused
@@ -328,8 +392,11 @@ fn apply_edited(config: &Config, store: &mut Store, id: &str, (text, edited): &(
         return Err(error::conflict(format!(
             "{} changed while you were editing it, nothing written. Your version: {}",
             id,
-            std::env::temp_dir().join("editable.md").display()
+            edit_path(id).display()
         )));
+    }
+    if crate::item::unclosed_header(edited) {
+        return Err(error::invalid("The header is not closed: end it with a line of only ---."));
     }
     if edited == text {
         say!("{} unchanged.", id);
@@ -1492,6 +1559,31 @@ mod tests {
 
     fn err(r: Result<String, Box<dyn Error>>) -> String {
         r.expect_err("the editor change is refused").to_string()
+    }
+
+    #[test]
+    fn an_unclosed_header_in_the_editor_is_refused() {
+        let (_d, mut store, config) = editor_store();
+        let before = store.get_item("other").unwrap().to_markdown();
+        let open = |t: &str| t.replacen("\n---\n# Other", "\n-- -\n# Other changed", 1);
+        assert_eq!(err(edit_text(&mut store, &config, "other", open)), "The header is not closed: end it with a line of only ---.");
+        assert_eq!(store.get_item("other").unwrap().to_markdown(), before, "nothing changed");
+        let spaced = |t: &str| t.replacen("\n---\n# Other", "\n--- \n# Other changed", 1);
+        edit_text(&mut store, &config, "other", spaced).unwrap();
+        let other = store.get_item("other").unwrap();
+        assert_eq!(other.status(), Some(Status::Task), "a --- with a trailing space closes the header");
+        assert_eq!(other.content(), "# Other changed\n");
+    }
+
+    #[test]
+    fn a_refusal_shows_as_a_header_comment_and_goes_again() {
+        let text = "---\nid: x\n---\n# X\n";
+        let noted = super::add_note(text, "owner: no\nreally");
+        assert_eq!(noted, "---\n# cake: owner: no really\nid: x\n---\n# X\n");
+        assert_eq!(super::strip_notes(&noted), text);
+        assert_eq!(super::strip_notes(&super::add_note(&noted, "again")), text, "one note at a time");
+        assert_eq!(super::add_note("# X\n", "e"), "# X\n", "without a header the note would be the title");
+        assert_eq!(super::strip_notes("# cake: a title\n"), "# cake: a title\n");
     }
 
     #[test]
