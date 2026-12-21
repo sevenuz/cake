@@ -221,6 +221,9 @@ pub(super) fn paint(f: &mut ratatui::Frame, header_lines: &[Line<'static>], scre
     paint_max(f, header_lines, screen, step, max);
 }
 
+/// tree rows kept while the box grows with an input
+const TREE_MIN: u16 = 3;
+
 thread_local! {
     /// the first tree row in view, kept between paints
     static TREE_TOP: std::cell::Cell<u16> = const { std::cell::Cell::new(0) };
@@ -261,7 +264,15 @@ pub(super) fn paint_max(f: &mut ratatui::Frame, header_lines: &[Line<'static>], 
             let avail = col.height.saturating_sub(4 + 1 + keys_h + 1);
             let len = screen.tree.len() as u16;
             let gap = u16::from(has_card);
-            let card_h = if has_card { avail.saturating_sub(gap) / 2 } else { 0 };
+            let mut card_h = if has_card { avail.saturating_sub(gap) / 2 } else { 0 };
+            // while typing, the box grows with the text, the tree keeps
+            // TREE_MIN rows, the box at least one input row; back to its
+            // size when the input closes
+            if !screen.input.is_empty() {
+                let need = 2 + sep + choices_h + input_h;
+                let grown = need.min(avail.saturating_sub(gap + TREE_MIN)).max(3 + sep + choices_h).min(avail.saturating_sub(gap));
+                card_h = card_h.max(grown);
+            }
             let tree_h = avail.saturating_sub(card_h + gap);
             // the view stays where it was (like vim) as long as the cursor
             // row and one line under it are in view; zz centers
@@ -295,6 +306,18 @@ pub(super) fn paint_max(f: &mut ratatui::Frame, header_lines: &[Line<'static>], 
     f.render_widget(Paragraph::new(header_lines.to_vec()).block(block.clone().padding(Padding::horizontal(1))), head);
     f.render_widget(Paragraph::new(screen.tree.clone()).scroll((tree_scroll, 0)), tree);
     scrollbar(f, tree, screen.tree.len() as u16, tree_h, tree_scroll, !screen.card_active);
+    // the input still too long: the rows up to the cursor, the first ones
+    // scrolled off
+    let room = card_h.saturating_sub(2 + sep + choices_h);
+    let input_h = if input_h > room {
+        let end = input_cursor.map_or(input.len(), |(r, _)| r + 1).max(room as usize).min(input.len());
+        let start = end.saturating_sub(room as usize);
+        input = input[start..end].to_vec();
+        input_cursor = input_cursor.map(|(r, c)| (r.saturating_sub(start), c));
+        room
+    } else {
+        input_h
+    };
     // the text scrolls, choices and input stay
     let view = card_h.saturating_sub(2 + sep + choices_h + input_h);
     let max_scroll = body_h.saturating_sub(view);
@@ -310,7 +333,8 @@ pub(super) fn paint_max(f: &mut ratatui::Frame, header_lines: &[Line<'static>], 
     if !screen.card_title.is_empty() {
         card_block = card_block.title(title);
     }
-    if max_scroll > 0 {
+    // not while typing: the keys go to the input, the hint gave its row
+    if max_scroll > 0 && screen.input.is_empty() {
         let more = match (scroll > 0, scroll < max_scroll) {
             (true, true) => " ↑↓ more <c-u> <c-d> ",
             (false, _) => " ↓ more <c-d> ",
@@ -396,6 +420,58 @@ mod tests {
         term.draw(|f| paint(f, &header(&[Module::News, Module::Inbox, Module::Answer], &[0, 2, 3], &[], 2, 2, 5, w - 8), screen, 2, 100)).unwrap();
         let buf = term.backend().buffer().clone();
         (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string()).collect()
+    }
+
+    /// a dump screen typing `text`: the rows and the cursor
+    fn typing(text: &str, h: u16) -> (Vec<String>, (u16, u16)) {
+        let lead = "idea: ";
+        let screen = Screen {
+            tree: vec![Line::from("DUMP · p"), Line::from("dump: whatever is on your mind")],
+            tree_focus: Some(1),
+            card_title: "into the inbox".into(),
+            card: vec![Line::from("one idea per line")],
+            input: vec![Line::default(), Line::from(vec![Span::raw(lead), Span::raw(text.to_string())])],
+            cursor: Some(lead.len() + text.chars().count()),
+            ..Default::default()
+        };
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, h)).unwrap();
+        term.draw(|f| paint(f, &header(&[Module::Dump], &[0], &[], 0, 0, 1, 72), &screen, 0, 100)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let rows = (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string()).collect();
+        let pos = term.get_cursor_position().unwrap();
+        (rows, (pos.x, pos.y))
+    }
+
+    /// the column of `what` in `row`
+    fn col(row: &str, what: &str) -> usize {
+        row[..row.find(what).unwrap()].chars().count()
+    }
+
+    fn words(n: usize) -> String {
+        (1..=n).map(|i| format!("word{}", i)).collect::<Vec<_>>().join(" ") + " END"
+    }
+
+    /// uyzuwn: a long idea stays readable, the box grows over the tree
+    #[test]
+    fn the_box_grows_with_the_text_typed() {
+        let (rows, (x, y)) = typing(&words(40), 20);
+        let end = rows.iter().position(|r| r.contains(" END")).expect("the last word in view");
+        assert!(rows.iter().any(|r| r.contains("idea: word1 ")), "the start in view too: {:#?}", rows);
+        assert_eq!(y as usize, end, "the cursor on the row of the last word");
+        assert_eq!(x as usize, col(&rows[end], " END") + 4, "right after it");
+        assert!(rows.iter().any(|r| r.contains("DUMP")), "the tree keeps its rows: {:#?}", rows);
+        assert!(!rows.iter().any(|r| r.contains("more")), "no scroll marker while typing: {:#?}", rows);
+    }
+
+    /// too long for any box: the rows up to the cursor, the first ones
+    /// scrolled off
+    #[test]
+    fn a_text_too_long_scrolls_to_the_cursor() {
+        let (rows, (x, y)) = typing(&words(80), 14);
+        let end = rows.iter().position(|r| r.contains(" END")).expect("the last word in view");
+        assert_eq!((y as usize, x as usize), (end, col(&rows[end], " END") + 4), "{:#?}", rows);
+        assert!(!rows.iter().any(|r| r.contains("idea: word1 ")), "the start scrolled off: {:#?}", rows);
+        assert!(rows[end + 1].contains('╰'), "the cursor row is the box's last: {:#?}", rows);
     }
 
     /// tree modules: the tree fills the screen, the card under it, the

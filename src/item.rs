@@ -122,6 +122,55 @@ fn err(message: String) -> ParseError {
     ParseError { message }
 }
 
+/// a header line: `---`, spaces or tabs after it allowed
+fn fence(line: &str) -> bool {
+    line.strip_prefix("---").is_some_and(|r| r.chars().all(|c| c == ' ' || c == '\t'))
+}
+
+/// (header, body) when `s` opens with a header line and closes it
+fn split_front(s: &str) -> Option<(&str, &str)> {
+    let mut lines = s.split_inclusive('\n');
+    let first = lines.next()?;
+    if !first.strip_suffix('\n').is_some_and(fence) {
+        return None;
+    }
+    let mut pos = first.len();
+    for line in lines {
+        if fence(line.strip_suffix('\n').unwrap_or(line)) {
+            let front = &s[first.len()..pos];
+            return Some((front.strip_suffix('\n').unwrap_or(front), &s[pos + line.len()..]));
+        }
+        pos += line.len();
+    }
+    None
+}
+
+/// `s` opens with a header line that no second one closes
+pub fn unclosed_header(s: &str) -> bool {
+    let s = s.replace("\r\n", "\n");
+    fence(s.lines().next().unwrap_or("")) && split_front(&s).is_none()
+}
+
+/// a YAML error with lines of the file, not of the header: it starts on
+/// the file's second line
+fn yaml_error(e: serde_yaml_ng::Error) -> ParseError {
+    let text = e.to_string();
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("line ") {
+        let (head, tail) = rest.split_at(i + 5);
+        out.push_str(head);
+        let digits = tail.find(|c: char| !c.is_ascii_digit()).unwrap_or(tail.len());
+        match tail[..digits].parse::<usize>() {
+            Ok(n) => out.push_str(&(n + 1).to_string()),
+            Err(_) => out.push_str(&tail[..digits]),
+        }
+        rest = &tail[digits..];
+    }
+    out.push_str(rest);
+    err(out)
+}
+
 fn yaml_str(s: &str) -> String {
     if !s.is_empty()
         && s.chars().all(|c| c.is_alphanumeric() || "_-./".contains(c))
@@ -237,18 +286,14 @@ impl Item {
     /// lenient parsing: missing fields get defaults, malformed fields are errors
     pub fn from_markdown(s: &str, fallback_id: &str, fallback_created: i64) -> Result<Self, ParseError> {
         let s = s.replace("\r\n", "\n");
-        let (front, content) = match s.strip_prefix("---\n").and_then(|r| {
-            r.find("\n---\n")
-                .map(|i| (&r[..i], &r[i + 5..]))
-                .or_else(|| r.strip_suffix("\n---").map(|f| (f, "")))
-        }) {
+        let (front, content) = match split_front(&s) {
             Some((f, c)) => (f.to_string(), c.to_string()),
             None => (String::new(), s.clone()),
         };
         let mut m: Mapping = if front.trim().is_empty() {
             Mapping::new()
         } else {
-            serde_yaml_ng::from_str(&front).map_err(|e| err(e.to_string()))?
+            serde_yaml_ng::from_str(&front).map_err(yaml_error)?
         };
         let id = take_str(&mut m, "id")?.unwrap_or(fallback_id.to_string());
         let status = take_str(&mut m, "status")?

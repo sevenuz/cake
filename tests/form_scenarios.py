@@ -285,10 +285,42 @@ check("editor id: no key asked after success", "press any key" not in out)
 editor("s/^id: ed-new$/id: ed2/; s/^# edited$/# lost/")
 out = form(["e", " ", ":q\r"], args=("form", "all", "--at", "ed-new"))
 check("editor id: a taken id writes nothing", item("ed-new")["title"] == "edited" and item("ed2")["title"] == "waits for [[ed-new]]")
-check("editor id: the error waits for a key", "ed2 already exists." in out and "press any key to return to cake" in out)
+check("editor id: the error stays, asking to edit again", "ed2 already exists." in out and "e: edit again with your text" in out)
+check("editor id: a discard returns without a second key", "Discarded, nothing written." in out and "press any key" not in out)
 editor("s/^id: ed-new$/id: .hidden/")
 out = form(["e", " ", ":q\r"], args=("form", "all", "--at", "ed-new"))
 check("editor id: an invalid id writes nothing", item("ed-new")["title"] == "edited" and "is not a valid id" in out)
+
+# a refused save: e opens the editor again with the saved text and the
+# error as a header comment; fixed, it is written without the comment
+path = f"{TMP}/editor.sh"
+with open(path, "w") as f:
+    f.write(f"""#!/bin/sh
+if grep -q '^# cake: ' "$1"; then
+  cp "$1" {TMP}/second.md
+  sed -i.bak 's/^status: tsak$/status: task/' "$1"
+else
+  sed -i.bak 's/^# retry me$/# retried/; s/^status: task$/status: tsak/' "$1"
+fi
+""")
+os.chmod(path, 0o755)
+with open(f"{TMP}/config/cake/config.hjson", "w") as f:
+    f.write(f'{{ sort_who: "-", editor: "{path}" }}\n')
+cake("add", "ed3", "--task", "--assignee", "me", "-m", "# retry me")
+out = form(["e", "e", ":q\r"], args=("form", "all", "--at", "ed3"))
+second = open(f"{TMP}/second.md").read() if os.path.exists(f"{TMP}/second.md") else ""
+check("editor again: the error and the choice are shown", "unknown status 'tsak'" in out and "e: edit again with your text" in out)
+check("editor again: reopened with the saved text and the error", "# retried" in second and "# cake: unknown status 'tsak'" in second)
+ed3 = item("ed3")
+check("editor again: the fixed text is written", ed3["title"] == "retried" and ed3["status"] == "task" and "# cake:" not in open(ed3["path"]).read())
+
+# a header whose closing line is gone is refused, not read as body
+editor("2,$ s/^---$/-- -/")
+cake("add", "ed4", "--task", "--assignee", "me", "-m", "# keep my header")
+out = form(["e", "x", ":q\r"], args=("form", "all", "--at", "ed4"))
+ed4 = item("ed4")
+check("editor header: an unclosed header is refused", "The header is not closed: end it with a line of only ---." in out)
+check("editor header: discarded, the item stays", ed4["status"] == "task" and ed4["title"] == "keep my header" and "Your text: " in out)
 
 # bare cake: the dashboard with its sections; q quits
 dash = tmux_screen([], args=("--store", f"{STORE}/.cake"))
