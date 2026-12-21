@@ -175,3 +175,51 @@ pub(super) fn rows(srcs: &[Loaded], tab: Option<usize>) -> Vec<Row> {
     out.extend(queue);
     out
 }
+
+/// the rows of a find in tab `tab` (None: all stores): a heading, then the
+/// items matching `query`, best first; a hint row when nothing is typed or
+/// nothing matches
+pub(super) fn find_rows(srcs: &[Loaded], tab: Option<usize>, query: &str) -> Vec<Row> {
+    let cx = Cx { srcs, all: tab.is_none() };
+    let which: Vec<usize> = tab.map_or((0..srcs.len()).collect(), |t| vec![t]);
+    let mut hits: Vec<(usize, crate::find::Hit)> = which.iter().flat_map(|&n| crate::find::find(&srcs[n].store, query).into_iter().map(move |h| (n, h))).collect();
+    // stores merged on the all tab: the same order as within one
+    hits.sort_by(|(_, a), (_, b)| a.body_only.cmp(&b.body_only).then(b.score.cmp(&a.score)));
+    let hint = |text: String| Row { store: None, id: None, module: None, line: Line::from(Span::styled(format!("  {}", text), dim())) };
+    if query.trim().is_empty() {
+        let in_what = match tab {
+            Some(n) => srcs[n].name.clone(),
+            None => "all stores".into(),
+        };
+        return vec![Row::section("find", String::new()), hint(format!("type to find any item in {}", in_what))];
+    }
+    if hits.is_empty() {
+        return vec![Row::section("find", String::new()), hint(format!("no match for \"{}\"", query.trim()))];
+    }
+    let count = format!("· {} {}", hits.len(), if hits.len() == 1 { "match" } else { "matches" });
+    let mut out = vec![Row::section("find", count)];
+    out.extend(hits.iter().filter_map(|(n, h)| srcs[*n].store.get_item(&h.id).map(|i| cx.found(*n, i, &h.title_chars))));
+    out
+}
+
+impl Cx<'_> {
+    /// a found item: its title with the matched chars in the bold color,
+    /// then `id · status · assignee`
+    fn found(&self, n: usize, i: &Item, chars: &[usize]) -> Row {
+        let t = theme::t();
+        let mut spans = vec![Span::raw("  ")];
+        spans.extend(self.prefix(n));
+        let hit = Style::default().fg(t.bold).add_modifier(Modifier::BOLD);
+        for (k, c) in i.title().chars().enumerate() {
+            let style = if chars.binary_search(&k).is_ok() { hit } else { Style::default() };
+            match spans.last_mut() {
+                Some(s) if s.style == style && k > 0 => s.content.to_mut().push(c),
+                _ => spans.push(Span::styled(c.to_string(), style)),
+            }
+        }
+        let status = i.status().map_or("note", |s| s.as_str());
+        let who = i.assignee().map_or("-", |a| a.as_str());
+        spans.push(Span::styled(format!("  {} · {} · {}", i.id(), status, who), dim()));
+        Row { store: Some(n), id: Some(i.id().clone()), module: None, line: Line::from(spans) }
+    }
+}
