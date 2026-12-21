@@ -27,15 +27,17 @@ Why: in a shared store a colleague or an agent can close, delete or take over so
 
 Decided (user, 2026-12-21), with the messages to confirm before building:
 
-- `cake drop` on someone else's task: it goes to the owner's review as a drop request; the reason is a log line `drop request (alice): <why>`. The owner drops it (`cake drop`) or reopens it (`cake task`). Message: "bobs goes to bob as a drop request: only the owner closes a task."
+- `cake drop` on someone else's task is refused (user, 2026-12-21: no drop requests, a log line nobody would see): "Nothing dropped: bobs belongs to bob. Ask bob, or take it over first: cake give bobs me." Taking it over is the second thought, and the ownership move stays in the log and in git.
+- `cake drop` of a tree with others' open tasks in it is refused too: "Nothing dropped: tasks of others are in plan: step (jul). Ask them, or take each over first: cake give step me."
 - `cake rm` only removes your own items and ones nobody owns. Message: "bobs belongs to bob, nothing removed. Drop it instead: cake drop bobs -m WHY."
 - Only the owner changes the owner (`cake edit --owner`, the form, the editor). Message: "Only bob changes the owner of bobs. To take it over: cake give bobs me." `cake give` stays open to everyone and writes a log line `owner bob → alice (alice)`, so the owner sees it.
 - The editor goes through the same checks, see [[edit-fields]].
-- `cake sync`: a task closed in a pulled commit by someone who is not its owner is reported in the sync notes: "bobs was closed by carol, not by its owner bob." Open: also move it back to review (stricter)?
+- `cake sync`: a task closed in a pulled commit by someone who is not its owner is reported in the sync notes: "bobs was closed by carol, not by its owner bob." It only reports; the limit of comparing git authors is [[sync-author]].
 
-Edge cases: the owner's agents act for the owner (as with `cake done`). Items without an owner: anyone closes, drops and removes them. `cake drop` of a tree: each task in it that belongs to someone else becomes a drop request, the rest is dropped.
+Edge cases: the owner's agents act for the owner (as with `cake done`). Items without an owner: anyone closes, drops and removes them.
 
 Done when: each of the five ways has a test in tests/commands.rs that a non-owner cannot close, remove or take over a task without the owner seeing it.
 
 ## Log
 - 2026-12-21 changed: cake drop on someone else's task makes it a drop request in their review (log line 'drop request (who): why'), a tree with others' open tasks is refused; cake rm only own items and ones nobody owns; --owner (also in the editor and form) only by the owner, cake give stays open and logs 'owner X → Y (who)'; cake sync reports 'X was closed by Y, not by its owner Z' (author of the pulled commit); tests in tests/commands.rs and tests/sync.rs; try: CAKE_AUTHOR=anna cake drop <your task> -m why
+
