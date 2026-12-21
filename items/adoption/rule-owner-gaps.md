@@ -1,11 +1,11 @@
 ---
 id: rule-owner-gaps
-status: task
+status: review
 tags: [collab]
 parent: "[[adoption]]"
 created: 2026-12-21T00:33:22+01:00
 by: claude-code
-commits: [912f74d]
+commits: [912f74d, afcd299]
 sessions: [0bc469b9-160a-4067-8c10-5d27dd2f6b69]
 assignee: claude-code
 owner: sevenuz
@@ -13,7 +13,7 @@ estimate: 3h
 time:
   sevenuz/claude-code:
     - 2026-12-21T00:49:16+01:00/2026-12-21T00:55:40+01:00
-    - 2026-12-21T01:04:44+01:00/
+    - 2026-12-21T01:04:44+01:00/2026-12-21T01:07:16+01:00
 tokens_in: 52
 tokens_out: 18805
 tokens_cache_read: 5169740
@@ -40,4 +40,4 @@ Done when: each of the five ways has a test in tests/commands.rs that a non-owne
 
 ## Log
 - 2026-12-21 changed: cake drop on someone else's task makes it a drop request in their review (log line 'drop request (who): why'), a tree with others' open tasks is refused; cake rm only own items and ones nobody owns; --owner (also in the editor and form) only by the owner, cake give stays open and logs 'owner X → Y (who)'; cake sync reports 'X was closed by Y, not by its owner Z' (author of the pulled commit); tests in tests/commands.rs and tests/sync.rs; try: CAKE_AUTHOR=anna cake drop <your task> -m why
-
+- 2026-12-21 changed: cake drop on someone else's task, or on a tree with others' open tasks, is refused with a hint to cake give; drop requests removed; try: CAKE_AUTHOR=anna cake drop <your task>
